@@ -1,6 +1,6 @@
 # 🛡️ guardrails-for-ai
 
-> **An AI-first engineering guardrail & calibration system** — designed to make AI coding agents reliable, self-verifying, and continuously improvable across **any codebase**, while staying transparent for humans to audit and evolve.
+> **An AI-first engineering guardrail & calibration system** — starting with **Desktop Apps & UI** (Tauri, Web, Electron) and designed to extend across any codebase so AI coding agents stay reliable, self-verifying, and continuously improvable.
 
 ![CI](https://github.com/li000592/guardrails-for-ai/actions/workflows/ci.yml/badge.svg)
 ![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
