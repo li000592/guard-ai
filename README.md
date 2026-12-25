@@ -4,7 +4,7 @@
 
 Drop-in CLI, ESLint rules, verification harness scaffolds, reusable skills/workflows, and curated background rationale for **Tauri v2**, **Web (React / Vite)**, and **Electron** UI repos.
 
-Zero runtime dependencies (Node.js 18+). Inspired by Lauren Tan's (`@poteto`) 2026 public posts, `pstack`, and talks.
+Powered by `@clack/prompts` (Node.js 18+) for the interactive setup UI, with `--yes` / flags mode for AI agents and CI. Inspired by Lauren Tan's (`@poteto`) 2026 public posts, `pstack`, and talks.
 
 ## Key Design
 
