@@ -1,21 +1,39 @@
-# guardrails-for-ai
+# 🛡️ guardrails-for-ai
 
-> **AI-first engineering guardrails** — designed for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, etc.) to follow deterministic rules and prove their work, and for **humans** to inspect, review, and evolve the system over time.
+> **AI-first engineering guardrails** — built for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, Antigravity) to follow deterministic rules and prove their work, and for **humans** to inspect, calibrate, and evolve the system over time.
 
-Drop-in CLI, ESLint rules, verification harness scaffolds, reusable skills/workflows, and curated background rationale for **Tauri v2**, **Web (React / Vite)**, and **Electron** UI repos.
+![CI](https://github.com/li000592/guardrails-for-ai/actions/workflows/ci.yml/badge.svg)
+![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
+![Stacks](https://img.shields.io/badge/Stacks-Tauri_%7C_Web_%7C_Electron-24C8DB)
+![CLI](https://img.shields.io/badge/CLI-%40clack%2Fprompts-7C3AED)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-Powered by `@clack/prompts` (Node.js 18+) for the interactive setup UI, with `--yes` / flags mode for AI agents and CI. Inspired by Lauren Tan's (`@poteto`) 2026 public posts, `pstack`, and talks.
+---
 
-## Key Design
+## ✨ Why It Exists
 
-- **Short `AGENTS.md`, deep `.guardrails/BACKGROUND.md`**: Hard rules stay compact and scannable in `AGENTS.md` (with an Enforcement Matrix). The full rationale — **inverse pyramid trust model**, **verification skill design**, **why prose & adversarial reviews fail**, and **YouTube / `tibo.dog` case studies** — lives in `.guardrails/BACKGROUND.md` for AI agents to read on demand without bloating every turn's prompt.
-- **Stack-aware**: Auto-detects `tauri` (`src-tauri/`), `electron`, or `web` (React/Vite/TS).
-- **Multi-tool adapters**: Generates Cursor, Claude Code, and GitHub Copilot pointers + 6 reusable workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`).
-- **Safe & idempotent**: Never overwrites existing prose or user-edited managed files unless `--force` is passed.
+Most AI rules are giant markdown files that drift out of date and get ignored. **`guardrails-for-ai`** puts deterministic checks first and keeps prose lean:
 
-## Install with AI (Copy-Paste Prompt)
+```mermaid
+flowchart LR
+    A["🚀 init\n(@clack/prompts or --yes)"] --> B["🧱 AGENTS.md +\nLint & Verify Harness"]
+    B --> C["📊 Burn-In Mode\n(.guardrails/log.jsonl)"]
+    C --> D["🔁 Shift Left\n(promote to types / lint / tests)"]
+    D --> B
+```
 
-Paste this prompt into Cursor, Claude Code, Copilot, or any coding agent opened in your target UI repo:
+- **🧠 Short `AGENTS.md`, deep `.guardrails/BACKGROUND.md`** — Hard rules stay compact and scannable (with an Enforcement Matrix). Full rationale — the **inverse pyramid trust model**, **verification skill design**, **why prose & adversarial reviews fail**, and **real-world YouTube / `tibo.dog` case studies** — lives in `.guardrails/BACKGROUND.md` for AI to read on demand.
+- **🎯 Stack-aware** — Auto-detects **Tauri v2**, **Web (React / Vite)**, and **Electron**, and defaults to **`vp lint` (`oxlint`)** when `vite-plus` is present.
+- **🤖 Multi-tool adapters** — Scaffolds rules and 6 reusable workflows for **Cursor**, **Claude Code**, and **GitHub Copilot**.
+- **📈 Built-in Burn-In Mode** *(recommended default)* — Logs real catches, false positives, overrides, and CLI runs to `.guardrails/log.jsonl` (gitignored) so you can trim noise with real data.
+- **🔍 Stale doc path detection** — `doctor` warns when `AGENTS.md` or `docs/feature-map.md` references deleted or renamed files.
+- **🔒 Safe & idempotent** — Never overwrites existing prose or user-edited managed files unless `--force` is passed.
+
+---
+
+## 🤖 Install with AI (Copy-Paste Prompt)
+
+Paste this into Cursor, Claude Code, Copilot, or any coding agent opened in your target UI repo:
 
 ```text
 Install guardrails-for-ai into this repository:
@@ -26,13 +44,15 @@ Install guardrails-for-ai into this repository:
 5. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
 ```
 
-## Usage
+---
+
+## 🚀 Usage
 
 ```bash
-# Interactive setup wizard (like `create-vite` — asks dir, stack, AI tools, strict React)
+# Interactive setup wizard (@clack/prompts — like create-vite)
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs
 
-# Preview changes without writing
+# Preview planned changes without writing files
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --dry-run
 
 # Non-interactive install for AI agents / CI (auto-detects stack & defaults)
@@ -41,49 +61,55 @@ node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --yes
 # Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --strict-react
 
-# Check installation health
+# Check installation health + detect stale file refs in docs
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs doctor .
 
-# Run ESLint guardrails + verify --doctor
+# Run lint guardrails + verify --doctor
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs check .
 
-# Burn-in mode: record what guardrails caught / missed, then review
+# 📊 Burn-in mode: log what guardrails caught / missed, then review
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs log . --event catch --target vp-lint --msg "caught unused var"
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
 ```
 
-## Installed Files
+---
+
+## 📦 What Gets Installed
 
 | Path | Purpose |
 | --- | --- |
-| `AGENTS.md` | Compact hard rules + Enforcement Matrix (merged via markers) |
+| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & case studies |
 | `.guardrails/eslint-plugin-ui-guardrails.mjs` | ESLint rules (`no-explanatory-comments`, `no-suppression-comments`, `electron-boundary`, `no-product-use-effect`) |
 | `eslint.config.guardrails.mjs` | Standalone flat ESLint config |
-| `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` scaffold |
+| `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold |
 | `docs/feature-map.md` | User-facing sitemap template for verification |
-| `.cursor/`, `.claude/`, `.github/prompts/` | Tool adapters + 6 workflows |
+| `.cursor/`, `.claude/`, `.github/prompts/` | Tool adapters + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
 | `.github/workflows/ui-guardrails.yml` | CI workflow running `guardrails:check` |
 
-## How Humans & AI Evolve This System
+---
 
-Every change should leave stronger proof behind than before:
+## 🔁 How Humans & AI Evolve This System
 
-1. **Require proof before claiming done**: Every change runs the real artifact and records an `Evidence` block (`Command run`, `Observed result`, `Before/After or test output`). For UI changes, include real-user-path screenshots or traces.
-2. **Shift left after every correction**: Whenever an agent repeats a mistake, move the prevention up the pyramid:
-   - Level 1: **Architecture / types** (make the invalid state unrepresentable)
-   - Level 2: **Lint / test** (error message names the root cause and replacement API)
-   - Level 3: **Script / skill** (freeze deterministic verification steps into `scripts/verify.mjs`)
-   - Level 4: **Rule prose** (last resort only)
-3. **Prove every new check actually fails**: Run the new check against a real past defect (confirm FAIL) and after the fix (confirm PASS). An untested check proves nothing.
-4. **Update the Enforcement Matrix** in `AGENTS.md` and prune rules once code/lint enforces them.
+Every change should leave **stronger proof** behind than before:
 
-## Development
+1. **Require Evidence before claiming done** — Run the real artifact and include `Command run`, `Observed result`, and `Before/After or test output`.
+2. **Shift left after every correction** — Move prevention up the pyramid:
+   - `1.` **Architecture / types** (make invalid states unrepresentable)
+   - `2.` **Lint / test** (error messages name the root cause and fix)
+   - `3.` **Script / skill** (freeze deterministic verification into `scripts/verify.mjs`)
+   - `4.` **Rule prose** (last resort only)
+3. **Prove every new check fails** — Confirm it fails on a real past defect and passes after the fix.
+4. **Review burn-in reports** — Run `guardrails-for-ai report .` periodically and prune rules that only create noise.
+
+---
+
+## 🧪 Development
 
 ```bash
 npm test
 ```
 
-## License
+## 📄 License
 
 MIT
