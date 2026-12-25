@@ -87,3 +87,14 @@ Wait for user approval before adding a new lint/test/script.
 While calibrating guardrails on a repo, log real outcomes to `.guardrails/log.jsonl` (gitignored):
 - `guardrails-for-ai log . --event catch|false-positive|override|skill --target <name> --msg "<summary>"`
 - Review periodically with `guardrails-for-ai report .` to keep high-signal checks and prune noisy ones.
+
+## 10. Pre-Delivery AI Checklist
+Before telling the user a task is done, verify every applicable item:
+- [ ] **Intent**: Non-trivial changes matched the confirmed `Goal`, `Root Problem`, and `Scope`.
+- [ ] **Build & Types**: Typecheck / build passes with zero new errors.
+- [ ] **Lint**: Repo linter (`vp lint`, `eslint`, `clippy`, `-Werror`) passes with zero new warnings.
+- [ ] **Tests**: Relevant unit/integration tests pass (prefer targeted runs like `vp test related` or `--changed`); bug fixes include a failing→passing test.
+- [ ] **Runtime Evidence**: Ran the real CLI / API / UI path (no internal setters) and pasted verbatim output (plus screenshot/trace for UI).
+- [ ] **Docs & Paths**: No dead file references in `AGENTS.md` / `docs/feature-map.md` (`guardrails-for-ai doctor .`).
+- [ ] **Diff Hygiene**: No unrequested markdown docs, no stray secrets/keys, no workaround comments or bare suppressions (`git diff`).
+- [ ] **Shift-Left**: If corrected by the user, proposed a higher-level check (types/lint/test/script) and logged the outcome in `.guardrails/log.jsonl`.

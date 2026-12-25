@@ -125,6 +125,21 @@ Every change should leave **stronger proof** behind than before:
 
 ---
 
+## ✅ AI Pre-Delivery Checklist
+
+Every target repo's `AGENTS.md` includes a checklist the user's AI can run before claiming done:
+
+- [ ] **Intent** — Matched the confirmed `Goal`, `Root Problem`, and `Scope`
+- [ ] **Build & Types** — Typecheck / build passes with zero new errors
+- [ ] **Lint** — `vp lint`, `eslint`, `clippy`, or `-Werror` passes cleanly
+- [ ] **Tests** — Relevant tests pass (e.g. `vp test related` or `--changed`); bug fixes show failing → passing output
+- [ ] **Runtime Evidence** — Exercised the real CLI / API / UI path and attached verbatim output
+- [ ] **Docs & Paths** — No stale file refs in `AGENTS.md` / `docs/feature-map.md` (`guardrails-for-ai doctor .`)
+- [ ] **Diff Hygiene** — No stray secrets, unrequested `.md` files, workaround comments, or bare suppressions
+- [ ] **Shift-Left** — User corrections turned into a proposal for types/lint/test and logged in `.guardrails/log.jsonl`
+
+---
+
 ## 🧪 Development
 
 ```bash
