@@ -1,12 +1,32 @@
 # 🛡️ guardrails-for-ai
 
-> **AI-first engineering guardrails** — built for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, Antigravity) to follow deterministic rules and prove their work, and for **humans** to inspect, calibrate, and evolve the system over time.
+> **An AI-first engineering guardrail & calibration system** — designed to make AI coding agents reliable, self-verifying, and continuously improvable across **any codebase**, while staying transparent for humans to audit and evolve.
 
 ![CI](https://github.com/li000592/guardrails-for-ai/actions/workflows/ci.yml/badge.svg)
 ![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
-![Stacks](https://img.shields.io/badge/Stacks-Tauri_%7C_Web_%7C_Electron-24C8DB)
 ![CLI](https://img.shields.io/badge/CLI-%40clack%2Fprompts-7C3AED)
+![Focus](https://img.shields.io/badge/Focus-AI_Engineering_Systems-0EA5E9)
 ![License](https://img.shields.io/badge/License-MIT-blue)
+
+---
+
+## 🎯 Vision
+
+Most "AI rules" are static markdown checklists that drift out of date and get ignored. **`guardrails-for-ai`** treats agent reliability as an **engineering system**:
+
+1. **Enforce deterministically** — Move constraints up the inverse pyramid into architecture, types, lints, and runnable verification harnesses.
+2. **Calibrate with real data** — Run **Burn-In Mode** by default to log what actually catches bugs vs. what creates noise.
+3. **Stay portable** — Same core methodology (`AGENTS.md` + `BACKGROUND.md` + workflows + `doctor` + burn-in telemetry) works across languages, runtimes, and AI tools (**Cursor**, **Claude Code**, **GitHub Copilot**, **Antigravity**).
+
+### Supported & Planned Stacks
+
+| Stack | Status | Notes |
+| --- | --- | --- |
+| **Tauri v2** | ✅ Ready | Auto-detected; works alongside `vp lint` (`oxlint`) or ESLint |
+| **Web (React / Vite)** | ✅ Ready | Auto-detected; optional `--strict-react` (`useEffect` ban) |
+| **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
+| **Rust / C++ / Backend** | 🗺️ Extensible | Core rules, `doctor`, workflows, and burn-in telemetry already apply |
+| **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
 ---
 
