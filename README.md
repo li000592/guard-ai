@@ -13,6 +13,19 @@ Powered by `@clack/prompts` (Node.js 18+) for the interactive setup UI, with `--
 - **Multi-tool adapters**: Generates Cursor, Claude Code, and GitHub Copilot pointers + 6 reusable workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`).
 - **Safe & idempotent**: Never overwrites existing prose or user-edited managed files unless `--force` is passed.
 
+## Install with AI (Copy-Paste Prompt)
+
+Paste this prompt into Cursor, Claude Code, Copilot, or any coding agent opened in your target UI repo:
+
+```text
+Install guardrails-for-ai into this repository:
+1. If not already available locally, clone https://github.com/li000592/guardrails-for-ai to a temp directory and run `npm install`.
+2. Run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs init . --dry-run` first and show me the plan.
+3. After confirming no unexpected overwrites, run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs init . --yes` (burn-in mode is enabled by default).
+4. Run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs doctor .` and `check .` (or the repo's own `lint` command), and report the observed output as Evidence.
+5. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
+```
+
 ## Usage
 
 ```bash
