@@ -1,6 +1,8 @@
 # ui-guardrails
 
-Drop-in AI engineering guardrails, verification harness scaffolds, ESLint rules, and curated background rationale for **Tauri v2**, **Web (React / Vite)**, and **Electron** UI repositories.
+> **AI-first engineering guardrails for UI repositories** — designed for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, etc.) to follow deterministic rules and prove their work, and for **humans** to inspect, review, and evolve the system over time.
+
+Drop-in CLI, ESLint rules, verification harness scaffolds, reusable skills/workflows, and curated background rationale for **Tauri v2**, **Web (React / Vite)**, and **Electron** UI repos.
 
 Zero runtime dependencies (Node.js 18+). Inspired by Lauren Tan's (`@poteto`) 2026 public posts, `pstack`, and talks.
 
