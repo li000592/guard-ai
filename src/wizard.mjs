@@ -1,47 +1,75 @@
-import readline from "node:readline/promises";
-import { stdin as input, stdout as output } from "node:process";
 import path from "node:path";
+import * as p from "@clack/prompts";
 import { detect } from "./detect.mjs";
 
 export async function runInitWizard(initialDir = ".") {
-  const rl = readline.createInterface({ input, output });
-  try {
-    console.log("\n  ai-ui-guardrails — interactive setup\n");
+  p.intro("ai-ui-guardrails");
 
-    const dirAns = (await rl.question(`  Target directory (${initialDir}): `)).trim();
-    const root = path.resolve(dirAns || initialDir);
-    const info = detect(root);
-
-    const stacks = ["tauri", "web", "electron"];
-    const defaultStackIdx = stacks.indexOf(info.stack.kind) + 1;
-    console.log("\n  Select UI stack:");
-    stacks.forEach((s, i) => {
-      const mark = s === info.stack.kind ? " (detected)" : "";
-      console.log(`    ${i + 1}) ${s}${mark}`);
-    });
-    const stackAns = (await rl.question(`  Stack [${defaultStackIdx}]: `)).trim();
-    const stack =
-      stacks[Number(stackAns) - 1] ??
-      (stacks.includes(stackAns) ? stackAns : info.stack.kind);
-
-    console.log("\n  AI tool adapters (comma-separated: cursor, claude, copilot):");
-    const toolsAns = (await rl.question("  Tools [cursor,claude,copilot]: ")).trim();
-    const tools = toolsAns || "cursor,claude,copilot";
-
-    const strictAns = (await rl.question("\n  Ban useEffect in UI product code? (--strict-react) [y/N]: ")).trim().toLowerCase();
-    const strictReact = strictAns === "y" || strictAns === "yes";
-
-    console.log("\n  Summary:");
-    console.log(`    dir:          ${root}`);
-    console.log(`    stack:        ${stack}`);
-    console.log(`    tools:        ${tools}`);
-    console.log(`    strict-react: ${strictReact}`);
-    const confirm = (await rl.question("\n  Proceed? [Y/n]: ")).trim().toLowerCase();
-    if (confirm === "n" || confirm === "no") {
-      return { cancelled: true };
-    }
-    return { cancelled: false, root, stack, tools, strictReact };
-  } finally {
-    rl.close();
+  const dirAns = await p.text({
+    message: "Target directory",
+    initialValue: initialDir,
+    placeholder: initialDir,
+  });
+  if (p.isCancel(dirAns)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
   }
+
+  const root = path.resolve((dirAns || initialDir).trim());
+  const info = detect(root);
+
+  const stack = await p.select({
+    message: "Select UI stack",
+    initialValue: info.stack.kind,
+    options: [
+      { value: "tauri", label: "Tauri v2 / Web UI", hint: info.stack.kind === "tauri" ? "detected" : undefined },
+      { value: "web", label: "Web UI (React / Vite)", hint: info.stack.kind === "web" ? "detected" : undefined },
+      { value: "electron", label: "Electron UI", hint: info.stack.kind === "electron" ? "detected" : undefined },
+    ],
+  });
+  if (p.isCancel(stack)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+
+  const toolsSelected = await p.multiselect({
+    message: "Select AI tool adapters to generate",
+    initialValues: ["cursor", "claude", "copilot"],
+    required: true,
+    options: [
+      { value: "cursor", label: "Cursor", hint: ".cursor/rules + skills" },
+      { value: "claude", label: "Claude Code", hint: "CLAUDE.md + commands" },
+      { value: "copilot", label: "GitHub Copilot", hint: ".github/prompts" },
+    ],
+  });
+  if (p.isCancel(toolsSelected)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+
+  const strictReact = await p.confirm({
+    message: "Ban useEffect in UI product code? (--strict-react)",
+    initialValue: false,
+  });
+  if (p.isCancel(strictReact)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+
+  const ok = await p.confirm({
+    message: `Install into ${root} (${stack}, ${toolsSelected.join(", ")}, strict-react=${strictReact})?`,
+    initialValue: true,
+  });
+  if (p.isCancel(ok) || !ok) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+
+  return {
+    cancelled: false,
+    root,
+    stack,
+    tools: toolsSelected.join(","),
+    strictReact,
+  };
 }
