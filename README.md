@@ -25,7 +25,8 @@ Most "AI rules" are static markdown checklists that drift out of date and get ig
 | **Tauri v2** | ✅ Ready | Auto-detected; works alongside `vp lint` (`oxlint`) or ESLint |
 | **Web (React / Vite)** | ✅ Ready | Auto-detected; optional `--strict-react` (`useEffect` ban) |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
-| **Rust / C++ / Backend** | 🗺️ Extensible | Core rules, `doctor`, workflows, and burn-in telemetry already apply |
+| **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `-Werror` GCC+glibc check, `procd`, UCI single-writer & smoke checks |
+| **Drogon Web Server** | 🔜 Next | Async handler safety, auth-guard checks, config/secret hygiene, REST/WS smoke checks |
 | **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
 ---
