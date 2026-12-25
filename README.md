@@ -16,11 +16,14 @@ Zero runtime dependencies (Node.js 18+). Inspired by Lauren Tan's (`@poteto`) 20
 ## Usage
 
 ```bash
+# Interactive setup wizard (like `create-vite` — asks dir, stack, AI tools, strict React)
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs
+
 # Preview changes without writing
 node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --dry-run
 
-# Install into a Tauri / Web / Electron UI repo
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init .
+# Non-interactive install for AI agents / CI (auto-detects stack & defaults)
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --yes
 
 # Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
 node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --strict-react
