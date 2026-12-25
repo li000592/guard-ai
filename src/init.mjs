@@ -1,0 +1,504 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { detect, exists, readJson } from "./detect.mjs";
+import { SKILLS } from "./prompts.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const START = "<!-- ui-guardrails:start -->";
+const END = "<!-- ui-guardrails:end -->";
+const JS_START = "// ui-guardrails:start https://github.com/li000592/ui-guardrails";
+const JS_END = "// ui-guardrails:end https://github.com/li000592/ui-guardrails";
+
+function sha(text) {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+function readText(p) {
+  return fs.readFileSync(p, "utf8");
+}
+
+function template(name) {
+  return readText(path.join(here, name));
+}
+
+function runPrefix(pm) {
+  if (pm === "pnpm") return "pnpm";
+  if (pm === "yarn") return "yarn";
+  if (pm === "bun") return "bun run";
+  return "npm run";
+}
+
+function stackLabel(kind) {
+  if (kind === "tauri") return "Tauri v2 / Web UI";
+  if (kind === "electron") return "Electron UI";
+  return "Web UI";
+}
+
+function stackRules(info) {
+  if (info.stack.kind === "tauri") {
+    return [
+      "- Keep platform-specific Tauri APIs (`@tauri-apps/*`) behind a thin adapter so browser/SPA and mobile builds keep working.",
+      "- Gate desktop-only Rust features (tray, desktop keyring) with `#[cfg(desktop)]` so iOS/Android builds stay intact.",
+      "- Keep backend type contracts single-source (e.g. generated `src/generated/` locked to runtime Zod schemas); never hand-edit generated files.",
+      "- Drive real user flows via browser/Playwright or Tauri WebView during verification; never rely on internal setters.",
+    ].join("\n");
+  }
+  if (info.stack.kind === "electron") {
+    return [
+      `- Directories carry context: \`${info.dirs.main.join(", ")}\` (main), \`${info.dirs.preload.join(", ")}\` (preload), \`${info.dirs.renderer.join(", ")}\` (renderer).`,
+      "- Forbidden: renderer importing `electron` or main; main/preload importing renderer. Use typed `contextBridge` APIs on `window.api`.",
+      "- Forbidden: exposing raw `ipcRenderer` or disabling `contextIsolation`.",
+      "- Verify running Electron windows via CDP (`--remote-debugging-port`) or Playwright `_electron`.",
+    ].join("\n");
+  }
+  return [
+    "- Keep server state, telemetry, and local UI preferences cleanly separated.",
+    "- Lock runtime validation schemas (e.g. Zod) to generated or shared API types where available.",
+    "- Verify UI changes through the real running app (Playwright / browser) capturing action + resulting state + side effects.",
+  ].join("\n");
+}
+
+function extraMatrixRows(info, strictReact) {
+  const rows = [];
+  const rp = runPrefix(info.packageManager);
+  if (info.stack.kind === "electron") {
+    rows.push(`| Main / preload / renderer isolation | \`ui-guardrails/electron-boundary\` (\`${rp} guardrails:lint\`) |`);
+  }
+  if (strictReact) {
+    rows.push(`| No \`useEffect\` in UI product code | \`ui-guardrails/no-product-use-effect\` (\`${rp} guardrails:lint\`) |`);
+  }
+  return rows.join("\n");
+}
+
+export function renderAgents(info, strictReact) {
+  const rp = runPrefix(info.packageManager);
+  const reactRule = strictReact
+    ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
+    : "- `useEffect` ban is off by default. Re-run `ui-guardrails init --strict-react` to enforce it in UI product code (excluding tests and `hooks/use*.ts`).";
+
+  return template("agents-template.md")
+    .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
+    .replaceAll("{{RUN_PREFIX}}", rp)
+    .replaceAll("{{EXTRA_MATRIX_ROWS}}", extraMatrixRows(info, strictReact))
+    .replaceAll("{{STACK_RULES}}", stackRules(info))
+    .replaceAll("{{REACT_RULE}}", reactRule)
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+function eslintConfigSource(info, strictReact) {
+  const layout = {
+    main: info.dirs.main,
+    preload: info.dirs.preload,
+    renderer: info.dirs.renderer,
+  };
+  const boundary =
+    info.stack.kind === "electron"
+      ? `      "ui-guardrails/electron-boundary": ["error", layout],\n`
+      : "";
+  const effect = strictReact
+    ? `      "ui-guardrails/no-product-use-effect": ["error", { ...layout, allow: [] }],\n`
+    : "";
+
+  return `import { createRequire } from "node:module";
+import guardrails from "./.guardrails/eslint-plugin-ui-guardrails.mjs";
+
+const require = createRequire(import.meta.url);
+let tsParser;
+try {
+  tsParser = require("@typescript-eslint/parser");
+} catch {
+  tsParser = undefined;
+}
+
+const layout = ${JSON.stringify(layout)};
+
+const config = [
+  {
+    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/build/**", ".guardrails/**", "**/src/generated/**"],
+    languageOptions: {
+      ...(tsParser ? { parser: tsParser } : {}),
+      parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
+    },
+    plugins: { "ui-guardrails": guardrails },
+    rules: {
+      "ui-guardrails/no-explanatory-comments": "error",
+      "ui-guardrails/no-suppression-comments": "error",
+${boundary}${effect}    },
+  },
+];
+
+export default config;
+`;
+}
+
+function cursorRule(pm) {
+  const rp = runPrefix(pm);
+  return `---
+description: UI engineering guardrails. Follow AGENTS.md; read .guardrails/BACKGROUND.md on demand.
+alwaysApply: true
+---
+
+Follow the hard rules in the repository root \`AGENTS.md\`.
+For background rationale, inverse-pyramid trust model, and case studies, read \`.guardrails/BACKGROUND.md\`.
+
+Workflows in \`.cursor/skills/\`: no-prose, no-comments, create-verification-skill, shift-left, intent-compete, statechart.
+Checks: \`${rp} guardrails:lint\`, \`${rp} verify:doctor\`, \`${rp} guardrails:check\`.
+`;
+}
+
+function claudePointer() {
+  return `# Claude Code
+
+Follow [AGENTS.md](./AGENTS.md). For deeper rationale and case studies, read [.guardrails/BACKGROUND.md](./.guardrails/BACKGROUND.md).
+
+Slash commands in \`.claude/commands/\`: /no-prose, /no-comments, /create-verification-skill, /shift-left, /intent-compete, /statechart.
+`;
+}
+
+function copilotPointer() {
+  return `# GitHub Copilot
+
+Follow \`AGENTS.md\`. For deeper rationale and case studies, read \`.guardrails/BACKGROUND.md\`.
+
+Prompt files in \`.github/prompts/\`: no-prose, no-comments, create-verification-skill, shift-left, intent-compete, statechart.
+`;
+}
+
+function skillFile(skill) {
+  return `---
+name: ${skill.id}
+description: ${skill.description}
+---
+
+${skill.body}`;
+}
+
+function ciWorkflow(pm) {
+  const install =
+    pm === "pnpm"
+      ? "pnpm install --frozen-lockfile"
+      : pm === "yarn"
+        ? "yarn install --frozen-lockfile"
+        : pm === "bun"
+          ? "bun install --frozen-lockfile"
+          : "npm ci";
+  const setup =
+    pm === "pnpm"
+      ? "      - uses: pnpm/action-setup@v4\n"
+      : pm === "bun"
+        ? "      - uses: oven-sh/setup-bun@v2\n"
+        : "";
+  const rp = runPrefix(pm);
+  return `name: ui-guardrails
+on:
+  push:
+  pull_request:
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+${setup}      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: ${install}
+      - run: ${rp} guardrails:check
+`;
+}
+
+export function parseTools(value) {
+  const raw = (value ?? "cursor,claude,copilot")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const allowed = new Set(["cursor", "claude", "copilot"]);
+  const bad = raw.filter((t) => !allowed.has(t));
+  if (bad.length) throw new Error("Unknown tool: " + bad.join(", ") + ". Use cursor, claude, copilot.");
+  return [...new Set(raw)];
+}
+
+function managedRecord(manifest, rel) {
+  return manifest.files?.[rel] ?? null;
+}
+
+function planWrite(plans, root, rel, contents, manifest, force, kind = "managed") {
+  const abs = path.join(root, rel);
+  if (!exists(abs)) {
+    plans.push({ rel, action: "create", contents, kind });
+    return;
+  }
+  const current = readText(abs);
+  if (current === contents) {
+    plans.push({ rel, action: "unchanged", contents, kind });
+    return;
+  }
+  const rec = managedRecord(manifest, rel);
+  const userEdited = rec ? sha(current) !== rec.hash : true;
+  if (!force && userEdited && rec) {
+    plans.push({ rel, action: "skip-modified", contents, kind, note: "managed file was edited; use --force to overwrite" });
+    return;
+  }
+  if (!force && !rec) {
+    plans.push({ rel, action: "skip-existing", contents, kind, note: "existing file is not managed by ui-guardrails" });
+    return;
+  }
+  plans.push({ rel, action: "overwrite", contents, kind });
+}
+
+function planBlock(plans, root, rel, block, manifest, force) {
+  const abs = path.join(root, rel);
+  const wrapped = START + "\n" + block.trimEnd() + "\n" + END + "\n";
+  if (!exists(abs)) {
+    plans.push({ rel, action: "create", contents: wrapped, kind: "block" });
+    return;
+  }
+  const current = readText(abs);
+  const start = current.indexOf(START);
+  const end = current.indexOf(END);
+  if (start >= 0 && end > start) {
+    const existingBlock = current.slice(start, end + END.length);
+    const nextBlock = START + "\n" + block.trimEnd() + "\n" + END;
+    if (existingBlock === nextBlock) {
+      plans.push({ rel, action: "unchanged", contents: current, kind: "block" });
+      return;
+    }
+    const rec = managedRecord(manifest, rel);
+    const userEdited = rec ? sha(existingBlock) !== rec.hash : false;
+    if (!force && userEdited) {
+      plans.push({ rel, action: "skip-modified", contents: current, kind: "block", note: "managed block was edited; use --force to overwrite" });
+      return;
+    }
+    const next = current.slice(0, start) + nextBlock + current.slice(end + END.length);
+    plans.push({ rel, action: "merge", contents: next, kind: "block" });
+    return;
+  }
+  const sep = current.endsWith("\n") ? "\n" : "\n\n";
+  plans.push({ rel, action: "merge", contents: current + sep + wrapped, kind: "block" });
+}
+
+function insertFlatConfig(source, rel) {
+  if (source.includes("eslint.config.guardrails.mjs") || source.includes("ui-guardrails:start")) {
+    return { ok: true, already: true, source };
+  }
+  const patterns = [
+    /export\s+default\s+defineConfig\s*\(\s*\[/,
+    /export\s+default\s+tseslint\.config\s*\(\s*\[/,
+    /export\s+default\s+\[/,
+    /module\.exports\s*=\s*\[/,
+  ];
+  let match = null;
+  for (const re of patterns) {
+    const m = source.match(re);
+    if (m) {
+      match = m;
+      break;
+    }
+  }
+  if (!match) return { ok: false, source };
+  const open = source.indexOf("[", match.index);
+  let depth = 0;
+  let close = -1;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "[") depth++;
+    else if (source[i] === "]") {
+      depth--;
+      if (depth === 0) {
+        close = i;
+        break;
+      }
+    }
+  }
+  if (close < 0) return { ok: false, source };
+  const before = source.slice(0, close).replace(/\s*$/, "");
+  const needsComma = !before.endsWith("[") && !before.endsWith(",");
+  const insertion = (needsComma ? "," : "") + "\n  " + JS_START + "\n  ...uiGuardrailsConfig,\n  " + JS_END + "\n";
+  let next = source.slice(0, close) + insertion + source.slice(close);
+  if (rel.endsWith(".cjs") || source.includes("module.exports")) {
+    next = 'const uiGuardrailsConfig = require("./eslint.config.guardrails.mjs");\n' + next;
+  } else {
+    next = 'import uiGuardrailsConfig from "./eslint.config.guardrails.mjs";\n' + next;
+  }
+  return { ok: true, already: false, source: next };
+}
+
+function planEslintIntegration(plans, root, info) {
+  const flat = info.linter.flat;
+  if (!flat) {
+    if (info.linter.legacy) {
+      plans.push({
+        rel: info.linter.legacy,
+        action: "note",
+        note: "legacy eslintrc left untouched. Run rules via: npx eslint -c eslint.config.guardrails.mjs .",
+      });
+      return;
+    }
+    if (info.linter.kinds.includes("oxlint") || info.linter.kinds.includes("biome")) {
+      plans.push({
+        rel: "eslint.config.guardrails.mjs",
+        action: "note",
+        note: "oxlint/biome left untouched. Run rules via: npx eslint -c eslint.config.guardrails.mjs .",
+      });
+    }
+    return;
+  }
+  if (!/\.(mjs|js|cjs)$/.test(flat)) {
+    plans.push({
+      rel: flat,
+      action: "note",
+      note: 'TS ESLint config left untouched. Import "./eslint.config.guardrails.mjs" and spread it.',
+    });
+    return;
+  }
+  const current = readText(path.join(root, flat));
+  const result = insertFlatConfig(current, flat);
+  if (result.already) plans.push({ rel: flat, action: "unchanged", kind: "integration" });
+  else if (!result.ok) plans.push({ rel: flat, action: "note", note: "could not safely merge into " + flat });
+  else plans.push({ rel: flat, action: "merge", contents: result.source, kind: "integration" });
+}
+
+function planPackageScripts(plans, root, pm) {
+  const rel = "package.json";
+  const abs = path.join(root, rel);
+  if (!exists(abs)) {
+    plans.push({ rel, action: "note", note: "package.json not found; scripts were not added" });
+    return;
+  }
+  const raw = readText(abs);
+  const pkg = JSON.parse(raw);
+  const scripts = { ...(pkg.scripts ?? {}) };
+  const rp = runPrefix(pm);
+  const wanted = {
+    "verify:doctor": "node scripts/verify.mjs --doctor",
+    "guardrails:lint": "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
+    "guardrails:check": `${rp} guardrails:lint && ${rp} verify:doctor`,
+  };
+  const added = [];
+  const kept = [];
+  for (const [k, v] of Object.entries(wanted)) {
+    if (scripts[k] == null) {
+      scripts[k] = v;
+      added.push(k);
+    } else if (scripts[k] !== v) kept.push(k);
+  }
+  if (!added.length) {
+    plans.push({ rel, action: "unchanged", kind: "scripts" });
+    return;
+  }
+  pkg.scripts = scripts;
+  const indent = raw.match(/\n([ \t]+)"/)?.[1] ?? "  ";
+  plans.push({
+    rel,
+    action: "merge",
+    contents: JSON.stringify(pkg, null, indent) + "\n",
+    kind: "scripts",
+    note: "added " + added.join(", ") + (kept.length ? "; kept " + kept.join(", ") : ""),
+  });
+}
+
+export function buildPlan(root, options) {
+  const info = detect(root, options.stack ?? null);
+  const manifestPath = path.join(root, ".guardrails", "manifest.json");
+  const manifest = readJson(manifestPath) ?? { files: {}, strictReact: false };
+  const strictReact = Boolean(options.strictReact || manifest.strictReact);
+  const tools = options.tools;
+  const force = Boolean(options.force);
+  const plans = [];
+
+  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact), manifest, force);
+  planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
+
+  if (tools.includes("cursor")) {
+    planWrite(plans, root, ".cursor/rules/ui-guardrails.mdc", cursorRule(info.packageManager), manifest, force);
+    for (const skill of SKILLS) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+  }
+  if (tools.includes("claude")) {
+    planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force);
+    for (const skill of SKILLS) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
+  }
+  if (tools.includes("copilot")) {
+    planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(), manifest, force);
+    for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
+  }
+
+  planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
+  planWrite(plans, root, "eslint.config.guardrails.mjs", eslintConfigSource(info, strictReact), manifest, force);
+  planEslintIntegration(plans, root, info);
+  planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
+  planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
+  planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
+  planPackageScripts(plans, root, info.packageManager);
+
+  const gitignore = path.join(root, ".gitignore");
+  if (exists(gitignore)) {
+    const g = readText(gitignore);
+    const lines = g.split(/\r?\n/).map((l) => l.trim());
+    const additions = [".guardrails/evidence/", ".guardrails/verify-state.json", ".guardrails/verify-launch.log"].filter(
+      (entry) => !lines.includes(entry) && !lines.includes(".guardrails/"),
+    );
+    if (additions.length) {
+      plans.push({
+        rel: ".gitignore",
+        action: "merge",
+        contents: g + (g.endsWith("\n") ? "" : "\n") + additions.join("\n") + "\n",
+        kind: "gitignore",
+      });
+    } else {
+      plans.push({ rel: ".gitignore", action: "unchanged", kind: "gitignore" });
+    }
+  }
+
+  return { info, plans, strictReact, tools, manifest };
+}
+
+function applyPlan(root, plan, strictReact, tools) {
+  const manifest = {
+    version: 1,
+    stack: plan.info.stack.kind,
+    strictReact,
+    tools,
+    files: { ...(plan.manifest.files ?? {}) },
+  };
+  for (const item of plan.plans) {
+    if (!["create", "overwrite", "merge"].includes(item.action)) continue;
+    const abs = path.join(root, item.rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, item.contents);
+    if (item.kind === "block") {
+      const start = item.contents.indexOf(START);
+      const end = item.contents.indexOf(END);
+      const block = start >= 0 && end > start ? item.contents.slice(start, end + END.length) : item.contents;
+      manifest.files[item.rel] = { hash: sha(block), kind: "block" };
+    } else if (!["scripts", "integration", "gitignore"].includes(item.kind)) {
+      manifest.files[item.rel] = { hash: sha(item.contents), kind: item.kind ?? "managed" };
+    }
+  }
+  fs.mkdirSync(path.join(root, ".guardrails"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".guardrails", "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+}
+
+export function formatPlan(plan, dryRun) {
+  const { info } = plan;
+  const lines = [
+    (dryRun ? "dry-run: " : "") + "ui-guardrails init",
+    "stack: " + info.stack.kind + " (react=" + info.stack.react + " ts=" + info.stack.typescript + " vite=" + info.stack.vite + ")",
+    "package manager: " + info.packageManager,
+    "linter: " + (info.linter.kinds.join(", ") || "none detected"),
+    "tools: " + plan.tools.join(","),
+    "strict-react: " + plan.strictReact,
+    "",
+  ];
+  for (const item of plan.plans) {
+    lines.push(item.action.padEnd(14) + " " + item.rel + (item.note ? "  (" + item.note + ")" : ""));
+  }
+  return lines.join("\n");
+}
+
+export function runInit(root, options) {
+  const plan = buildPlan(root, options);
+  const text = formatPlan(plan, options.dryRun);
+  if (!options.dryRun) applyPlan(root, plan, plan.strictReact, plan.tools);
+  return { plan, text };
+}

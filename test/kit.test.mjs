@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { detect } from "../src/detect.mjs";
+import { parseTools, runInit } from "../src/init.mjs";
+import { runDoctor } from "../src/doctor.mjs";
+import plugin from "../src/eslint-plugin.mjs";
+
+function makeTemp(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test("detects Tauri, Web, and Electron stacks", () => {
+  const tauriDir = makeTemp("ui-g-tauri-");
+  fs.mkdirSync(path.join(tauriDir, "src-tauri"), { recursive: true });
+  fs.mkdirSync(path.join(tauriDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(tauriDir, "src-tauri", "tauri.conf.json"), "{}");
+  fs.writeFileSync(path.join(tauriDir, "src", "App.tsx"), "export function App() { return null; }\n");
+  fs.writeFileSync(path.join(tauriDir, "package.json"), JSON.stringify({ dependencies: { react: "19.0.0" } }));
+  assert.equal(detect(tauriDir).stack.kind, "tauri");
+
+  const webDir = makeTemp("ui-g-web-");
+  fs.writeFileSync(path.join(webDir, "package.json"), JSON.stringify({ dependencies: { react: "19.0.0", vite: "8.0.0" } }));
+  assert.equal(detect(webDir).stack.kind, "web");
+
+  const elecDir = makeTemp("ui-g-elec-");
+  fs.writeFileSync(path.join(elecDir, "package.json"), JSON.stringify({ devDependencies: { electron: "35.0.0" } }));
+  assert.equal(detect(elecDir).stack.kind, "electron");
+});
+
+test("init is idempotent and doctor passes", () => {
+  const dir = makeTemp("ui-g-init-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src", "main.tsx"), "export const x = 1;\n");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "demo", scripts: { dev: "vite" } }, null, 2));
+  fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
+
+  runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("cursor,claude,copilot"), stack: "tauri" });
+  assert.equal(runDoctor(dir).exitCode, 0);
+  assert.ok(fs.existsSync(path.join(dir, ".guardrails", "BACKGROUND.md")));
+  assert.ok(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes("no-product-use-effect"));
+
+  const second = runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("cursor,claude,copilot"), stack: "tauri" });
+  const changed = second.plan.plans.filter((p) => ["create", "overwrite", "merge"].includes(p.action));
+  assert.equal(changed.length, 0);
+});
+
+test("no-explanatory-comments flags plain comments and allows URL citations", () => {
+  const reports = [];
+  const rule = plugin.rules["no-explanatory-comments"];
+  const visitor = rule.create({
+    sourceCode: {
+      getAllComments: () => [
+        { type: "Line", value: " explain what this does", loc: { start: { line: 1 } } },
+        { type: "Line", value: " workaround: https://example.com/issue/1", loc: { start: { line: 2 } } },
+        { type: "Line", value: " prettier-ignore", loc: { start: { line: 3 } } },
+      ],
+    },
+    report: (r) => reports.push(r),
+  });
+  visitor.Program();
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].loc.start.line, 1);
+});
+
+test("no-suppression-comments flags bare disable and allows https URL", () => {
+  const reports = [];
+  const rule = plugin.rules["no-suppression-comments"];
+  const visitor = rule.create({
+    sourceCode: {
+      getAllComments: () => [
+        { type: "Line", value: " eslint-disable-next-line no-console", loc: { start: { line: 1 } } },
+        { type: "Line", value: " @ts-expect-error https://example.com/issue/2", loc: { start: { line: 2 } } },
+      ],
+    },
+    report: (r) => reports.push(r),
+  });
+  visitor.Program();
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].loc.start.line, 1);
+});

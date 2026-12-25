@@ -1,0 +1,104 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { detect, exists, readJson } from "./detect.mjs";
+
+function line(status, label, detail) {
+  return status.padEnd(4) + "  " + label + (detail ? " — " + detail : "");
+}
+
+function has(root, rel, needle) {
+  const p = path.join(root, rel);
+  if (!exists(p)) return false;
+  if (!needle) return true;
+  return fs.readFileSync(p, "utf8").includes(needle);
+}
+
+export function runDoctor(root) {
+  const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
+  const info = detect(root, manifest?.stack ?? null);
+  const rows = [];
+  const add = (status, label, detail) => rows.push({ status, label, detail });
+
+  if (has(root, "AGENTS.md", "ui-guardrails:start")) add("PASS", "AGENTS.md", "hard rules present");
+  else if (exists(path.join(root, "AGENTS.md"))) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
+  else add("FAIL", "AGENTS.md", "missing");
+
+  if (exists(path.join(root, ".guardrails/BACKGROUND.md"))) add("PASS", "BACKGROUND.md", ".guardrails/BACKGROUND.md");
+  else add("FAIL", "BACKGROUND.md", "missing");
+
+  const tools = manifest?.tools ?? ["cursor", "claude", "copilot"];
+  const skillIds = ["no-prose", "no-comments", "create-verification-skill", "shift-left", "intent-compete", "statechart"];
+  if (tools.includes("cursor")) {
+    const missing = skillIds.filter((id) => !exists(path.join(root, ".cursor/skills", id, "SKILL.md")));
+    add(missing.length ? "FAIL" : "PASS", "Cursor skills", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+  }
+  if (tools.includes("claude")) {
+    const missing = skillIds.filter((id) => !exists(path.join(root, ".claude/commands", id + ".md")));
+    add(missing.length ? "FAIL" : "PASS", "Claude commands", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+  }
+  if (tools.includes("copilot")) {
+    const missing = skillIds.filter((id) => !exists(path.join(root, ".github/prompts", id + ".prompt.md")));
+    add(missing.length ? "FAIL" : "PASS", "Copilot prompts", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+  }
+
+  add(
+    exists(path.join(root, ".guardrails/eslint-plugin-ui-guardrails.mjs")) ? "PASS" : "FAIL",
+    "ESLint plugin",
+    ".guardrails/eslint-plugin-ui-guardrails.mjs",
+  );
+  add(exists(path.join(root, "eslint.config.guardrails.mjs")) ? "PASS" : "FAIL", "ESLint config", "eslint.config.guardrails.mjs");
+  add(exists(path.join(root, "scripts/verify.mjs")) ? "PASS" : "FAIL", "scripts/verify.mjs", "present");
+  add(exists(path.join(root, "docs/feature-map.md")) ? "PASS" : "FAIL", "docs/feature-map.md", "present");
+
+  const scripts = info.pkg?.scripts ?? {};
+  for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
+    add(scripts[name] ? "PASS" : "FAIL", "script " + name, scripts[name] ?? "missing");
+  }
+
+  add(
+    "PASS",
+    "detected",
+    "stack=" + info.stack.kind + " pm=" + info.packageManager + " linter=" + (info.linter.kinds.join(",") || "none"),
+  );
+
+  const fail = rows.filter((r) => r.status === "FAIL").length;
+  const warn = rows.filter((r) => r.status === "WARN").length;
+  const text = rows.map((r) => line(r.status, r.label, r.detail)).join("\n") + "\ndoctor: " + (fail ? "FAIL" : warn ? "WARN" : "PASS") + " (" + fail + " fail, " + warn + " warn)";
+  return { rows, fail, warn, text, exitCode: fail ? 1 : 0 };
+}
+
+export function runCheck(root) {
+  const parts = [];
+  let code = 0;
+  const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
+  const eslintBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "eslint.cmd" : "eslint");
+  if (!exists(lintConfig)) {
+    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run ui-guardrails init first.");
+    code = 1;
+  } else if (!exists(eslintBin)) {
+    parts.push("WARN  local eslint not installed; skipped lint.");
+  } else {
+    const lint = spawnSync(eslintBin, ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails lint (exit " + lint.status + ")");
+    if (out) parts.push(out);
+    if (lint.status !== 0) code = 1;
+  }
+  const verify = path.join(root, "scripts", "verify.mjs");
+  if (!exists(verify)) {
+    parts.push("FAIL  scripts/verify.mjs missing");
+    code = 1;
+  } else {
+    const v = spawnSync(process.execPath, [verify, "--doctor"], { cwd: root, encoding: "utf8" });
+    const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
+    parts.push((v.status === 0 ? "PASS" : "FAIL") + "  verify --doctor (exit " + v.status + ")");
+    if (out) parts.push(out);
+    if (v.status !== 0) code = 1;
+  }
+  parts.push("check: " + (code ? "FAIL" : "PASS"));
+  return { text: parts.join("\n"), exitCode: code };
+}
