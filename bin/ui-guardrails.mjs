@@ -4,13 +4,13 @@ import { parseTools, runInit } from "../src/init.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
 
-const USAGE = `ai-ui-guardrails — reusable AI guardrails for Tauri, Web, and Electron UI repos
+const USAGE = `guardrails-for-ai — reusable AI guardrails for Tauri, Web, and Electron UI repos
 
 Usage:
-  ui-guardrails                  Run interactive setup wizard (when in a TTY)
-  ui-guardrails init [dir] [options]
-  ui-guardrails doctor [dir]
-  ui-guardrails check [dir]
+  guardrails-for-ai              Run interactive setup wizard (when in a TTY)
+  guardrails-for-ai init [dir] [options]
+  guardrails-for-ai doctor [dir]
+  guardrails-for-ai check [dir]
 
 Options (init):
   -y, --yes                  Skip interactive wizard (use auto-detected defaults)

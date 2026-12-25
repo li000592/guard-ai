@@ -3,7 +3,7 @@ import * as p from "@clack/prompts";
 import { detect } from "./detect.mjs";
 
 export async function runInitWizard(initialDir = ".") {
-  p.intro("ai-ui-guardrails");
+  p.intro("guardrails-for-ai");
 
   const dirAns = await p.text({
     message: "Target directory",

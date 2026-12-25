@@ -1,11 +1,11 @@
 {
-  "name": "ai-ui-guardrails",
+  "name": "guardrails-for-ai",
   "version": "0.1.0",
-  "description": "AI-first engineering guardrails, interactive setup wizard, ESLint rules, and verification scaffolds for Tauri, Web (React/Vite), and Electron UI repositories.",
+  "description": "AI-first engineering guardrails, interactive setup wizard, ESLint rules, and verification scaffolds for AI coding agents (Tauri, Web, Electron).",
   "type": "module",
   "bin": {
-    "ui-guardrails": "./bin/ui-guardrails.mjs",
-    "create-ai-ui-guardrails": "./bin/ui-guardrails.mjs"
+    "guardrails-for-ai": "./bin/ui-guardrails.mjs",
+    "create-guardrails-for-ai": "./bin/ui-guardrails.mjs"
   },
   "files": [
     "bin",

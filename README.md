@@ -1,6 +1,6 @@
-# ui-guardrails
+# guardrails-for-ai
 
-> **AI-first engineering guardrails for UI repositories** — designed for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, etc.) to follow deterministic rules and prove their work, and for **humans** to inspect, review, and evolve the system over time.
+> **AI-first engineering guardrails** — designed for **AI coding agents** (Cursor, Claude Code, GitHub Copilot, etc.) to follow deterministic rules and prove their work, and for **humans** to inspect, review, and evolve the system over time.
 
 Drop-in CLI, ESLint rules, verification harness scaffolds, reusable skills/workflows, and curated background rationale for **Tauri v2**, **Web (React / Vite)**, and **Electron** UI repos.
 
@@ -17,22 +17,22 @@ Powered by `@clack/prompts` (Node.js 18+) for the interactive setup UI, with `--
 
 ```bash
 # Interactive setup wizard (like `create-vite` — asks dir, stack, AI tools, strict React)
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs
 
 # Preview changes without writing
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --dry-run
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --dry-run
 
 # Non-interactive install for AI agents / CI (auto-detects stack & defaults)
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --yes
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --yes
 
 # Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --strict-react
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --strict-react
 
 # Check installation health
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs doctor .
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs doctor .
 
 # Run ESLint guardrails + verify --doctor
-node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs check .
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs check .
 ```
 
 ## Installed Files
