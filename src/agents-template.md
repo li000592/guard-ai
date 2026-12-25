@@ -82,3 +82,8 @@ Wait for user approval before adding a new lint/test/script.
 
 ## 8. Workflows
 - `no-prose` · `no-comments` · `create-verification-skill` · `shift-left` · `intent-compete` · `statechart`
+
+## 9. Burn-In Mode (Default Recommended)
+While calibrating guardrails on a repo, log real outcomes to `.guardrails/log.jsonl` (gitignored):
+- `guardrails-for-ai log . --event catch|false-positive|override|skill --target <name> --msg "<summary>"`
+- Review periodically with `guardrails-for-ai report .` to keep high-signal checks and prune noisy ones.

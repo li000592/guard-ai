@@ -7,6 +7,7 @@ import { detect } from "../src/detect.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { runDoctor } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
+import { appendLog, formatReport, readLogs } from "../src/telemetry.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -80,4 +81,16 @@ test("no-suppression-comments flags bare disable and allows https URL", () => {
   visitor.Program();
   assert.equal(reports.length, 1);
   assert.equal(reports[0].loc.start.line, 1);
+});
+
+test("burn-in telemetry logs events and summarizes report", () => {
+  const dir = makeTemp("ui-g-log-");
+  appendLog(dir, { cmd: "check", exitCode: 0, durationMs: 12 });
+  appendLog(dir, { event: "catch", target: "vp-lint", msg: "unused layout var" });
+  appendLog(dir, { event: "false-positive", target: "no-comments", msg: "external doc link" });
+  assert.equal(readLogs(dir).length, 3);
+  const report = formatReport(dir);
+  assert.ok(report.includes("CLI runs: 1 (0 failed)"));
+  assert.ok(report.includes("catch"));
+  assert.ok(report.includes("false-positive"));
 });

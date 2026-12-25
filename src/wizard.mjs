@@ -56,8 +56,17 @@ export async function runInitWizard(initialDir = ".") {
     return { cancelled: true };
   }
 
+  const burnIn = await p.confirm({
+    message: "Enable burn-in mode to log what guardrails do? (recommended)",
+    initialValue: true,
+  });
+  if (p.isCancel(burnIn)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+
   const ok = await p.confirm({
-    message: `Install into ${root} (${stack}, ${toolsSelected.join(", ")}, strict-react=${strictReact})?`,
+    message: `Install into ${root} (${stack}, ${toolsSelected.join(", ")}, strict-react=${strictReact}, burn-in=${burnIn})?`,
     initialValue: true,
   });
   if (p.isCancel(ok) || !ok) {
@@ -71,5 +80,6 @@ export async function runInitWizard(initialDir = ".") {
     stack,
     tools: toolsSelected.join(","),
     strictReact,
+    burnIn,
   };
 }

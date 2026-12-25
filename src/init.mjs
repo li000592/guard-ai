@@ -407,6 +407,7 @@ export function buildPlan(root, options) {
   const manifestPath = path.join(root, ".guardrails", "manifest.json");
   const manifest = readJson(manifestPath) ?? { files: {}, strictReact: false };
   const strictReact = Boolean(options.strictReact || manifest.strictReact);
+  const burnIn = options.burnIn !== undefined ? Boolean(options.burnIn) : (manifest.burnIn ?? true);
   const tools = options.tools;
   const force = Boolean(options.force);
   const plans = [];
@@ -439,7 +440,7 @@ export function buildPlan(root, options) {
   if (exists(gitignore)) {
     const g = readText(gitignore);
     const lines = g.split(/\r?\n/).map((l) => l.trim());
-    const additions = [".guardrails/evidence/", ".guardrails/verify-state.json", ".guardrails/verify-launch.log"].filter(
+    const additions = [".guardrails/evidence/", ".guardrails/verify-state.json", ".guardrails/verify-launch.log", ".guardrails/log.jsonl"].filter(
       (entry) => !lines.includes(entry) && !lines.includes(".guardrails/"),
     );
     if (additions.length) {
@@ -454,7 +455,7 @@ export function buildPlan(root, options) {
     }
   }
 
-  return { info, plans, strictReact, tools, manifest };
+  return { info, plans, strictReact, burnIn, tools, manifest };
 }
 
 function applyPlan(root, plan, strictReact, tools) {
@@ -462,6 +463,7 @@ function applyPlan(root, plan, strictReact, tools) {
     version: 1,
     stack: plan.info.stack.kind,
     strictReact,
+    burnIn: plan.burnIn,
     tools,
     files: { ...(plan.manifest.files ?? {}) },
   };
@@ -492,6 +494,7 @@ export function formatPlan(plan, dryRun) {
     "linter: " + (info.linter.kinds.join(", ") || "none detected"),
     "tools: " + plan.tools.join(","),
     "strict-react: " + plan.strictReact,
+    "burn-in: " + plan.burnIn + (plan.burnIn ? " (default recommended — logs to .guardrails/log.jsonl)" : ""),
     "",
   ];
   for (const item of plan.plans) {

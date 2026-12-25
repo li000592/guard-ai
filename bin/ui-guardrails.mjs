@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseTools, runInit } from "../src/init.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
+import { appendLog, formatReport } from "../src/telemetry.mjs";
 
 const USAGE = `guardrails-for-ai — reusable AI guardrails for Tauri, Web, and Electron UI repos
 
@@ -11,6 +12,11 @@ Usage:
   guardrails-for-ai init [dir] [options]
   guardrails-for-ai doctor [dir]
   guardrails-for-ai check [dir]
+  guardrails-for-ai log [dir] --event <type> [--target <name>] [--msg <text>]
+  guardrails-for-ai report [dir]
+
+Event types (burn-in mode):
+  catch | false-positive | override | skill | note
 
 Options (init):
   -y, --yes                  Skip interactive wizard (use auto-detected defaults)
@@ -31,7 +37,7 @@ function parseArgs(argv) {
     return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: false, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", yes: false, dryRun: false, strictReact: false, force: false, tools: null, stack: null, explicitFlags: false };
+  const opts = { cmd, dir: ".", yes: false, dryRun: false, strictReact: false, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   let dirSet = false;
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -43,6 +49,12 @@ function parseArgs(argv) {
     else if (a.startsWith("--tools=")) { opts.tools = a.slice("--tools=".length); opts.explicitFlags = true; }
     else if (a === "--stack" && i + 1 < args.length) { opts.stack = args[++i]; opts.explicitFlags = true; }
     else if (a.startsWith("--stack=")) { opts.stack = a.slice("--stack=".length); opts.explicitFlags = true; }
+    else if (a === "--event" && i + 1 < args.length) opts.event = args[++i];
+    else if (a.startsWith("--event=")) opts.event = a.slice("--event=".length);
+    else if (a === "--target" && i + 1 < args.length) opts.target = args[++i];
+    else if (a.startsWith("--target=")) opts.target = a.slice("--target=".length);
+    else if (a === "--msg" && i + 1 < args.length) opts.msg = args[++i];
+    else if (a.startsWith("--msg=")) opts.msg = a.slice("--msg=".length);
     else if (!a.startsWith("-") && !dirSet) {
       opts.dir = a;
       dirSet = true;
@@ -60,10 +72,12 @@ async function main() {
     process.exit(0);
   }
   let root = path.resolve(opts.dir);
+  const startMs = Date.now();
   if (opts.cmd === "init") {
     let stack = opts.stack;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
+    let burnIn = undefined;
     if (!opts.yes && !opts.explicitFlags && process.stdin.isTTY) {
       const wiz = await runInitWizard(opts.dir);
       if (wiz.cancelled) {
@@ -74,24 +88,37 @@ async function main() {
       stack = wiz.stack;
       toolsRaw = wiz.tools;
       strictReact = wiz.strictReact;
+      burnIn = wiz.burnIn;
     }
     const tools = parseTools(toolsRaw);
-    const { text } = runInit(root, {
+    const { text, plan } = runInit(root, {
       dryRun: opts.dryRun,
       strictReact,
+      burnIn,
       force: opts.force,
       tools,
       stack,
     });
     console.log(text);
+    if (!opts.dryRun) {
+      appendLog(root, { cmd: "init", exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind });
+    }
   } else if (opts.cmd === "doctor") {
     const res = runDoctor(root);
     console.log(res.text);
+    appendLog(root, { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn });
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
     const res = runCheck(root);
     console.log(res.text);
+    appendLog(root, { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs });
     process.exit(res.exitCode);
+  } else if (opts.cmd === "log") {
+    if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");
+    const rec = appendLog(root, { event: opts.event, target: opts.target ?? undefined, msg: opts.msg ?? undefined });
+    console.log("Logged:", JSON.stringify(rec));
+  } else if (opts.cmd === "report") {
+    console.log(formatReport(root));
   } else {
     throw new Error("Unknown command: " + opts.cmd);
   }

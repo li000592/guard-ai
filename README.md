@@ -33,6 +33,10 @@ node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs doctor .
 
 # Run ESLint guardrails + verify --doctor
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs check .
+
+# Burn-in mode: record what guardrails caught / missed, then review
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs log . --event catch --target vp-lint --msg "caught unused var"
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
 ```
 
 ## Installed Files
