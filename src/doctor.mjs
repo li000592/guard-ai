@@ -14,6 +14,43 @@ function has(root, rel, needle) {
   return fs.readFileSync(p, "utf8").includes(needle);
 }
 
+const KNOWN_EXT_RE = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|yml|yaml|toml|rs|css|html|sh|jsonl|conf)$/;
+
+export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-map.md"]) {
+  const stale = [];
+  for (const rel of docRels) {
+    const abs = path.join(root, rel);
+    if (!exists(abs)) continue;
+    const text = fs.readFileSync(abs, "utf8");
+    const seen = new Set();
+    for (const m of text.matchAll(/`([^`\n]+)`/g)) {
+      const token = m[1].trim().replace(/^\.\//, "");
+      if (
+        !token ||
+        seen.has(token) ||
+        token.includes(" ") ||
+        token.includes("*") ||
+        token.includes("<") ||
+        token.includes(">") ||
+        token.includes("://") ||
+        token.startsWith("/") ||
+        token.startsWith("-") ||
+        token.startsWith("dist/") ||
+        token.endsWith("log.jsonl")
+      ) {
+        continue;
+      }
+      if (!token.includes("/") && !KNOWN_EXT_RE.test(token)) continue;
+      if (!KNOWN_EXT_RE.test(token)) continue;
+      seen.add(token);
+      if (!exists(path.join(root, token))) {
+        stale.push({ doc: rel, ref: token });
+      }
+    }
+  }
+  return stale;
+}
+
 export function runDoctor(root) {
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const info = detect(root, manifest?.stack ?? null);
@@ -54,6 +91,13 @@ export function runDoctor(root) {
   const scripts = info.pkg?.scripts ?? {};
   for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
     add(scripts[name] ? "PASS" : "FAIL", "script " + name, scripts[name] ?? "missing");
+  }
+
+  const stale = findStaleDocPaths(root);
+  if (stale.length) {
+    add("WARN", "doc path refs", stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+  } else {
+    add("PASS", "doc path refs", "all referenced files exist");
   }
 
   add(

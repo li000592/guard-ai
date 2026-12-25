@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { detect } from "../src/detect.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
-import { runDoctor } from "../src/doctor.mjs";
+import { findStaleDocPaths, runDoctor } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendLog, formatReport, readLogs } from "../src/telemetry.mjs";
 
@@ -93,4 +93,17 @@ test("burn-in telemetry logs events and summarizes report", () => {
   assert.ok(report.includes("CLI runs: 1 (0 failed)"));
   assert.ok(report.includes("catch"));
   assert.ok(report.includes("false-positive"));
+});
+
+test("findStaleDocPaths flags missing files and ignores valid refs", () => {
+  const dir = makeTemp("ui-g-stale-");
+  fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "exists.ts"), "export const a = 1;\n");
+  fs.writeFileSync(
+    path.join(dir, "docs", "feature-map.md"),
+    "See `exists.ts`, `missing/gone.ts`, and `https://example.com/a.ts`.\n",
+  );
+  const stale = findStaleDocPaths(dir);
+  assert.equal(stale.length, 1);
+  assert.equal(stale[0].ref, "missing/gone.ts");
 });
