@@ -370,9 +370,13 @@ function planPackageScripts(plans, root, pm) {
   const pkg = JSON.parse(raw);
   const scripts = { ...(pkg.scripts ?? {}) };
   const rp = runPrefix(pm);
+  const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  const useVp = Boolean(deps["vite-plus"] || scripts.lint === "vp lint");
   const wanted = {
     "verify:doctor": "node scripts/verify.mjs --doctor",
-    "guardrails:lint": "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
+    "guardrails:lint": useVp
+      ? "vp lint"
+      : "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
     "guardrails:check": `${rp} guardrails:lint && ${rp} verify:doctor`,
   };
   const added = [];
