@@ -8,8 +8,8 @@ import { SKILLS } from "./prompts.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const START = "<!-- ui-guardrails:start -->";
 const END = "<!-- ui-guardrails:end -->";
-const JS_START = "// ui-guardrails:start https://github.com/li000592/ui-guardrails";
-const JS_END = "// ui-guardrails:end https://github.com/li000592/ui-guardrails";
+const JS_START = "// ui-guardrails:start https://github.com/li000592/ai-ui-guardrails";
+const JS_END = "// ui-guardrails:end https://github.com/li000592/ai-ui-guardrails";
 
 function sha(text) {
   return crypto.createHash("sha256").update(text).digest("hex");

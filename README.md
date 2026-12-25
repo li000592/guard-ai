@@ -17,19 +17,19 @@ Zero runtime dependencies (Node.js 18+). Inspired by Lauren Tan's (`@poteto`) 20
 
 ```bash
 # Preview changes without writing
-node /path/to/ui-guardrails/bin/ui-guardrails.mjs init . --dry-run
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --dry-run
 
 # Install into a Tauri / Web / Electron UI repo
-node /path/to/ui-guardrails/bin/ui-guardrails.mjs init .
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init .
 
 # Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
-node /path/to/ui-guardrails/bin/ui-guardrails.mjs init . --strict-react
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs init . --strict-react
 
 # Check installation health
-node /path/to/ui-guardrails/bin/ui-guardrails.mjs doctor .
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs doctor .
 
 # Run ESLint guardrails + verify --doctor
-node /path/to/ui-guardrails/bin/ui-guardrails.mjs check .
+node /path/to/ai-ui-guardrails/bin/ui-guardrails.mjs check .
 ```
 
 ## Installed Files
