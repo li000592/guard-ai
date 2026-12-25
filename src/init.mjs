@@ -101,6 +101,8 @@ function eslintConfigSource(info, strictReact) {
     ? `      "ui-guardrails/no-product-use-effect": ["error", { ...layout, allow: [] }],\n`
     : "";
 
+  const needsLayout = info.stack.kind === "electron" || strictReact;
+  const layoutLine = needsLayout ? `const layout = ${JSON.stringify(layout)};\n\n` : "";
   return `import { createRequire } from "node:module";
 import guardrails from "./.guardrails/eslint-plugin-ui-guardrails.mjs";
 
@@ -112,9 +114,7 @@ try {
   tsParser = undefined;
 }
 
-const layout = ${JSON.stringify(layout)};
-
-const config = [
+${layoutLine}const config = [
   {
     files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
     ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/build/**", ".guardrails/**", "**/src/generated/**"],

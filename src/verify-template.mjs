@@ -37,7 +37,7 @@ function hasFile(rel) {
 function doctor() {
   const pkgPath = path.join(ROOT, "package.json");
   const pkg = hasFile("package.json") ? JSON.parse(fs.readFileSync(pkgPath, "utf8")) : {};
-  const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const rows = [];
   rows.push([hasFile("package.json") ? "PASS" : "FAIL", "package.json", pkg.name ?? "missing"]);
   rows.push([hasFile("docs/feature-map.md") ? "PASS" : "WARN", "docs/feature-map.md", hasFile("docs/feature-map.md") ? "present" : "missing"]);
