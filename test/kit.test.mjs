@@ -30,7 +30,7 @@ import {
   setBurnIn,
   summarizeRuleHits,
 } from "../src/telemetry.mjs";
-import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
+import { createStyler, formatBanner, formatBurnInOutput, formatStatusOutput } from "../src/ui.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -200,15 +200,27 @@ test("burn-in auto telemetry captures bounded rule metadata, separates manual ca
   assert.ok(report.includes("Manual outcomes (escaped bugs / overrides / skills):"), report);
   assert.ok(report.includes("manual catch(es) outside linter coverage"), report);
 
-  assert.equal(formatBurnInHint(dir, true), "burn-in: 6 runs logged · run 'gai report' to review rules");
+  assert.equal(
+    formatBurnInHint(dir, true),
+    `burn-in: 0 hits · 6 runs (5 pass, 1 fail) -> ${path.join(".guardrails", "log.jsonl")}`,
+  );
   assert.equal(
     formatBurnInHint(dir, true, [
       { ruleId: "drogon/no-sync-db-and-orm", count: 2 },
       { ruleId: "cpp/no-bare-nolint", count: 1 },
     ]),
-    "burn-in: 6 runs logged · hit: drogon/no-sync-db-and-orm (2), cpp/no-bare-nolint (1)\nfeedback: gai log --event false-positive|catch --target <rule>",
+    "burn-in: hit drogon/no-sync-db-and-orm (2), cpp/no-bare-nolint (1) · 6 runs (5 pass, 1 fail)\nfeedback: gai log --event false-positive|catch --target <rule>",
   );
   assert.equal(formatBurnInHint(dir, false), "");
+
+  const styledHint = formatBurnInOutput(formatBurnInHint(dir, true), createStyler(true));
+  assert.ok(styledHint.includes("📊"));
+  const plainHint = formatBurnInOutput(formatBurnInHint(dir, true), createStyler(false));
+  assert.equal(plainHint.includes("📊"), false);
+  const styledReport = formatBurnInOutput(report, createStyler(true));
+  assert.ok(styledReport.includes("📏"));
+  assert.ok(styledReport.includes("🐞"));
+  assert.ok(styledReport.includes("💡"));
 
   // File size rotation keeps valid JSONL lines
   const bigMsg = "x".repeat(120 * 1024);

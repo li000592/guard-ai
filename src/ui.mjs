@@ -63,3 +63,34 @@ export function formatStatusOutput(text, styler = createStyler()) {
     })
     .join("\n");
 }
+
+export function formatBurnInOutput(text, styler = createStyler()) {
+  if (!styler.enabled || !text) return text;
+  return text
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("burn-in: 0 hits")) {
+        return `${styler.cyan("📊")} ${styler.dim(line)}`;
+      }
+      if (line.startsWith("burn-in: hit")) {
+        return `${styler.yellow("🚨")} ${styler.bold(styler.yellow(line))}`;
+      }
+      if (line.startsWith("feedback:")) {
+        return `${styler.cyan("💬")} ${styler.cyan(line)}`;
+      }
+      if (line.startsWith("guard-ai burn-in report")) {
+        return `${styler.cyan("📊")} ${styler.bold(styler.cyan(line))}`;
+      }
+      if (line.startsWith("Rule telemetry (auto):")) {
+        return `${styler.bold("📏 " + line)}`;
+      }
+      if (line.startsWith("Manual outcomes")) {
+        return `${styler.bold("🐞 " + line)}`;
+      }
+      if (line.startsWith("Improvement hints:")) {
+        return `${styler.bold("💡 " + line)}`;
+      }
+      return line;
+    })
+    .join("\n");
+}

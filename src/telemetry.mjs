@@ -158,10 +158,13 @@ export function formatBurnInHint(root, enabled = undefined, rules = []) {
   const on = enabled !== undefined ? Boolean(enabled) : isBurnInEnabled(root);
   if (!on) return "";
   const entries = readLogs(root);
-  const runs = entries.filter((e) => Boolean(e.cmd)).length;
-  const runLabel = `burn-in: ${runs} run${runs === 1 ? "" : "s"} logged`;
+  const runEntries = entries.filter((e) => Boolean(e.cmd));
+  const runs = runEntries.length;
+  const failed = runEntries.filter((e) => Boolean(e.exitCode && e.exitCode !== 0)).length;
+  const passed = runs - failed;
+  const stats = `${runs} run${runs === 1 ? "" : "s"} (${passed} pass, ${failed} fail)`;
   if (!Array.isArray(rules) || rules.length === 0) {
-    return `${runLabel} · run 'gai report' to review rules`;
+    return `burn-in: 0 hits · ${stats} -> ${LOG_REL}`;
   }
   const byRule = new Map();
   for (const r of rules) {
@@ -170,12 +173,12 @@ export function formatBurnInHint(root, enabled = undefined, rules = []) {
     byRule.set(r.ruleId, (byRule.get(r.ruleId) ?? 0) + count);
   }
   if (byRule.size === 0) {
-    return `${runLabel} · run 'gai report' to review rules`;
+    return `burn-in: 0 hits · ${stats} -> ${LOG_REL}`;
   }
   const sorted = [...byRule.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const shown = sorted.slice(0, 5).map(([id, n]) => `${id} (${n})`);
   const more = sorted.length > 5 ? `, +${sorted.length - 5} more` : "";
-  return `${runLabel} · hit: ${shown.join(", ")}${more}\nfeedback: gai log --event false-positive|catch --target <rule>`;
+  return `burn-in: hit ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>`;
 }
 
 export function formatReport(root) {

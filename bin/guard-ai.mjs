@@ -16,7 +16,7 @@ import {
   isBurnInEnabled,
   setBurnIn,
 } from "../src/telemetry.mjs";
-import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
+import { createStyler, formatBanner, formatBurnInOutput, formatStatusOutput } from "../src/ui.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8"));
@@ -192,7 +192,7 @@ async function main() {
       burnOn,
     );
     const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(hint);
+    if (hint) console.log(formatBurnInOutput(hint, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "integrity") {
     console.log(BANNER);
@@ -217,7 +217,7 @@ async function main() {
       burnOn,
     );
     const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(hint);
+    if (hint) console.log(formatBurnInOutput(hint, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "verify-deps") {
     console.log(BANNER);
@@ -253,7 +253,7 @@ async function main() {
       burnOn,
     );
     const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(hint);
+    if (hint) console.log(formatBurnInOutput(hint, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "on" || opts.mode === "off") {
@@ -274,7 +274,7 @@ async function main() {
     console.log("Logged:", JSON.stringify(rec));
   } else if (opts.cmd === "report") {
     console.log(BANNER);
-    console.log(formatReport(root));
+    console.log(formatBurnInOutput(formatReport(root), styler));
   } else {
     throw new Error("Unknown command: " + opts.cmd);
   }
