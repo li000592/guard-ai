@@ -779,7 +779,8 @@ export function runDrogonLint(root, options = {}) {
   const start = Date.now();
   const findings = [];
   const lintOpts = resolveLintOptions(root, options);
-  for (const file of walkCppFiles(root)) {
+  const files = walkCppFiles(root);
+  for (const file of files) {
     const source = fs.readFileSync(file.abs, "utf8");
     findings.push(...lintCppFile(file.rel, source, lintOpts));
   }
@@ -787,7 +788,7 @@ export function runDrogonLint(root, options = {}) {
   const warn = findings.filter((f) => f.severity === "WARN").length;
   const status = fail ? "FAIL" : warn ? "WARN" : "PASS";
   const header = `${status}  drogon lint (${Date.now() - start}ms) — ${
-    findings.length === 0 ? "no C++ / Drogon guardrail findings" : `${fail} fail, ${warn} warn`
+    findings.length === 0 ? `0 findings (${files.length} C++ files)` : `${fail} fail, ${warn} warn`
   }`;
   const details = findings.map((f) => `  ${f.severity.padEnd(4)}  ${f.rule}  ${f.message}`);
   return { findings, fail, warn, exitCode: fail ? 1 : 0, text: [header, ...details].join("\n") };
