@@ -26,7 +26,7 @@ Most "AI rules" are giant markdown files that drift out of date and get ignored.
 | **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) and `explanatoryComments` |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
 | **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `.clang-tidy` baseline included (`src/templates/clang-tidy.yaml`), `-Werror`, UCI single-writer |
-| **Drogon Web Server** | ✅ Phase 1 | Lexical `gai lint` for NOLINT, DrogonTest integrity, and FastDbClient/sync API checks |
+| **Drogon Web Server** | ✅ Phase 1.5 | Lexical `gai lint` for NOLINT, DrogonTest/GTest integrity, FastDbClient/sync API checks, and optional multi-product boundaries |
 | **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
 ---
@@ -105,7 +105,7 @@ Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > aut
 
 | Path | Purpose |
 | --- | --- |
-| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `verify`) |
+| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `multiProduct`, `dirs`, `verify`) |
 | `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
 | `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |

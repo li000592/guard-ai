@@ -93,6 +93,20 @@ function hasCppSources(root) {
   );
 }
 
+function childDirCount(dir) {
+  if (!exists(dir) || !fs.statSync(dir).isDirectory()) return 0;
+  return fs.readdirSync(dir, { withFileTypes: true }).filter((ent) => ent.isDirectory() && !ent.name.startsWith(".")).length;
+}
+
+export function detectMultiProduct(root, dirs = {}) {
+  const candidates = [
+    ...(Array.isArray(dirs.platforms) ? dirs.platforms : []),
+    "platforms",
+    "src/platforms",
+  ];
+  return [...new Set(candidates)].some((rel) => childDirCount(path.join(root, rel)) >= 2);
+}
+
 export function detectCapabilities(root, pkg, stack) {
   const js =
     stack.kind !== "drogon" ||

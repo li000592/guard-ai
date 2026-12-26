@@ -36,9 +36,11 @@ Usage:
 Options (init):
   -y, --yes                     Skip interactive wizard (use auto-detected defaults)
   --dry-run                     Print planned changes without writing files
-  --stack <tauri|web|electron>  Override auto-detected UI stack
+  --stack <tauri|web|electron|drogon>  Override auto-detected stack
   --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: all)
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
+  --multi-product               Inject Drogon multi-product hardware isolation rules
+  --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
   --force                       Overwrite user-edited managed files
   -v, --version                 Print version
@@ -50,10 +52,10 @@ function parseArgs(argv) {
   if (args.includes("-h") || args.includes("--help")) return { help: true };
   if (args.includes("-v") || args.includes("--version")) return { version: true };
   if (!args.length) {
-    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
+    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -62,6 +64,8 @@ function parseArgs(argv) {
     else if (a === "--json") opts.json = true;
     else if (a === "--dry-run") { opts.dryRun = true; opts.explicitFlags = true; }
     else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
+    else if (a === "--multi-product") { opts.multiProduct = true; opts.explicitFlags = true; }
+    else if (a === "--no-multi-product") { opts.multiProduct = false; opts.explicitFlags = true; }
     else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
     else if (a === "--no-burn-in") { opts.burnIn = false; opts.explicitFlags = true; }
     else if (a === "--force") { opts.force = true; opts.explicitFlags = true; }
@@ -148,6 +152,7 @@ async function main() {
     const { text, plan } = runInit(root, {
       dryRun: opts.dryRun,
       strictReact,
+      multiProduct: opts.multiProduct,
       burnIn,
       force: opts.force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,

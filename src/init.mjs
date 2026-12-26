@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { detect, exists, readJson } from "./detect.mjs";
+import { detect, detectMultiProduct, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
@@ -84,19 +84,29 @@ function extraMatrixRows(info, strictReact) {
   return rows.join("\n");
 }
 
-export function renderAgents(info, strictReact) {
+export function renderDrogonRules(multiProduct) {
+  const multi = multiProduct ? template("templates/drogon-multi-product.md").trimEnd() + "\n\n" : "";
+  return template("templates/drogon-cpp-rules.md")
+    .replace("{{MULTI_PRODUCT_RULES}}\n", multi)
+    .replace("{{TEST_SECTION}}", multiProduct ? "4" : "3")
+    .replace("{{GATE_SECTION}}", multiProduct ? "5" : "4");
+}
+
+export function renderAgents(info, strictReact, multiProduct = false) {
   const rp = runPrefix(info.packageManager);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
     : "- `useEffect` ban is off by default. Enable `strictReact: true` in `guard.config.mjs` (or run `gai init --strict-react`) to enforce it in UI product code.";
 
-  return template("agents-template.md")
+  const base = template("agents-template.md")
     .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
     .replaceAll("{{RUN_PREFIX}}", rp)
     .replaceAll("{{EXTRA_MATRIX_ROWS}}", extraMatrixRows(info, strictReact))
     .replaceAll("{{STACK_RULES}}", stackRules(info))
     .replaceAll("{{REACT_RULE}}", reactRule)
     .replace(/\n{3,}/g, "\n\n");
+  if (info.stack.kind !== "drogon") return base;
+  return base.trimEnd() + "\n\n" + renderDrogonRules(multiProduct).trimEnd() + "\n";
 }
 
 function eslintConfigSource(info, strictReact, strict, explanatoryComments) {
@@ -443,6 +453,12 @@ export function buildPlan(root, options = {}) {
         : (manifest.burnIn ?? true);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const strict = Boolean(cfg.strict);
+  const multiProduct =
+    options.multiProduct !== undefined
+      ? Boolean(options.multiProduct)
+      : cfg.multiProduct !== undefined
+        ? Boolean(cfg.multiProduct)
+        : info.stack.kind === "drogon" && detectMultiProduct(root, cfg.dirs);
   const detectedTools = detectExistingTools(root);
   const tools = parseTools(
     options.tools ??
@@ -461,6 +477,18 @@ export function buildPlan(root, options = {}) {
     burnIn,
     strictReact,
     explanatoryComments,
+    multiProduct,
+    dirs:
+      info.stack.kind === "drogon"
+        ? {
+            core: ["core"],
+            hal: ["hal"],
+            infra: ["infra"],
+            platforms: ["platforms", "src/platforms"],
+            unitTests: ["tests/unit"],
+            ...(cfg.dirs ?? {}),
+          }
+        : cfg.dirs,
     devCmd,
   });
   if (!exists(path.join(root, configRel))) {
@@ -471,7 +499,7 @@ export function buildPlan(root, options = {}) {
     plans.push({ rel: configRel, action: "unchanged", contents: readText(path.join(root, configRel)), kind: "config" });
   }
 
-  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact), manifest, force);
+  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact, multiProduct), manifest, force);
   planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
   if (tools.includes("antigravity")) {
@@ -557,7 +585,7 @@ export function buildPlan(root, options = {}) {
     }
   }
 
-  return { info, plans, strictReact, burnIn, tools, manifest };
+  return { info, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
 
 function applyPlan(root, plan, strictReact, tools) {

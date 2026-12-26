@@ -11,6 +11,8 @@ This repository is the **Vite+ style unified AI engineering guardrails CLI** (`g
 - `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardConfig` types
 - `src/config.mjs` — Vite-style `guard.config.mjs` loader, renderer, and `burnIn` updater
 - `src/agents-template.md` — compact hard rules installed as `AGENTS.md` in target repos
+- `src/templates/drogon-cpp-rules.md` — Drogon AGENTS block for event-loop, infra, and GTest/DrogonTest division rules
+- `src/templates/drogon-multi-product.md` — optional multi-product isolation section injected by `--multi-product` or `platforms/` detection
 - `src/background-template.md` — inverse-pyramid model, verification skill guide, anti-prose rationale, and case studies (installed as `.guardrails/BACKGROUND.md`)
 - `src/prompts.mjs` — 6 reusable workflow prompts (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`)
 - `src/init.mjs` — generates Cursor (`.cursor/`), Claude Code (`CLAUDE.md`, `.claude/`), and GitHub Copilot (`.github/copilot-instructions.md`, `.github/prompts/`) adapters

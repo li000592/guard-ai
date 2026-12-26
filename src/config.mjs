@@ -28,6 +28,7 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
+  if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
   if (raw.verify && typeof raw.verify === "object") {
     cfg.verify = {};
@@ -68,6 +69,18 @@ export function readConfigSync(root) {
   const commentsM = text.match(/["']?explanatoryComments["']?\s*:\s*(true|false)\b/);
   if (commentsM) cfg.explanatoryComments = commentsM[1] === "true";
 
+  const multiM = text.match(/["']?multiProduct["']?\s*:\s*(true|false)\b/);
+  if (multiM) cfg.multiProduct = multiM[1] === "true";
+
+  const dirsBlock = text.match(/["']?dirs["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (dirsBlock) {
+    cfg.dirs = {};
+    for (const key of ["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests"]) {
+      const listM = dirsBlock[1].match(new RegExp(`["']?${key}["']?\\s*:\\s*\\[([^\\]]*)\\]`));
+      if (listM) cfg.dirs[key] = [...listM[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+    }
+  }
+
   const toolsM = text.match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
   if (toolsM) {
     cfg.tools = [...toolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
@@ -87,8 +100,13 @@ export function readConfigSync(root) {
   return { file: rel, config: cfg };
 }
 
-export function renderConfigSource({ stack, tools, burnIn, strictReact, explanatoryComments, devCmd }) {
+export function renderConfigSource({ stack, tools, burnIn, strictReact, explanatoryComments, multiProduct, dirs, devCmd }) {
   const toolsJson = JSON.stringify(tools);
+  const extra = [];
+  if (stack === "drogon") extra.push(`  multiProduct: ${Boolean(multiProduct)},`);
+  if (dirs && typeof dirs === "object" && Object.keys(dirs).length) {
+    extra.push(`  dirs: ${JSON.stringify(dirs)},`);
+  }
   return `/** @type {import("guard-ai").GuardConfig} */
 export default {
   stack: ${JSON.stringify(stack)},
@@ -96,7 +114,7 @@ export default {
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
-  verify: {
+${extra.length ? extra.join("\n") + "\n" : ""}  verify: {
     cmd: ${JSON.stringify(devCmd || "pnpm dev")},
     url: "http://127.0.0.1:5173",
   },

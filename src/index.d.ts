@@ -12,6 +12,12 @@ export interface GuardDirsConfig {
   main?: string[];
   preload?: string[];
   renderer?: string[];
+  core?: string[];
+  hal?: string[];
+  infra?: string[];
+  platforms?: string[];
+  unitTests?: string[];
+  httpTests?: string[];
 }
 
 export interface GuardConfig {
@@ -27,7 +33,9 @@ export interface GuardConfig {
   strict?: boolean;
   /** Enforce `no-explanatory-comments` (default: `false`; also enabled by `strict` or `strictReact`). */
   explanatoryComments?: boolean;
-  /** Optional custom directory layout overrides (primarily for Electron). */
+  /** Enable Drogon multi-product isolation rules (auto-detected from `platforms/` when omitted). */
+  multiProduct?: boolean;
+  /** Optional custom directory layout overrides (Electron roles or Drogon `core` / `hal` / `platforms` / `unitTests`). */
   dirs?: GuardDirsConfig;
   /** Verification harness settings consumed by `scripts/verify.mjs`. */
   verify?: GuardVerifyConfig;

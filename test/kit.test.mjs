@@ -705,6 +705,37 @@ test("detects Drogon C++ stack and scaffolds .clang-tidy, .clang-format, and .ed
   const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
   assert.ok(agents.includes("Drogon C++20/23 Web Server"));
   assert.ok(agents.includes("LOG_INFO"));
+  assert.ok(agents.includes("<!-- guard-ai:drogon-cpp-rules:start -->"));
+  assert.ok(agents.includes("Testing Division & Integrity"));
+  assert.equal(agents.includes("Multi-Product Hardware Isolation"), false, agents);
+});
+
+test("drogon init injects C++ rules once and adds the multi-product section only when enabled", () => {
+  const single = makeTemp("ui-g-drogon-rules-");
+  fs.writeFileSync(path.join(single, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  runInit(single, { dryRun: false });
+  const agents = fs.readFileSync(path.join(single, "AGENTS.md"), "utf8");
+  assert.equal((agents.match(/guard-ai:drogon-cpp-rules:start/g) ?? []).length, 1);
+  assert.equal(agents.includes("Multi-Product Hardware Isolation"), false, agents);
+  const second = runInit(single, { dryRun: false });
+  assert.equal(second.plan.plans.some((p) => p.rel === "AGENTS.md" && ["create", "overwrite", "merge"].includes(p.action)), false);
+
+  const multi = makeTemp("ui-g-drogon-multi-");
+  fs.writeFileSync(path.join(multi, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  fs.mkdirSync(path.join(multi, "platforms", "alpha"), { recursive: true });
+  fs.mkdirSync(path.join(multi, "platforms", "beta"), { recursive: true });
+  runInit(multi, { dryRun: false });
+  const multiAgents = fs.readFileSync(path.join(multi, "AGENTS.md"), "utf8");
+  assert.ok(multiAgents.includes("Multi-Product Hardware Isolation"), multiAgents);
+  assert.ok(multiAgents.includes("<!-- guard-ai:drogon-multi-product:start -->"), multiAgents);
+
+  const forcedOff = makeTemp("ui-g-drogon-multi-off-");
+  fs.writeFileSync(path.join(forcedOff, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  fs.mkdirSync(path.join(forcedOff, "platforms", "alpha"), { recursive: true });
+  fs.mkdirSync(path.join(forcedOff, "platforms", "beta"), { recursive: true });
+  runInit(forcedOff, { dryRun: false, multiProduct: false });
+  const offAgents = fs.readFileSync(path.join(forcedOff, "AGENTS.md"), "utf8");
+  assert.equal(offAgents.includes("Multi-Product Hardware Isolation"), false, offAgents);
 });
 
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
