@@ -1,32 +1,35 @@
-export type GuardrailsStack = "tauri" | "web" | "electron";
-export type GuardrailsTool = "cursor" | "claude" | "copilot";
+export type GuardStack = "tauri" | "web" | "electron";
+export type GuardTool = "cursor" | "claude" | "copilot";
 
-export interface GuardrailsVerifyConfig {
+export interface GuardVerifyConfig {
   /** Command used by `scripts/verify.mjs --launch` (e.g. `"pnpm dev"`). */
   cmd?: string;
   /** Target URL checked during UI verification (e.g. `"http://127.0.0.1:5173"`). */
   url?: string;
 }
 
-export interface GuardrailsDirsConfig {
+export interface GuardDirsConfig {
   main?: string[];
   preload?: string[];
   renderer?: string[];
 }
 
-export interface GuardrailsConfig {
+export interface GuardConfig {
   /** Target stack preset (auto-detected if omitted). */
-  stack?: GuardrailsStack;
+  stack?: GuardStack;
   /** AI coding tool adapters to scaffold (defaults to `["cursor", "claude", "copilot"]`). */
-  tools?: GuardrailsTool[];
+  tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */
   burnIn?: boolean;
   /** Ban `useEffect` in UI product code outside `hooks/use*.ts` and tests (default: `false`). */
   strictReact?: boolean;
   /** Optional custom directory layout overrides (primarily for Electron). */
-  dirs?: GuardrailsDirsConfig;
+  dirs?: GuardDirsConfig;
   /** Verification harness settings consumed by `scripts/verify.mjs`. */
-  verify?: GuardrailsVerifyConfig;
+  verify?: GuardVerifyConfig;
 }
 
-export declare function defineConfig(config: GuardrailsConfig): GuardrailsConfig;
+/** Alias kept for backward compatibility. */
+export type GuardrailsConfig = GuardConfig;
+
+export declare function defineConfig(config: GuardConfig): GuardConfig;

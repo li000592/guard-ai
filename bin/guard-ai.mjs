@@ -1,24 +1,35 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
-import { runCheck, runDoctor } from "../src/doctor.mjs";
+import { runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
 
-const USAGE = `guardrails-for-ai — reusable AI guardrails for Tauri, Web, and Electron UI repos
+const here = path.dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8"));
+const VERSION = pkg.version ?? "0.1.0";
+
+const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR);
+const bold = (s) => (useColor ? `\x1b[1m${s}\x1b[22m` : s);
+const cyan = (s) => (useColor ? `\x1b[36m${s}\x1b[39m` : s);
+const dim = (s) => (useColor ? `\x1b[2m${s}\x1b[22m` : s);
+
+const BANNER = `${bold(cyan("gai"))} ${dim(`v${VERSION} (guard-ai)`)}`;
+
+const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 
 Usage:
-  guardrails-for-ai                         Run interactive setup wizard (when in a TTY)
-  guardrails-for-ai init [dir] [options]
-  guardrails-for-ai doctor [dir]
-  guardrails-for-ai check [dir]
-  guardrails-for-ai burn-in [dir] [on|off|status]
-  guardrails-for-ai log [dir] --event <type> [--target <name>] [--msg <text>]
-  guardrails-for-ai report [dir]
-
-Event types (burn-in mode):
-  catch | false-positive | override | skill | note
+  gai                                    Interactive setup wizard (or \`npx guard-ai\`)
+  gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
+  gai check [dir]                        All-in-one check (lint + doc refs + verify --doctor)
+  gai lint [dir]                         Run guardrail lint (vp lint / eslint)
+  gai doctor [dir]                       Inspect installation health, config & stale doc refs
+  gai burn-in [dir] [on|off|status]      Toggle or inspect burn-in telemetry mode
+  gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
+  gai report [dir]                       Summarize burn-in telemetry from .guardrails/log.jsonl
 
 Options (init):
   -y, --yes                     Skip interactive wizard (use auto-detected defaults)
@@ -28,14 +39,14 @@ Options (init):
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
   --force                       Overwrite user-edited managed files
+  -v, --version                 Print version
   -h, --help                    Show this help
 `;
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  if (args.includes("-h") || args.includes("--help")) {
-    return { help: true };
-  }
+  if (args.includes("-h") || args.includes("--help")) return { help: true };
+  if (args.includes("-v") || args.includes("--version")) return { version: true };
   if (!args.length) {
     return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
@@ -80,7 +91,7 @@ function parseArgs(argv) {
     } else if (positionals.length === 0) {
       opts.mode = "status";
     } else {
-      throw new Error("Usage: guardrails-for-ai burn-in [dir] [on|off|status]");
+      throw new Error("Usage: gai burn-in [dir] [on|off|status]");
     }
   } else if (positionals.length <= 1) {
     if (positionals.length === 1) opts.dir = positionals[0];
@@ -97,15 +108,21 @@ async function main() {
     console.log(USAGE);
     process.exit(0);
   }
+  if (opts.version) {
+    console.log(`guard-ai v${VERSION}`);
+    process.exit(0);
+  }
+
   let root = path.resolve(opts.dir);
   const startMs = Date.now();
+
   if (opts.cmd === "init") {
     let stack = opts.stack;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
     let burnIn = opts.burnIn;
     if (!opts.yes && !opts.explicitFlags && process.stdin.isTTY) {
-      const wiz = await runInitWizard(opts.dir);
+      const wiz = await runInitWizard(opts.dir, VERSION);
       if (wiz.cancelled) {
         console.log("Cancelled.");
         return;
@@ -126,6 +143,7 @@ async function main() {
       stack,
       userConfig,
     });
+    console.log(BANNER);
     console.log(text);
     if (!opts.dryRun) {
       appendAutoLog(
@@ -134,7 +152,15 @@ async function main() {
         plan.burnIn,
       );
     }
+  } else if (opts.cmd === "lint") {
+    console.log(BANNER);
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = runLint(root);
+    console.log(res.text);
+    appendAutoLog(root, { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs }, isBurnInEnabled(root, userConfig));
+    process.exit(res.exitCode);
   } else if (opts.cmd === "doctor") {
+    console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = runDoctor(root, userConfig);
     console.log(res.text);
@@ -145,6 +171,7 @@ async function main() {
     );
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
+    console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = runCheck(root);
     console.log(res.text);
@@ -166,12 +193,13 @@ async function main() {
   } else if (opts.cmd === "log") {
     if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");
     if (!isBurnInEnabled(root)) {
-      console.log("Skipped: burn-in mode is OFF. Enable with: guardrails-for-ai burn-in . on");
+      console.log("Skipped: burn-in mode is OFF. Enable with: gai burn-in on");
       return;
     }
     const rec = appendLog(root, { event: opts.event, target: opts.target ?? undefined, msg: opts.msg ?? undefined });
     console.log("Logged:", JSON.stringify(rec));
   } else if (opts.cmd === "report") {
+    console.log(BANNER);
     console.log(formatReport(root));
   } else {
     throw new Error("Unknown command: " + opts.cmd);

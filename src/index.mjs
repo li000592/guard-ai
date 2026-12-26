@@ -1,6 +1,6 @@
 /**
- * Type-safe helper for authoring `guardrails.config.mjs` (Vite-style).
- * @template {import("./index.d.ts").GuardrailsConfig} T
+ * Type-safe helper for authoring `guard.config.mjs` (Vite / Vite+ style).
+ * @template {import("./index.d.ts").GuardConfig} T
  * @param {T} config
  * @returns {T}
  */

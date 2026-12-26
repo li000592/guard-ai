@@ -1,7 +1,7 @@
 {
-  "name": "guardrails-for-ai",
+  "name": "guard-ai",
   "version": "0.1.0",
-  "description": "AI-first engineering guardrails, interactive setup wizard, ESLint & clang-tidy rules, and verification scaffolds for AI coding agents.",
+  "description": "Vite-Plus style unified AI engineering guardrails CLI (gai): defineConfig, ESLint/oxlint/clang-tidy rules, runtime verification, and burn-in telemetry.",
   "type": "module",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",
@@ -12,8 +12,8 @@
     }
   },
   "bin": {
-    "guardrails-for-ai": "./bin/ui-guardrails.mjs",
-    "create-guardrails-for-ai": "./bin/ui-guardrails.mjs"
+    "guard-ai": "./bin/guard-ai.mjs",
+    "gai": "./bin/guard-ai.mjs"
   },
   "files": [
     "bin",
@@ -26,18 +26,21 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/li000592/guardrails-for-ai.git"
+    "url": "git+https://github.com/li000592/guard-ai.git"
   },
-  "homepage": "https://github.com/li000592/guardrails-for-ai#readme",
+  "homepage": "https://github.com/li000592/guard-ai#readme",
   "bugs": {
-    "url": "https://github.com/li000592/guardrails-for-ai/issues"
+    "url": "https://github.com/li000592/guard-ai/issues"
   },
   "keywords": [
+    "guard-ai",
+    "gai",
     "ai-agents",
     "guardrails",
     "eslint",
-    "clang-tidy",
     "oxlint",
+    "vite-plus",
+    "clang-tidy",
     "tauri",
     "electron",
     "vite",

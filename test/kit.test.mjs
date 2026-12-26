@@ -144,18 +144,18 @@ test("ui-layer-boundary blocks store and page imports from components/ui", () =>
   assert.equal(reports[1].data.spec, "../../pages/HomePage");
 });
 
-test("guardrails.config.mjs drives init/doctor, respects CLI flag overrides, and syncs burn-in toggle", async () => {
+test("guard.config.mjs drives init/doctor, respects CLI flag overrides, and syncs burn-in toggle", async () => {
   const dir = makeTemp("ui-g-cfg-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "main.tsx"), "export const x = 1;\n");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "cfg-demo", scripts: { dev: "vite" } }, null, 2));
 
-  // Initial install scaffolds guardrails.config.mjs
+  // Initial install scaffolds guard.config.mjs
   runInit(dir, { dryRun: false, stack: "web" });
-  const cfgPath = path.join(dir, "guardrails.config.mjs");
+  const cfgPath = path.join(dir, "guard.config.mjs");
   assert.ok(fs.existsSync(cfgPath));
 
-  // Edit guardrails.config.mjs like a user/AI (using defineConfig helper shape)
+  // Edit guard.config.mjs like a user/AI (using defineConfig helper shape)
   const customCfg = defineConfig({
     stack: "tauri",
     tools: ["cursor"],
@@ -166,22 +166,22 @@ test("guardrails.config.mjs drives init/doctor, respects CLI flag overrides, and
   fs.writeFileSync(cfgPath, `export default ${JSON.stringify(customCfg, null, 2)};\n`);
 
   const loaded = await loadUserConfig(dir);
-  assert.equal(loaded.file, "guardrails.config.mjs");
+  assert.equal(loaded.file, "guard.config.mjs");
   assert.equal(loaded.config.stack, "tauri");
   assert.equal(loaded.config.strictReact, true);
   assert.deepEqual(loaded.config.tools, ["cursor"]);
 
-  // Re-running init without flags picks up guardrails.config.mjs without clobbering it
+  // Re-running init without flags picks up guard.config.mjs without clobbering it
   const rerun = runInit(dir, { dryRun: false, userConfig: loaded.config });
   assert.equal(rerun.plan.info.stack.kind, "tauri");
   assert.equal(rerun.plan.strictReact, true);
   assert.deepEqual(rerun.plan.tools, ["cursor"]);
 
-  // Explicit CLI flag overrides guardrails.config.mjs
+  // Explicit CLI flag overrides guard.config.mjs
   const overridden = runInit(dir, { dryRun: true, strictReact: false, userConfig: loaded.config });
   assert.equal(overridden.plan.strictReact, false);
 
-  // setBurnIn updates guardrails.config.mjs in-place
+  // setBurnIn updates guard.config.mjs in-place
   setBurnIn(dir, false);
   assert.ok(fs.readFileSync(cfgPath, "utf8").includes('"burnIn": false') || fs.readFileSync(cfgPath, "utf8").includes("burnIn: false"));
   assert.equal(isBurnInEnabled(dir), false);

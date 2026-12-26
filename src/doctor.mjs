@@ -62,7 +62,7 @@ export function runDoctor(root, userConfig = undefined) {
   const add = (status, label, detail) => rows.push({ status, label, detail });
 
   if (cfgFile) add("PASS", "config", cfgFile);
-  else add("WARN", "config", "guardrails.config.mjs not found (using manifest/defaults)");
+  else add("WARN", "config", "guard.config.mjs not found (using manifest/defaults)");
 
   if (has(root, "AGENTS.md", "ui-guardrails:start")) add("PASS", "AGENTS.md", "hard rules present");
   else if (exists(path.join(root, "AGENTS.md"))) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
@@ -111,7 +111,7 @@ export function runDoctor(root, userConfig = undefined) {
   add(
     "PASS",
     "burn-in",
-    !burnOn ? "off (enable via: guardrails-for-ai burn-in . on)" : "on (.guardrails/log.jsonl)",
+    !burnOn ? "off (enable via: gai burn-in on)" : "on (.guardrails/log.jsonl)",
   );
 
   add(
@@ -122,11 +122,20 @@ export function runDoctor(root, userConfig = undefined) {
 
   const fail = rows.filter((r) => r.status === "FAIL").length;
   const warn = rows.filter((r) => r.status === "WARN").length;
-  const text = rows.map((r) => line(r.status, r.label, r.detail)).join("\n") + "\ndoctor: " + (fail ? "FAIL" : warn ? "WARN" : "PASS") + " (" + fail + " fail, " + warn + " warn)";
+  const text =
+    rows.map((r) => line(r.status, r.label, r.detail)).join("\n") +
+    "\ndoctor: " +
+    (fail ? "FAIL" : warn ? "WARN" : "PASS") +
+    " (" +
+    fail +
+    " fail, " +
+    warn +
+    " warn)";
   return { rows, fail, warn, text, exitCode: fail ? 1 : 0 };
 }
 
-export function runCheck(root) {
+export function runLint(root) {
+  const start = Date.now();
   const parts = [];
   let code = 0;
   const pkg = readJson(path.join(root, "package.json")) ?? {};
@@ -139,11 +148,11 @@ export function runCheck(root) {
   if (lintScript === "vp lint" && exists(vpBin)) {
     const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
     const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (exit " + lint.status + ")");
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - start) + "ms)");
     if (out) parts.push(out);
     if (lint.status !== 0) code = 1;
   } else if (!exists(lintConfig)) {
-    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run guardrails-for-ai init first.");
+    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `npx guard-ai init` first.");
     code = 1;
   } else if (exists(eslintBin)) {
     const lint = spawnSync(eslintBin, ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."], {
@@ -151,29 +160,51 @@ export function runCheck(root) {
       encoding: "utf8",
     });
     const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails lint (exit " + lint.status + ")");
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails lint (" + (Date.now() - start) + "ms)");
     if (out) parts.push(out);
     if (lint.status !== 0) code = 1;
   } else if (exists(vpBin)) {
     const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
     const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (exit " + lint.status + ")");
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - start) + "ms)");
     if (out) parts.push(out);
     if (lint.status !== 0) code = 1;
   } else {
     parts.push("WARN  neither local eslint nor vp installed; skipped lint.");
   }
+
+  return { text: parts.join("\n"), exitCode: code };
+}
+
+export function runCheck(root) {
+  const start = Date.now();
+  const parts = [];
+  let code = 0;
+
+  const lintRes = runLint(root);
+  parts.push(lintRes.text);
+  if (lintRes.exitCode !== 0) code = 1;
+
+  const stale = findStaleDocPaths(root);
+  if (stale.length) {
+    parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+  } else {
+    parts.push("PASS  doc path refs — all referenced files exist");
+  }
+
   const verify = path.join(root, "scripts", "verify.mjs");
   if (!exists(verify)) {
     parts.push("FAIL  scripts/verify.mjs missing");
     code = 1;
   } else {
+    const vStart = Date.now();
     const v = spawnSync(process.execPath, [verify, "--doctor"], { cwd: root, encoding: "utf8" });
     const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
-    parts.push((v.status === 0 ? "PASS" : "FAIL") + "  verify --doctor (exit " + v.status + ")");
+    parts.push((v.status === 0 ? "PASS" : "FAIL") + "  verify --doctor (" + (Date.now() - vStart) + "ms)");
     if (out) parts.push(out);
     if (v.status !== 0) code = 1;
   }
-  parts.push("check: " + (code ? "FAIL" : "PASS"));
+
+  parts.push(`check: ${code ? "FAIL" : "PASS"} (${Date.now() - start}ms)`);
   return { text: parts.join("\n"), exitCode: code };
 }

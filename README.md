@@ -1,110 +1,86 @@
-# 🛡️ guardrails-for-ai
+# 🛡️ guard-ai (`gai`)
 
-> **An AI-first engineering guardrail & calibration system** — starting with **Desktop Apps & UI** (Tauri, Web, Electron) and designed to extend across any codebase so AI coding agents stay reliable, self-verifying, and continuously improvable.
+> **Vite+ style unified AI engineering guardrails** — one short `gai` CLI + `guard.config.mjs` (`defineConfig`) to keep AI coding agents deterministic, self-verifying, and continuously calibrated across **Desktop Apps, Web UI, and beyond**.
 
-![CI](https://github.com/li000592/guardrails-for-ai/actions/workflows/ci.yml/badge.svg)
-[![npm version](https://img.shields.io/npm/v/guardrails-for-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guardrails-for-ai)
+![CI](https://github.com/li000592/guard-ai/actions/workflows/ci.yml/badge.svg)
+[![npm version](https://img.shields.io/npm/v/guard-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guard-ai)
+![CLI](https://img.shields.io/badge/CLI-gai_%283_chars%29-7C3AED)
 ![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
-![CLI](https://img.shields.io/badge/CLI-%40clack%2Fprompts-7C3AED)
-![Focus](https://img.shields.io/badge/Focus-AI_Engineering_Systems-0EA5E9)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
 ---
 
-## 🎯 Vision
+## 🎯 Why `guard-ai`?
 
-Most "AI rules" are static markdown checklists that drift out of date and get ignored. **`guardrails-for-ai`** treats agent reliability as an **engineering system**:
+Most "AI rules" are giant markdown files that drift out of date and get ignored. Inspired by **Vite+** (`vite-plus` → `vp`), **`guard-ai`** pairs an obvious package name with a **3-letter daily command (`gai`)** and a single declarative **`guard.config.mjs`**:
 
-1. **Enforce deterministically** — Move constraints up the inverse pyramid into architecture, types, lints, and runnable verification harnesses.
-2. **Calibrate with real data** — Run **Burn-In Mode** by default to log what actually catches bugs vs. what creates noise.
-3. **Stay portable** — Same core methodology (`AGENTS.md` + `BACKGROUND.md` + workflows + `doctor` + burn-in telemetry) works across languages, runtimes, and AI tools (**Cursor**, **Claude Code**, **GitHub Copilot**, **Antigravity**).
+1. **Enforce deterministically** — Move constraints up the inverse pyramid into architecture boundaries, types, teaching-style lints (`vp lint` / ESLint / `clang-tidy`), and runnable verification scripts.
+2. **Calibrate with real data** — **Burn-In Mode** logs real catches vs. false positives to `.guardrails/log.jsonl` (toggle anytime with `gai burn-in on|off`).
+3. **One command for humans & AI** — `gai check` runs guardrail lint, doc path validation, and verification health in milliseconds.
 
 ### Supported & Planned Stacks
 
 | Stack | Status | Notes |
 | --- | --- | --- |
-| **Tauri v2** | ✅ Ready | Auto-detected; works alongside `vp lint` (`oxlint`) or ESLint |
-| **Web (React / Vite)** | ✅ Ready | Auto-detected; optional `--strict-react` (`useEffect` ban) |
+| **Tauri v2** | ✅ Ready | Auto-detected; defaults to `vp lint` (`oxlint`) when `vite-plus` is present |
+| **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
-| **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `-Werror` GCC+glibc check, `procd`, UCI single-writer & smoke checks |
+| **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `.clang-tidy` baseline included (`src/templates/clang-tidy.yaml`), `-Werror`, UCI single-writer |
 | **Drogon Web Server** | 🔜 Next | Async handler safety, auth-guard checks, config/secret hygiene, REST/WS smoke checks |
 | **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
 ---
 
-## ✨ Why It Exists
-
-Most AI rules are giant markdown files that drift out of date and get ignored. **`guardrails-for-ai`** puts deterministic checks first and keeps prose lean:
-
-```mermaid
-flowchart LR
-    A["🚀 init\n(@clack/prompts or --yes)"] --> B["🧱 AGENTS.md +\nLint & Verify Harness"]
-    B --> C["📊 Burn-In Mode\n(.guardrails/log.jsonl)"]
-    C --> D["🔁 Shift Left\n(promote to types / lint / tests)"]
-    D --> B
-```
-
-- **🧠 Short `AGENTS.md`, deep `.guardrails/BACKGROUND.md`** — Hard rules stay compact and scannable (with an Enforcement Matrix). Full rationale — the **inverse pyramid trust model**, **verification skill design**, **why prose & adversarial reviews fail**, and **real-world YouTube / `tibo.dog` case studies** — lives in `.guardrails/BACKGROUND.md` for AI to read on demand.
-- **🎯 Stack-aware** — Auto-detects **Tauri v2**, **Web (React / Vite)**, and **Electron**, and defaults to **`vp lint` (`oxlint`)** when `vite-plus` is present.
-- **🤖 Multi-tool adapters** — Scaffolds rules and 6 reusable workflows for **Cursor**, **Claude Code**, and **GitHub Copilot**.
-- **📈 Built-in Burn-In Mode** *(recommended default)* — Logs real catches, false positives, overrides, and CLI runs to `.guardrails/log.jsonl` (gitignored) so you can trim noise with real data.
-- **🔍 Stale doc path detection** — `doctor` warns when `AGENTS.md` or `docs/feature-map.md` references deleted or renamed files.
-- **🔒 Safe & idempotent** — Never overwrites existing prose or user-edited managed files unless `--force` is passed.
-
----
-
 ## 🤖 Install with AI (Copy-Paste Prompt)
 
-Paste this into Cursor, Claude Code, Copilot, or any coding agent opened in your target UI repo:
+Paste this into Cursor, Claude Code, Copilot, or Antigravity opened in your target repo:
 
 ```text
-Install guardrails-for-ai into this repository:
-1. Run `npx guardrails-for-ai@latest init . --dry-run` first and show me the plan.
-2. After confirming no unexpected overwrites, run `npx guardrails-for-ai@latest init . --yes` (scaffolds `guardrails.config.mjs` with burn-in mode enabled by default).
-3. Run `npx guardrails-for-ai@latest doctor .` and `npx guardrails-for-ai@latest check .` (or the repo's own `lint` command), and report the observed output as Evidence.
+Install guard-ai into this repository:
+1. Run `npx guard-ai@latest init . --dry-run` first and show me the plan.
+2. After confirming no unexpected overwrites, install it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`) and run `npx gai init . --yes` (or run `npx guard-ai@latest init . --yes` without installing).
+3. Run `npx gai check` and `npx gai doctor` (or `npx guard-ai@latest check .`), and report the observed output as Evidence.
 4. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
 ```
 
 ---
 
-## 🚀 Usage
+## 🚀 Quick Start (`npx guard-ai` & `gai`)
 
 ```bash
-# Interactive setup wizard (@clack/prompts — like create-vite)
-npx guardrails-for-ai@latest
+# Zero-install interactive wizard (like create-vite)
+npx guard-ai@latest
 
-# Preview planned changes without writing files
-npx guardrails-for-ai@latest init . --dry-run
+# Or install locally so the 3-letter `gai` command is always available (like vite-plus -> vp)
+pnpm add -D guard-ai
 
-# Non-interactive install for AI agents / CI (auto-detects stack & defaults)
-npx guardrails-for-ai@latest init . --yes
+# Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
+gai init --yes          # preview first with: gai init --dry-run
 
-# Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
-npx guardrails-for-ai@latest init . --strict-react
+# Unified all-in-one check (lint + stale doc refs + verify --doctor)
+gai check
 
-# Check installation health + detect stale file refs in docs
-npx guardrails-for-ai@latest doctor .
+# Individual commands
+gai lint                # runs vp lint (if vite-plus installed) or eslint guardrails
+gai doctor              # checks installation health, config & stale doc refs
 
-# Run lint guardrails + verify --doctor
-npx guardrails-for-ai@latest check .
-
-# 📊 Burn-in mode: toggle on/off, log what guardrails caught / missed, then review
-npx guardrails-for-ai@latest burn-in . status
-npx guardrails-for-ai@latest burn-in . off   # or `on`
-npx guardrails-for-ai@latest log . --event catch --target vp-lint --msg "caught unused var"
-npx guardrails-for-ai@latest report .
+# 📊 Burn-in calibration mode
+gai burn-in status      # check current mode
+gai burn-in off         # updates `burnIn: false` in guard.config.mjs (or `on`)
+gai log --event catch --target vp-lint --msg "caught forbidden store import in ui/"
+gai report
 ```
 
 ---
 
-## ⚙️ Configuration (`guardrails.config.mjs`)
+## ⚙️ Configuration (`guard.config.mjs`)
 
-`init` generates a Vite-style `guardrails.config.mjs` at your project root so both humans and AI have a single declarative config file (with full IDE autocomplete via `GuardrailsConfig` / `defineConfig`):
+Just like `vite.config.ts`, `gai init` scaffolds a clean `guard.config.mjs` with full TypeScript autocomplete:
 
 ```js
-// Works with zero local dependency via JSDoc, or `import { defineConfig } from "guardrails-for-ai"`
-/** @type {import("guardrails-for-ai").GuardrailsConfig} */
-export default {
+import { defineConfig } from "guard-ai";
+
+export default defineConfig({
   stack: "tauri", // "tauri" | "web" | "electron"
   tools: ["cursor", "claude", "copilot"],
   burnIn: true,
@@ -113,10 +89,11 @@ export default {
     cmd: "pnpm dev",
     url: "http://127.0.0.1:5173",
   },
-};
+});
 ```
 
-Edit `guardrails.config.mjs` and re-run `guardrails-for-ai init . --yes` (or toggle `burn-in . on|off`, which updates `guardrails.config.mjs` directly). Precedence: **CLI flags > `guardrails.config.mjs` > `.guardrails/manifest.json` > auto-detect**.
+*(Also works zero-install via `/** @type {import("guard-ai").GuardConfig} */ export default { ... }`.)*
+Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > auto-detect**.
 
 ---
 
@@ -124,46 +101,33 @@ Edit `guardrails.config.mjs` and re-run `guardrails-for-ai init . --yes` (or tog
 
 | Path | Purpose |
 | --- | --- |
-| `guardrails.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `verify`) |
-| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** (merged via markers) |
-| `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & case studies |
-| `.guardrails/eslint-plugin-ui-guardrails.mjs` | ESLint rules (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |
-| `eslint.config.guardrails.mjs` | Standalone flat ESLint config (also enforces `no-empty` on `catch {}`, `no-eval`, `no-implied-eval`) |
-| `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) for OpenWrt / Drogon |
-| `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold |
-| `docs/feature-map.md` | User-facing sitemap template for verification |
-| `.cursor/`, `.claude/`, `.github/prompts/` | Tool adapters + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
+| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `verify`) |
+| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (merged via markers) |
+| `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
+| `.guardrails/eslint-plugin-ui-guardrails.mjs` | Teaching-style rules (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |
+| `eslint.config.guardrails.mjs` | Standalone flat ESLint config (also bans empty `catch {}`, `eval`, `implied-eval`) |
+| `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) |
+| `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold (reads `guard.config.mjs`) |
+| `docs/feature-map.md` | User-facing sitemap template for runtime verification |
+| `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
 | `.github/workflows/ui-guardrails.yml` | CI workflow running `guardrails:check` |
 
 ---
 
 ## 🔁 How Humans & AI Evolve This System
 
-Every change should leave **stronger proof** behind than before:
+```mermaid
+flowchart LR
+    A["🚀 gai init\n(guard.config.mjs)"] --> B["🧱 Hard Constraints\n(Types + Lint + Verify)"]
+    B --> C["📊 Burn-In Mode\n(.guardrails/log.jsonl)"]
+    C --> D["🔁 Shift Left\n(gai check)"]
+    D --> B
+```
 
-1. **Require Evidence before claiming done** — Run the real artifact and include `Command run`, `Observed result`, and `Before/After or test output`.
-2. **Shift left after every correction** — Move prevention up the pyramid:
-   - `1.` **Architecture / types** (make invalid states unrepresentable)
-   - `2.` **Lint / test** (error messages name the root cause and fix)
-   - `3.` **Script / skill** (freeze deterministic verification into `scripts/verify.mjs`)
-   - `4.` **Rule prose** (last resort only)
-3. **Prove every new check fails** — Confirm it fails on a real past defect and passes after the fix.
-4. **Review burn-in reports** — Run `guardrails-for-ai report .` periodically and prune rules that only create noise.
-
----
-
-## ✅ AI Pre-Delivery Checklist
-
-Every target repo's `AGENTS.md` includes a checklist the user's AI can run before claiming done:
-
-- [ ] **Intent** — Matched the confirmed `Goal`, `Root Problem`, and `Scope`
-- [ ] **Build & Types** — Typecheck / build passes with zero new errors
-- [ ] **Lint** — `vp lint`, `eslint`, `clippy`, or `-Werror` passes cleanly
-- [ ] **Tests** — Relevant tests pass (e.g. `vp test related` or `--changed`); bug fixes show failing → passing output
-- [ ] **Runtime Evidence** — Exercised the real CLI / API / UI path and attached verbatim output
-- [ ] **Docs & Paths** — No stale file refs in `AGENTS.md` / `docs/feature-map.md` (`guardrails-for-ai doctor .`)
-- [ ] **Diff Hygiene** — No stray secrets, unrequested `.md` files, workaround comments, or bare suppressions
-- [ ] **Shift-Left** — User corrections turned into a proposal for types/lint/test and logged in `.guardrails/log.jsonl`
+1. **Require Evidence before claiming done** — Run the real artifact and report `Command run`, `Observed result`, and `Before/After or test output`.
+2. **Shift left after every correction** — Prefer **1. Architecture / types** → **2. Lint / test** (error message names the fix) → **3. Script / skill** → **4. Prose** (last resort).
+3. **Prove every new check fails** — Confirm it fails on a real defect and passes after fixing.
+4. **Review burn-in reports** — Run `gai report` periodically and prune rules that only create noise.
 
 ---
 
@@ -171,6 +135,7 @@ Every target repo's `AGENTS.md` includes a checklist the user's AI can run befor
 
 ```bash
 npm test
+node bin/guard-ai.mjs --help
 ```
 
 ## 📄 License

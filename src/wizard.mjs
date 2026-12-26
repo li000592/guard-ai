@@ -2,8 +2,8 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import { detect } from "./detect.mjs";
 
-export async function runInitWizard(initialDir = ".") {
-  p.intro("guardrails-for-ai");
+export async function runInitWizard(initialDir = ".", version = "0.1.0") {
+  p.intro(`gai v${version} (guard-ai)`);
 
   const dirAns = await p.text({
     message: "Target directory",

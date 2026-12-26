@@ -85,7 +85,7 @@ export function formatReport(root) {
   const enabled = isBurnInEnabled(root);
   const entries = readLogs(root);
   if (!entries.length) {
-    return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog events with: guardrails-for-ai log . --event catch --target <rule> --msg "<what happened>"`;
+    return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog events with: gai log --event catch --target <rule> --msg "<what happened>"`;
   }
 
   const byEvent = new Map();
@@ -107,7 +107,7 @@ export function formatReport(root) {
   }
 
   const lines = [
-    `guardrails-for-ai burn-in report [mode=${enabled ? "ON" : "OFF"}] (${entries.length} records, ${LOG_REL})`,
+    `guard-ai burn-in report [mode=${enabled ? "ON" : "OFF"}] (${entries.length} records, ${LOG_REL})`,
     `CLI runs: ${runs} (${failedRuns} failed)`,
     "",
     "Event counts:",

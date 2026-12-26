@@ -29,5 +29,7 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Smoke-test CLI help
-        run: node bin/ui-guardrails.mjs --help >/dev/null
+      - name: Smoke-test CLI help & version
+        run: |
+          node bin/guard-ai.mjs --help >/dev/null
+          node bin/guard-ai.mjs --version >/dev/null

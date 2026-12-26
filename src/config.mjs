@@ -2,7 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const CONFIG_FILES = ["guardrails.config.mjs", "guardrails.config.js"];
+export const CONFIG_FILES = [
+  "guard.config.mjs",
+  "guard.config.js",
+  "guardrails.config.mjs",
+  "guardrails.config.js",
+];
 
 export function findConfigFile(root) {
   for (const name of CONFIG_FILES) {
@@ -30,10 +35,6 @@ function normalizeLoadedConfig(raw) {
   return cfg;
 }
 
-/**
- * Loads `guardrails.config.mjs` / `guardrails.config.js` via native ESM dynamic import
- * (cache-busted by mtime so edits reflect immediately in tests and CLI runs).
- */
 export async function loadUserConfig(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
@@ -44,10 +45,6 @@ export async function loadUserConfig(root) {
   return { file: rel, config: normalizeLoadedConfig(mod.default ?? mod) };
 }
 
-/**
- * Zero-dependency synchronous reader for standard declarative `guardrails.config.mjs`
- * (supports `export default { ... }` and `export default defineConfig({ ... })`).
- */
 export function readConfigSync(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
@@ -84,7 +81,7 @@ export function readConfigSync(root) {
 
 export function renderConfigSource({ stack, tools, burnIn, strictReact, devCmd }) {
   const toolsJson = JSON.stringify(tools);
-  return `/** @type {import("guardrails-for-ai").GuardrailsConfig} */
+  return `/** @type {import("guard-ai").GuardConfig} */
 export default {
   stack: ${JSON.stringify(stack)},
   tools: ${toolsJson},

@@ -57,7 +57,7 @@ function doctor() {
 }
 
 function readVerifyConfig() {
-  for (const name of ["guardrails.config.mjs", "guardrails.config.js"]) {
+  for (const name of ["guard.config.mjs", "guard.config.js", "guardrails.config.mjs", "guardrails.config.js"]) {
     const p = path.join(ROOT, name);
     if (!fs.existsSync(p)) continue;
     const text = fs.readFileSync(p, "utf8");

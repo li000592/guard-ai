@@ -1,10 +1,11 @@
-# AGENTS.md — guardrails-for-ai
+# AGENTS.md — guard-ai (`gai`)
 
-This repository is the **AI-first guardrails CLI** (`guardrails-for-ai`) that scaffolds rules, background rationale, workflows, ESLint rules, and verification harnesses into UI repositories (Tauri, Web/React/Vite, Electron).
+This repository is the **Vite+ style unified AI engineering guardrails CLI** (`guard-ai`, short command `gai`) that scaffolds `guard.config.mjs`, compact hard rules, background rationale, workflows, ESLint/oxlint/clang-tidy checks, and verification harnesses into repositories.
 
 ## Where the Generated Instructions Live
-- `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardrailsConfig` types
-- `src/config.mjs` — Vite-style `guardrails.config.mjs` loader, renderer, and `burnIn` updater
+- `bin/guard-ai.mjs` — unified `gai` CLI (`init`, `check`, `lint`, `doctor`, `burn-in`, `log`, `report`)
+- `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardConfig` types
+- `src/config.mjs` — Vite-style `guard.config.mjs` loader, renderer, and `burnIn` updater
 - `src/agents-template.md` — compact hard rules installed as `AGENTS.md` in target repos
 - `src/background-template.md` — inverse-pyramid model, verification skill guide, anti-prose rationale, and case studies (installed as `.guardrails/BACKGROUND.md`)
 - `src/prompts.mjs` — 6 reusable workflow prompts (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`)
@@ -23,7 +24,7 @@ This repository is the **AI-first guardrails CLI** (`guardrails-for-ai`) that sc
 ## Verification
 ```bash
 npm test
-node bin/ui-guardrails.mjs --help
+node bin/guard-ai.mjs --help
 ```
 
 Commit only after `npm test` passes and include the observed output as Evidence.

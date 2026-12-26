@@ -9,8 +9,8 @@ import { SKILLS } from "./prompts.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const START = "<!-- ui-guardrails:start -->";
 const END = "<!-- ui-guardrails:end -->";
-const JS_START = "// ui-guardrails:start https://github.com/li000592/guardrails-for-ai";
-const JS_END = "// ui-guardrails:end https://github.com/li000592/guardrails-for-ai";
+const JS_START = "// ui-guardrails:start https://github.com/li000592/guard-ai";
+const JS_END = "// ui-guardrails:end https://github.com/li000592/guard-ai";
 
 function sha(text) {
   return crypto.createHash("sha256").update(text).digest("hex");
@@ -77,7 +77,7 @@ export function renderAgents(info, strictReact) {
   const rp = runPrefix(info.packageManager);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
-    : "- `useEffect` ban is off by default. Re-run `guardrails-for-ai init --strict-react` to enforce it in UI product code (excluding tests and `hooks/use*.ts`).";
+    : "- `useEffect` ban is off by default. Enable `strictReact: true` in `guard.config.mjs` (or run `gai init --strict-react`) to enforce it in UI product code.";
 
   return template("agents-template.md")
     .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
@@ -250,7 +250,7 @@ function planWrite(plans, root, rel, contents, manifest, force, kind = "managed"
     return;
   }
   if (!force && !rec) {
-    plans.push({ rel, action: "skip-existing", contents, kind, note: "existing file is not managed by guardrails-for-ai" });
+    plans.push({ rel, action: "skip-existing", contents, kind, note: "existing file is not managed by guard-ai" });
     return;
   }
   plans.push({ rel, action: "overwrite", contents, kind });
@@ -441,7 +441,7 @@ export function buildPlan(root, options = {}) {
   const plans = [];
 
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
-  const configRel = loaded.file ?? "guardrails.config.mjs";
+  const configRel = loaded.file ?? "guard.config.mjs";
   const renderedConfig = renderConfigSource({
     stack: info.stack.kind,
     tools,
@@ -533,7 +533,7 @@ function applyPlan(root, plan, strictReact, tools) {
 export function formatPlan(plan, dryRun) {
   const { info } = plan;
   const lines = [
-    (dryRun ? "dry-run: " : "") + "guardrails-for-ai init",
+    (dryRun ? "dry-run: " : "") + "gai init",
     "stack: " + info.stack.kind + " (react=" + info.stack.react + " ts=" + info.stack.typescript + " vite=" + info.stack.vite + ")",
     "package manager: " + info.packageManager,
     "linter: " + (info.linter.kinds.join(", ") || "none detected"),
