@@ -71,8 +71,12 @@ export function runDoctor(root, userConfig = undefined) {
   if (exists(path.join(root, ".guardrails/BACKGROUND.md"))) add("PASS", "BACKGROUND.md", ".guardrails/BACKGROUND.md");
   else add("FAIL", "BACKGROUND.md", "missing");
 
-  const tools = cfg.tools ?? manifest?.tools ?? ["cursor", "claude", "copilot"];
+  const tools = cfg.tools ?? manifest?.tools ?? ["antigravity", "cursor", "claude", "copilot"];
   const skillIds = ["no-prose", "no-comments", "create-verification-skill", "shift-left", "intent-compete", "statechart"];
+  if (tools.includes("antigravity")) {
+    const missing = skillIds.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")));
+    add(missing.length ? "FAIL" : "PASS", "Antigravity skills", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+  }
   if (tools.includes("cursor")) {
     const missing = skillIds.filter((id) => !exists(path.join(root, ".cursor/skills", id, "SKILL.md")));
     add(missing.length ? "FAIL" : "PASS", "Cursor skills", missing.length ? "missing " + missing.join(", ") : "6 workflows");

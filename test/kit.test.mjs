@@ -39,12 +39,13 @@ test("init is idempotent and doctor passes", () => {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "demo", scripts: { dev: "vite" } }, null, 2));
   fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
 
-  runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("cursor,claude,copilot"), stack: "tauri" });
+  runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("antigravity,cursor,claude,copilot"), stack: "tauri" });
   assert.equal(runDoctor(dir).exitCode, 0);
   assert.ok(fs.existsSync(path.join(dir, ".guardrails", "BACKGROUND.md")));
+  assert.ok(fs.existsSync(path.join(dir, ".agents", "skills", "shift-left", "SKILL.md")));
   assert.ok(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes("no-product-use-effect"));
 
-  const second = runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("cursor,claude,copilot"), stack: "tauri" });
+  const second = runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("antigravity,cursor,claude,copilot"), stack: "tauri" });
   const changed = second.plan.plans.filter((p) => ["create", "overwrite", "merge"].includes(p.action));
   assert.equal(changed.length, 0);
 });

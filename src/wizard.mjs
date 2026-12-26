@@ -34,9 +34,10 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
 
   const toolsSelected = await p.multiselect({
     message: "Select AI tool adapters to generate",
-    initialValues: ["cursor", "claude", "copilot"],
+    initialValues: ["antigravity", "cursor", "claude", "copilot"],
     required: true,
     options: [
+      { value: "antigravity", label: "Antigravity", hint: "AGENTS.md + .agents/skills" },
       { value: "cursor", label: "Cursor", hint: ".cursor/rules + skills" },
       { value: "claude", label: "Claude Code", hint: "CLAUDE.md + commands" },
       { value: "copilot", label: "GitHub Copilot", hint: ".github/prompts" },

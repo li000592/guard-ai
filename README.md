@@ -82,7 +82,7 @@ import { defineConfig } from "guard-ai";
 
 export default defineConfig({
   stack: "tauri", // "tauri" | "web" | "electron"
-  tools: ["cursor", "claude", "copilot"],
+  tools: ["antigravity", "cursor", "claude", "copilot"],
   burnIn: true,
   strictReact: false,
   verify: {
@@ -109,7 +109,7 @@ Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > aut
 | `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) |
 | `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold (reads `guard.config.mjs`) |
 | `docs/feature-map.md` | User-facing sitemap template for runtime verification |
-| `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
+| `.agents/`, `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**) + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
 | `.github/workflows/ui-guardrails.yml` | CI workflow running `guardrails:check` |
 
 ---

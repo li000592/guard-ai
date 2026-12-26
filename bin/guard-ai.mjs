@@ -35,7 +35,7 @@ Options (init):
   -y, --yes                     Skip interactive wizard (use auto-detected defaults)
   --dry-run                     Print planned changes without writing files
   --stack <tauri|web|electron>  Override auto-detected UI stack
-  --tools <list>                Comma-separated: cursor,claude,copilot (default: all)
+  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: all)
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
   --force                       Overwrite user-edited managed files

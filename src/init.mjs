@@ -218,13 +218,13 @@ export function parseTools(value) {
   if (Array.isArray(value)) {
     return parseTools(value.join(","));
   }
-  const raw = (value ?? "cursor,claude,copilot")
+  const raw = (value ?? "antigravity,cursor,claude,copilot")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  const allowed = new Set(["cursor", "claude", "copilot"]);
+  const allowed = new Set(["antigravity", "cursor", "claude", "copilot"]);
   const bad = raw.filter((t) => !allowed.has(t));
-  if (bad.length) throw new Error("Unknown tool: " + bad.join(", ") + ". Use cursor, claude, copilot.");
+  if (bad.length) throw new Error("Unknown tool: " + bad.join(", ") + ". Use antigravity, cursor, claude, copilot.");
   return [...new Set(raw)];
 }
 
@@ -460,6 +460,9 @@ export function buildPlan(root, options = {}) {
   planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact), manifest, force);
   planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
+  if (tools.includes("antigravity")) {
+    for (const skill of SKILLS) planWrite(plans, root, ".agents/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+  }
   if (tools.includes("cursor")) {
     planWrite(plans, root, ".cursor/rules/ui-guardrails.mdc", cursorRule(info.packageManager), manifest, force);
     for (const skill of SKILLS) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);

@@ -1,5 +1,5 @@
 export type GuardStack = "tauri" | "web" | "electron";
-export type GuardTool = "cursor" | "claude" | "copilot";
+export type GuardTool = "antigravity" | "cursor" | "claude" | "copilot";
 
 export interface GuardVerifyConfig {
   /** Command used by `scripts/verify.mjs --launch` (e.g. `"pnpm dev"`). */
