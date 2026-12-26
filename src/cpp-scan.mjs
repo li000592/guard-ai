@@ -31,10 +31,23 @@ export function isCppTestPath(file, content = "") {
   return /#\s*include\s*[<"]drogon\/drogon_test\.h[>"]/.test(content);
 }
 
-function lineOf(source, index) {
-  let line = 1;
-  for (let i = 0; i < index; i += 1) if (source[i] === "\n") line += 1;
-  return line;
+function buildLineStarts(text) {
+  const starts = [0];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\n") starts.push(i + 1);
+  }
+  return starts;
+}
+
+function lineOfStarts(starts, index) {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
 }
 
 function isIdentChar(c) {
@@ -89,6 +102,8 @@ function readDirective(source, i) {
  */
 export function scanCpp(source) {
   const text = String(source ?? "");
+  const lineStarts = buildLineStarts(text);
+  const lineOf = (index) => lineOfStarts(lineStarts, index);
   const stripped = text.split("");
   const comments = [];
   const braces = [];
@@ -97,9 +112,14 @@ export function scanCpp(source) {
   const scopes = [rootScope];
   const scopeStack = [rootScope];
   let i = 0;
+  let line = 1;
   let lineStart = true;
   let inNumber = false;
   let braceDepth = 0;
+
+  const syncLine = () => {
+    while (line < lineStarts.length && lineStarts[line] <= i) line += 1;
+  };
 
   const blank = (from, to) => {
     for (let k = from; k < to; k += 1) {
@@ -108,6 +128,7 @@ export function scanCpp(source) {
   };
 
   while (i < text.length) {
+    syncLine();
     if (lineStart) {
       const dir = readDirective(text, i);
       if (dir) {
@@ -214,7 +235,7 @@ export function scanCpp(source) {
       comments.push({
         start: i,
         end: j,
-        line: lineOf(text, i),
+        line,
         text: text.slice(i + 2, j),
         raw: text.slice(i, j),
         active,
@@ -231,7 +252,7 @@ export function scanCpp(source) {
       comments.push({
         start: i,
         end: stop,
-        line: lineOf(text, i),
+        line,
         text: text.slice(i + 2, end < 0 ? text.length : end),
         raw: text.slice(i, stop),
         active,
@@ -257,7 +278,7 @@ export function scanCpp(source) {
     }
 
     if (c === "{") {
-      braces.push({ type: "open", index: i, depth: braceDepth, line: lineOf(text, i) });
+      braces.push({ type: "open", index: i, depth: braceDepth, line });
       const parent = scopeStack[scopeStack.length - 1];
       const scope = { start: i, end: text.length, parent, children: [] };
       parent.children.push(scope);
@@ -266,7 +287,7 @@ export function scanCpp(source) {
       braceDepth += 1;
     } else if (c === "}") {
       braceDepth = Math.max(0, braceDepth - 1);
-      braces.push({ type: "close", index: i, depth: braceDepth, line: lineOf(text, i) });
+      braces.push({ type: "close", index: i, depth: braceDepth, line });
       if (scopeStack.length > 1) {
         scopeStack[scopeStack.length - 1].end = i;
         scopeStack.pop();
@@ -276,7 +297,7 @@ export function scanCpp(source) {
     i += 1;
   }
 
-  return { source: text, stripped: stripped.join(""), comments, braces, scopes };
+  return { source: text, stripped: stripped.join(""), comments, braces, scopes, lineStarts, lineOf };
 }
 
 function normalizeChecks(raw) {
@@ -294,8 +315,12 @@ function nolintFinding(kind, line, message) {
   return { severity: "FAIL", kind, line, message };
 }
 
+function asScanned(content) {
+  return content && typeof content === "object" && Array.isArray(content.comments) ? content : scanCpp(content);
+}
+
 export function scanCppNolint(content) {
-  const { comments } = scanCpp(content);
+  const { comments } = asScanned(content);
   const findings = [];
   const stack = [];
 
@@ -380,7 +405,26 @@ export function enclosingScope(scopes, index) {
   return best;
 }
 
-export function enclosingBlock(stripped, index) {
+export function scopeStartingAt(scopes, braceIndex) {
+  let lo = 0;
+  let hi = scopes.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const start = scopes[mid].start;
+    if (start === braceIndex) return scopes[mid];
+    if (start < braceIndex) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return null;
+}
+
+export function enclosingBlock(stripped, index, scopes) {
+  if (scopes) {
+    const scope = enclosingScope(scopes, index);
+    const start = scope.parent ? scope.start : 0;
+    const end = scope.parent ? scope.end : stripped.length;
+    return { start, end, text: stripped.slice(start, end + (scope.parent ? 1 : 0)) };
+  }
   let depth = 0;
   let start = 0;
   for (let i = index; i >= 0; i -= 1) {

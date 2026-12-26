@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runIntegrity } from "../src/integrity.mjs";
-import { scanCpp, scanCppNolint } from "../src/cpp-scan.mjs";
+import { scanCpp, scanCppNolint, scopeStartingAt } from "../src/cpp-scan.mjs";
+import { lintCppFile } from "../src/drogon-lint.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -105,4 +106,32 @@ test("integrity survives a deleted C++ file diff and fails when NOLINTEND is rem
   const unpaired = runIntegrity(pair);
   assert.equal(unpaired.exitCode, 1, unpaired.text);
   assert.ok(unpaired.text.includes("no matching NOLINTEND"), unpaired.text);
+});
+
+test("scanCpp line index matches naive counts, reuses one scan for NOLINT, and locates brace scopes", () => {
+  const src = "int a = 1;\n/* block\ncomment */\nint b = 2; // NOLINT(bugprone-use-after-move)\nvoid f() {\n  if (a) {\n    b += 1;\n  }\n}\n";
+  const scanned = scanCpp(src);
+  const naive = (index) => {
+    let line = 1;
+    for (let i = 0; i < index; i += 1) if (src[i] === "\n") line += 1;
+    return line;
+  };
+  for (const comment of scanned.comments) assert.equal(comment.line, naive(comment.start));
+  for (const brace of scanned.braces) assert.equal(brace.line, naive(brace.index));
+  assert.equal(scanned.lineOf(src.indexOf("int b")), 4);
+  assert.equal(scanCppNolint(scanned).length, 0);
+  assert.equal(scanCppNolint(src).length, 0);
+
+  const fnBrace = scanned.stripped.indexOf("{");
+  const scope = scopeStartingAt(scanned.scopes, fnBrace);
+  assert.ok(scope);
+  assert.equal(scanned.stripped[scope.start], "{");
+  assert.equal(scanned.stripped[scope.end], "}");
+
+  const big = Array.from({ length: 2500 }, (_, i) => `void f${i}() {\n  int x = ${i};\n  if (x) { x += 1; }\n} // c${i}\n`).join("");
+  const t0 = Date.now();
+  const findings = lintCppFile("controllers/Big.cc", big);
+  const elapsed = Date.now() - t0;
+  assert.equal(findings.length, 0, JSON.stringify(findings));
+  assert.ok(elapsed < 250, `large lexical lint took ${elapsed}ms`);
 });

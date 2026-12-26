@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  enclosingBlock,
   enclosingScope,
   isCppPath,
   isCppTestPath,
   isIgnoredCppPath,
   scanCpp,
   scanCppNolint,
+  scopeStartingAt,
 } from "./cpp-scan.mjs";
 
 const ASSERT_RE = /\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(/;
@@ -48,12 +48,6 @@ function walkCppFiles(root) {
 
 function isMainFile(rel) {
   return /(?:^|\/)main\.(?:cc|cpp|cxx)$/i.test(rel);
-}
-
-function lineOf(source, index) {
-  let line = 1;
-  for (let i = 0; i < index; i += 1) if (source[i] === "\n") line += 1;
-  return line;
 }
 
 function push(findings, severity, rule, file, line, message) {
@@ -130,7 +124,8 @@ function callUsesFast(stripped, scopes, index, getterRe) {
   return Boolean(name) && nameIsFast(stripped, scopes, index, name, getterRe);
 }
 
-function scanSyncApis(rel, source, stripped, scopes, findings) {
+function scanSyncApis(rel, source, scanned, findings) {
+  const { stripped, scopes, lineOf } = scanned;
   const testFile = isCppTestPath(rel, source);
   const mainFile = isMainFile(rel);
 
@@ -142,7 +137,7 @@ function scanSyncApis(rel, source, stripped, scopes, findings) {
   };
 
   scanCalls(SYNC_SQL_RE, (index) => {
-    const line = lineOf(source, index);
+    const line = lineOf(index);
     if (callUsesFast(stripped, scopes, index, FAST_DB_RE)) {
       if (!testFile) {
         push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, line, "sync SQL on FastDbClient deadlocks the IO loop; use execSqlCoro or async callbacks");
@@ -156,18 +151,18 @@ function scanSyncApis(rel, source, stripped, scopes, findings) {
 
   scanCalls(ASYNC_FUTURE_GET_RE, (index) => {
     if (testFile) return;
-    push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(source, index), "execSqlAsyncFuture(...).get() blocks the event loop");
+    push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(index), "execSqlAsyncFuture(...).get() blocks the event loop");
   });
 
   scanCalls(NEW_TRANSACTION_RE, (index) => {
     if (testFile) return;
     if (callUsesFast(stripped, scopes, index, FAST_DB_RE)) {
-      push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(source, index), "sync newTransaction on FastDbClient can deadlock; use the async/coro transaction API");
+      push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(index), "sync newTransaction on FastDbClient can deadlock; use the async/coro transaction API");
     }
   });
 
   scanCalls(SYNC_REDIS_RE, (index) => {
-    const line = lineOf(source, index);
+    const line = lineOf(index);
     if (callUsesFast(stripped, scopes, index, FAST_REDIS_RE)) {
       if (!testFile) {
         push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, line, "execCommandSync on FastRedisClient deadlocks the IO loop");
@@ -181,31 +176,41 @@ function scanSyncApis(rel, source, stripped, scopes, findings) {
 
   scanCalls(SYNC_WAIT_RE, (index) => {
     if (testFile) return;
-    push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, lineOf(source, index), "drogon::sync_wait blocks the current thread; tests may use it, handlers must co_await");
+    push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, lineOf(index), "drogon::sync_wait blocks the current thread; tests may use it, handlers must co_await");
   });
 }
 
-function extractMacroBlocks(source, stripped, macro) {
+function extractMacroBlocks(source, scanned, macro) {
+  const { stripped, scopes } = scanned;
   const blocks = [];
   const re = new RegExp(`\\b${macro}\\s*\\(`, "g");
   let match;
   while ((match = re.exec(stripped))) {
     const brace = stripped.indexOf("{", match.index);
     if (brace < 0) continue;
-    const block = enclosingBlock(stripped, brace + 1);
-    blocks.push({ start: match.index, brace, end: block.end, body: source.slice(brace, block.end + 1), strippedBody: stripped.slice(brace, block.end + 1) });
+    const scope = scopeStartingAt(scopes, brace);
+    if (!scope) continue;
+    blocks.push({
+      start: match.index,
+      brace,
+      end: scope.end,
+      scope,
+      body: source.slice(brace, scope.end + 1),
+      strippedBody: stripped.slice(brace, scope.end + 1),
+    });
   }
   return blocks;
 }
 
-function scanTests(rel, source, stripped, findings) {
+function scanTests(rel, source, scanned, findings) {
+  const { stripped, lineOf } = scanned;
   const rawIf0 = /#\s*if\s+0\b[\s\S]*?\bDROGON_TEST\s*\(/;
   if (rawIf0.test(source) && !/\bDROGON_TEST\s*\(/.test(stripped)) {
     push(findings, "FAIL", "drogon/test-integrity", rel, 1, "DROGON_TEST is wrapped in #if 0; restore the test instead of compiling it out");
   }
 
-  for (const block of extractMacroBlocks(source, stripped, "DROGON_TEST")) {
-    const line = lineOf(source, block.start);
+  for (const block of extractMacroBlocks(source, scanned, "DROGON_TEST")) {
+    const line = lineOf(block.start);
     const body = block.strippedBody;
     if (/^\{\s*return\s*;/.test(body)) {
       push(findings, "FAIL", "drogon/test-integrity", rel, line, "DROGON_TEST returns immediately; the case never asserts");
@@ -231,12 +236,12 @@ function scanTests(rel, source, stripped, findings) {
 
 export function lintCppFile(rel, source) {
   const findings = [];
-  for (const item of scanCppNolint(source)) {
+  const scanned = scanCpp(source);
+  for (const item of scanCppNolint(scanned)) {
     push(findings, item.severity, item.kind, rel, item.line, item.message);
   }
-  const scanned = scanCpp(source);
-  if (isCppTestPath(rel, source)) scanTests(rel, source, scanned.stripped, findings);
-  else scanSyncApis(rel, source, scanned.stripped, scanned.scopes, findings);
+  if (isCppTestPath(rel, source)) scanTests(rel, source, scanned, findings);
+  else scanSyncApis(rel, source, scanned, findings);
   return findings;
 }
 
