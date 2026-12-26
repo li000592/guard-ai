@@ -9,17 +9,14 @@ import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
+import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8"));
 const VERSION = pkg.version ?? "0.1.0";
 
-const useColor = Boolean(process.stdout.isTTY && !process.env.NO_COLOR);
-const bold = (s) => (useColor ? `\x1b[1m${s}\x1b[22m` : s);
-const cyan = (s) => (useColor ? `\x1b[36m${s}\x1b[39m` : s);
-const dim = (s) => (useColor ? `\x1b[2m${s}\x1b[22m` : s);
-
-const BANNER = `${bold(cyan("gai"))} ${dim(`v${VERSION} (guard-ai)`)}`;
+const styler = createStyler();
+const BANNER = formatBanner(VERSION, styler);
 
 const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 
@@ -156,7 +153,7 @@ async function main() {
       userConfig,
     });
     console.log(BANNER);
-    console.log(text);
+    console.log(formatStatusOutput(text, styler));
     if (!opts.dryRun) {
       appendAutoLog(
         root,
@@ -168,14 +165,14 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = await runLint(root);
-    console.log(res.text);
+    console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(root, { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs }, isBurnInEnabled(root, userConfig));
     process.exit(res.exitCode);
   } else if (opts.cmd === "integrity") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = runIntegrity(root);
-    console.log(res.text);
+    console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,
       { cmd: "integrity", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
@@ -186,7 +183,7 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all });
-    console.log(res.text);
+    console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,
       { cmd: "verify-deps", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
@@ -197,7 +194,7 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = runDoctor(root, userConfig);
-    console.log(res.text);
+    console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,
       { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
@@ -208,7 +205,7 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = await runCheck(root);
-    console.log(res.text);
+    console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,
       { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs },

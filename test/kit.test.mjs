@@ -17,6 +17,7 @@ import { parseTools, runInit } from "../src/init.mjs";
 import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
+import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -482,6 +483,21 @@ test("doctor fails when guard-ai is not installed locally and CI uses pinned loc
   const doc = runDoctor(dir);
   assert.equal(doc.exitCode, 1, doc.text);
   assert.ok(doc.text.includes("FAIL  guard-ai dependency"), doc.text);
+});
+
+test("ui formatter styles TTY output with emoji/ANSI and stays plain when disabled", () => {
+  const sample = "PASS  config — guard.config.mjs\nWARN  feature-map — stub\nFAIL  lint — error\ndoctor: PASS (0 fail, 0 warn)";
+  const plain = formatStatusOutput(sample, createStyler(false));
+  assert.equal(plain, sample);
+  assert.equal(formatBanner("0.2.2", createStyler(false)), "gai v0.2.2 (guard-ai)");
+
+  const styled = formatStatusOutput(sample, createStyler(true));
+  assert.ok(styled.includes("✔ PASS"));
+  assert.ok(styled.includes("⚠ WARN"));
+  assert.ok(styled.includes("✖ FAIL"));
+  assert.ok(styled.includes("✨"));
+  assert.ok(styled.includes("\x1b[32m"));
+  assert.ok(formatBanner("0.2.2", createStyler(true)).includes("🛡️"));
 });
 
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
