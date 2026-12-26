@@ -3,19 +3,20 @@ import * as p from "@clack/prompts";
 import { detect } from "./detect.mjs";
 
 export async function runInitWizard(initialDir = ".", version = "0.1.0") {
-  p.intro(`gai v${version} (guard-ai)`);
+  const defaultRoot = path.resolve(initialDir);
+  p.intro(`🛡️  gai v${version} · guard-ai`);
 
   const dirAns = await p.text({
-    message: "Target directory",
-    initialValue: initialDir,
-    placeholder: initialDir,
+    message: "Target directory (press Enter to use this folder)",
+    initialValue: defaultRoot,
+    placeholder: defaultRoot,
   });
   if (p.isCancel(dirAns)) {
     p.cancel("Setup cancelled.");
     return { cancelled: true };
   }
 
-  const root = path.resolve((dirAns || initialDir).trim());
+  const root = path.resolve((dirAns || defaultRoot).trim());
   const info = detect(root);
 
   const stack = await p.select({
