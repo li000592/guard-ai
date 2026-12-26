@@ -75,7 +75,7 @@ function lineOfStarts(starts, index) {
   return lo + 1;
 }
 
-function isIdentChar(c) {
+export function isIdentChar(c) {
   return Boolean(c) && /[A-Za-z0-9_]/.test(c);
 }
 

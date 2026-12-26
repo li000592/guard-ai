@@ -4,6 +4,7 @@ import {
   enclosingScope,
   isCppPath,
   isCppTestPath,
+  isIdentChar,
   isIgnoredCppPath,
   pathUnderDirs,
   resolveCppDirs,
@@ -23,8 +24,7 @@ const SYNC_NAME_RE = /\b(execSqlSync|execCommandSync|sync_wait)\b/g;
 const ASYNC_FUTURE_GET_RE = /\bexecSqlAsyncFuture\s*\([\s\S]*?\)\s*\.get\s*\(/g;
 const NEW_TRANSACTION_RE = /\bnewTransaction\s*\(/g;
 const TEST_CTX_ARG_RE = /\b[A-Za-z_]\w*\s*\([^;]*\bTEST_CTX\b/;
-const TEST_CTX_OR_ASSERT_RE =
-  /\bTEST_CTX\b|\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
+const TEST_CTX_OR_ASSERT_RE = new RegExp(`\\bTEST_CTX\\b|${ASSERT_RE.source}`);
 const GTEST_ASSERT_RE =
   /\b(?:EXPECT|ASSERT)_[A-Z0-9_]+\s*\(|\b(?:FAIL|SUCCEED|ADD_FAILURE)\s*\(|\bstatic_assert\s*\(/;
 const GTEST_MACROS = ["TEST", "TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"];
@@ -98,10 +98,6 @@ function isMainFile(rel) {
 
 function push(findings, severity, rule, file, line, message) {
   findings.push({ severity, rule, file, line, message: `${file}:${line}: ${message}` });
-}
-
-function isIdentChar(c) {
-  return Boolean(c) && /[A-Za-z0-9_]/.test(c);
 }
 
 function receiverName(stripped, index) {
@@ -236,19 +232,15 @@ function skipDeclSuffix(text, index) {
       i = skipWs(text, i);
       continue;
     }
-    if (text.startsWith("noexcept", i) && !isIdentChar(text[i + 8])) {
-      i = skipWs(text, i + 8);
-      if (text[i] === "(") {
-        const close = findMatchingParen(text, i);
-        if (close < 0) return i;
-        i = skipWs(text, close + 1);
-      }
+    if (
+      (text.startsWith("noexcept", i) && !isIdentChar(text[i + 8])) ||
+      text.startsWith("->", i)
+    ) {
+      const next = skipNoexceptAndTrailingReturn(text, i, true);
+      if (next < 0) return i;
+      if (text.startsWith("->", skipWs(text, i)) || text[next] === "{" || text[next] === ";") return next;
+      i = next;
       continue;
-    }
-    if (text.startsWith("->", i)) {
-      i += 2;
-      while (i < text.length && text[i] !== "{" && text[i] !== ";") i += 1;
-      return i;
     }
     break;
   }
@@ -382,6 +374,24 @@ function capturesTestCtxByRef(capture) {
   return !/(?:^|,)\s*TEST_CTX\b/.test(text);
 }
 
+function skipNoexceptAndTrailingReturn(text, index, stopAtSemi = false) {
+  let i = skipWs(text, index);
+  if (text.startsWith("noexcept", i) && !isIdentChar(text[i + 8])) {
+    i = skipWs(text, i + 8);
+    if (text[i] === "(") {
+      const close = findMatchingParen(text, i);
+      if (close < 0) return -1;
+      i = skipWs(text, close + 1);
+    }
+  }
+  i = skipWs(text, i);
+  if (text.startsWith("->", i)) {
+    i += 2;
+    while (i < text.length && text[i] !== "{" && !(stopAtSemi && text[i] === ";")) i += 1;
+  }
+  return i;
+}
+
 function lambdaBodyStart(stripped, captureEnd) {
   let i = skipWs(stripped, captureEnd + 1);
   if (stripped[i] === "(") {
@@ -390,19 +400,8 @@ function lambdaBodyStart(stripped, captureEnd) {
     i = skipWs(stripped, close + 1);
   }
   if (stripped.startsWith("mutable", i) && !isIdentChar(stripped[i + 7])) i = skipWs(stripped, i + 7);
-  if (stripped.startsWith("noexcept", i) && !isIdentChar(stripped[i + 8])) {
-    i = skipWs(stripped, i + 8);
-    if (stripped[i] === "(") {
-      const close = findMatchingParen(stripped, i);
-      if (close < 0) return -1;
-      i = skipWs(stripped, close + 1);
-    }
-  }
-  if (stripped.startsWith("->", i)) {
-    i += 2;
-    while (i < stripped.length && stripped[i] !== "{") i += 1;
-  }
-  return stripped[i] === "{" ? i : -1;
+  i = skipNoexceptAndTrailingReturn(stripped, i);
+  return i >= 0 && stripped[i] === "{" ? i : -1;
 }
 
 function isAsyncLambdaArg(stripped, captureIndex) {
@@ -424,7 +423,9 @@ function isAsyncLambdaArg(stripped, captureIndex) {
       brace -= 1;
     } else if (c === "]") bracket += 1;
     else if (c === "[") bracket = Math.max(0, bracket - 1);
-    else if (c === ">" && stripped[i - 1] === ">" && paren === 0 && brace === 0 && bracket === 0) return true;
+    else if (c === ">" && stripped[i - 1] === ">" && paren === 0 && brace === 0 && bracket === 0) {
+      if (skipWs(stripped, i + 1) === captureIndex) return true;
+    }
   }
   return false;
 }
@@ -486,6 +487,26 @@ function isCoroutineCallable(stripped, brace) {
   return Boolean(fn) && !CONTROL_KEYWORDS.has(fn[1]);
 }
 
+function requireInsideOrdinaryLambda(stripped, scopes, coro, index) {
+  for (let i = coro.start; i < index; i += 1) {
+    if (stripped[i] !== "[" || stripped[i + 1] === "[") continue;
+    const close = stripped.indexOf("]", i + 1);
+    if (close < 0 || close > coro.end) break;
+    if (stripped.slice(i + 1, close).includes("[")) continue;
+    const brace = lambdaBodyStart(stripped, close);
+    if (brace < 0) continue;
+    const scope = scopeStartingAt(scopes, brace);
+    if (!scope || index <= scope.start || index > scope.end) {
+      i = close;
+      continue;
+    }
+    const body = stripped.slice(scope.start, scope.end + 1);
+    if (!/\b(?:co_await|co_return)\b/.test(body)) return true;
+    i = close;
+  }
+  return false;
+}
+
 function scanCoroRequires(rel, scanned, block, findings) {
   const { stripped, scopes, lineOf } = scanned;
   const candidates = [];
@@ -504,12 +525,14 @@ function scanCoroRequires(rel, scanned, block, findings) {
     REQUIRE_RE.lastIndex = 0;
     let match;
     while ((match = REQUIRE_RE.exec(body))) {
+      const abs = scope.start + match.index;
+      if (requireInsideOrdinaryLambda(stripped, scopes, scope, abs)) continue;
       push(
         findings,
         "FAIL",
         "drogon/test-integrity",
         rel,
-        lineOf(scope.start + match.index),
+        lineOf(abs),
         "coroutine test body uses REQUIRE; use CO_REQUIRE so failure co_returns",
       );
     }

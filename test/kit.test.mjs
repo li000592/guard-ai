@@ -830,6 +830,38 @@ test("multi-product gates fail shared platform includes and product ifdefs, and 
   assert.equal(off.some((f) => f.rule === "drogon/no-platform-include-in-shared"), false, JSON.stringify(off));
 });
 
+test("coroutine REQUIRE ignores nested ordinary lambdas, and >> only marks an immediately following [&] callback", () => {
+  const nestedSync = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Coro) {\n  sync_wait([TEST_CTX]() -> Task<> {\n    co_await work();\n    auto check = []() { REQUIRE(true); };\n    CO_REQUIRE(done);\n  }());\n}\n",
+  );
+  assert.equal(nestedSync.some((f) => f.message.includes("CO_REQUIRE")), false, JSON.stringify(nestedSync));
+
+  const nestedIf = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Coro) {\n  sync_wait([TEST_CTX]() -> Task<> {\n    co_await work();\n    if (done) {\n      REQUIRE(done);\n    }\n  }());\n}\n",
+  );
+  assert.ok(nestedIf.some((f) => f.message.includes("CO_REQUIRE")), JSON.stringify(nestedIf));
+
+  const nestedVec = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Vec) {\n  std::vector<std::vector<int>> rows;\n  auto cb = [&]() { CHECK(true); };\n  cb();\n}\n",
+  );
+  assert.equal(nestedVec.some((f) => f.message.includes("[&]")), false, JSON.stringify(nestedVec));
+
+  const shiftThenSync = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Shift) {\n  mapper >> rows;\n  auto cb = [&]() { CHECK(true); };\n  cb();\n}\n",
+  );
+  assert.equal(shiftThenSync.some((f) => f.message.includes("[&]")), false, JSON.stringify(shiftThenSync));
+
+  const streamCap = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Orm) {\n  query >> [&](bool, const std::string&) { SUCCESS(); };\n}\n",
+  );
+  assert.ok(streamCap.some((f) => f.message.includes("[&]")), JSON.stringify(streamCap));
+});
+
 test("integrity fails when a diff adds a DISABLED_ GTest name", () => {
   const dir = makeTemp("ui-g-gtest-disabled-");
   spawnSync("git", ["init"], { cwd: dir });
