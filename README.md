@@ -3,6 +3,7 @@
 > **An AI-first engineering guardrail & calibration system** — starting with **Desktop Apps & UI** (Tauri, Web, Electron) and designed to extend across any codebase so AI coding agents stay reliable, self-verifying, and continuously improvable.
 
 ![CI](https://github.com/li000592/guardrails-for-ai/actions/workflows/ci.yml/badge.svg)
+[![npm version](https://img.shields.io/npm/v/guardrails-for-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guardrails-for-ai)
 ![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
 ![CLI](https://img.shields.io/badge/CLI-%40clack%2Fprompts-7C3AED)
 ![Focus](https://img.shields.io/badge/Focus-AI_Engineering_Systems-0EA5E9)
@@ -58,11 +59,10 @@ Paste this into Cursor, Claude Code, Copilot, or any coding agent opened in your
 
 ```text
 Install guardrails-for-ai into this repository:
-1. If not already available locally, clone https://github.com/li000592/guardrails-for-ai to a temp directory and run `npm install`.
-2. Run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs init . --dry-run` first and show me the plan.
-3. After confirming no unexpected overwrites, run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs init . --yes` (burn-in mode is enabled by default).
-4. Run `node <path-to-guardrails-for-ai>/bin/ui-guardrails.mjs doctor .` and `check .` (or the repo's own `lint` command), and report the observed output as Evidence.
-5. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
+1. Run `npx guardrails-for-ai@latest init . --dry-run` first and show me the plan.
+2. After confirming no unexpected overwrites, run `npx guardrails-for-ai@latest init . --yes` (scaffolds `guardrails.config.mjs` with burn-in mode enabled by default).
+3. Run `npx guardrails-for-ai@latest doctor .` and `npx guardrails-for-ai@latest check .` (or the repo's own `lint` command), and report the observed output as Evidence.
+4. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
 ```
 
 ---
@@ -71,28 +71,28 @@ Install guardrails-for-ai into this repository:
 
 ```bash
 # Interactive setup wizard (@clack/prompts — like create-vite)
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs
+npx guardrails-for-ai@latest
 
 # Preview planned changes without writing files
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --dry-run
+npx guardrails-for-ai@latest init . --dry-run
 
 # Non-interactive install for AI agents / CI (auto-detects stack & defaults)
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --yes
+npx guardrails-for-ai@latest init . --yes
 
 # Also ban useEffect in UI product code (excluding tests and hooks/use*.ts)
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs init . --strict-react
+npx guardrails-for-ai@latest init . --strict-react
 
 # Check installation health + detect stale file refs in docs
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs doctor .
+npx guardrails-for-ai@latest doctor .
 
 # Run lint guardrails + verify --doctor
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs check .
+npx guardrails-for-ai@latest check .
 
 # 📊 Burn-in mode: toggle on/off, log what guardrails caught / missed, then review
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs burn-in . status
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs burn-in . off   # or `on`
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs log . --event catch --target vp-lint --msg "caught unused var"
-node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
+npx guardrails-for-ai@latest burn-in . status
+npx guardrails-for-ai@latest burn-in . off   # or `on`
+npx guardrails-for-ai@latest log . --event catch --target vp-lint --msg "caught unused var"
+npx guardrails-for-ai@latest report .
 ```
 
 ---
