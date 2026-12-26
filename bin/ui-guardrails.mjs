@@ -3,15 +3,16 @@ import path from "node:path";
 import { parseTools, runInit } from "../src/init.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
-import { appendLog, formatReport } from "../src/telemetry.mjs";
+import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
 
 const USAGE = `guardrails-for-ai — reusable AI guardrails for Tauri, Web, and Electron UI repos
 
 Usage:
-  guardrails-for-ai              Run interactive setup wizard (when in a TTY)
+  guardrails-for-ai                         Run interactive setup wizard (when in a TTY)
   guardrails-for-ai init [dir] [options]
   guardrails-for-ai doctor [dir]
   guardrails-for-ai check [dir]
+  guardrails-for-ai burn-in [dir] [on|off|status]
   guardrails-for-ai log [dir] --event <type> [--target <name>] [--msg <text>]
   guardrails-for-ai report [dir]
 
@@ -19,13 +20,14 @@ Event types (burn-in mode):
   catch | false-positive | override | skill | note
 
 Options (init):
-  -y, --yes                  Skip interactive wizard (use auto-detected defaults)
-  --dry-run                  Print planned changes without writing files
+  -y, --yes                     Skip interactive wizard (use auto-detected defaults)
+  --dry-run                     Print planned changes without writing files
   --stack <tauri|web|electron>  Override auto-detected UI stack
-  --tools <list>             Comma-separated: cursor,claude,copilot (default: all)
-  --strict-react             Enable ui-guardrails/no-product-use-effect rule
-  --force                    Overwrite user-edited managed files
-  -h, --help                 Show this help
+  --tools <list>                Comma-separated: cursor,claude,copilot (default: all)
+  --strict-react                Enable ui-guardrails/no-product-use-effect rule
+  --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
+  --force                       Overwrite user-edited managed files
+  -h, --help                    Show this help
 `;
 
 function parseArgs(argv) {
@@ -34,16 +36,18 @@ function parseArgs(argv) {
     return { help: true };
   }
   if (!args.length) {
-    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: false, force: false, tools: null, stack: null, explicitFlags: false };
+    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: false, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", yes: false, dryRun: false, strictReact: false, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
-  let dirSet = false;
+  const opts = { cmd, dir: ".", mode: null, yes: false, dryRun: false, strictReact: false, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === "-y" || a === "--yes") opts.yes = true;
     else if (a === "--dry-run") { opts.dryRun = true; opts.explicitFlags = true; }
     else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
+    else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
+    else if (a === "--no-burn-in") { opts.burnIn = false; opts.explicitFlags = true; }
     else if (a === "--force") { opts.force = true; opts.explicitFlags = true; }
     else if (a === "--tools" && i + 1 < args.length) { opts.tools = args[++i]; opts.explicitFlags = true; }
     else if (a.startsWith("--tools=")) { opts.tools = a.slice("--tools=".length); opts.explicitFlags = true; }
@@ -55,13 +59,34 @@ function parseArgs(argv) {
     else if (a.startsWith("--target=")) opts.target = a.slice("--target=".length);
     else if (a === "--msg" && i + 1 < args.length) opts.msg = args[++i];
     else if (a.startsWith("--msg=")) opts.msg = a.slice("--msg=".length);
-    else if (!a.startsWith("-") && !dirSet) {
-      opts.dir = a;
-      dirSet = true;
+    else if (!a.startsWith("-")) {
+      positionals.push(a);
     } else {
       throw new Error("Unknown argument: " + a);
     }
   }
+
+  if (cmd === "burn-in") {
+    const modes = new Set(["on", "off", "status"]);
+    if (positionals.length === 1 && modes.has(positionals[0])) {
+      opts.mode = positionals[0];
+    } else if (positionals.length === 1) {
+      opts.dir = positionals[0];
+      opts.mode = "status";
+    } else if (positionals.length === 2 && modes.has(positionals[1])) {
+      opts.dir = positionals[0];
+      opts.mode = positionals[1];
+    } else if (positionals.length === 0) {
+      opts.mode = "status";
+    } else {
+      throw new Error("Usage: guardrails-for-ai burn-in [dir] [on|off|status]");
+    }
+  } else if (positionals.length <= 1) {
+    if (positionals.length === 1) opts.dir = positionals[0];
+  } else {
+    throw new Error("Unknown argument: " + positionals[1]);
+  }
+
   return opts;
 }
 
@@ -77,7 +102,7 @@ async function main() {
     let stack = opts.stack;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
-    let burnIn = undefined;
+    let burnIn = opts.burnIn;
     if (!opts.yes && !opts.explicitFlags && process.stdin.isTTY) {
       const wiz = await runInitWizard(opts.dir);
       if (wiz.cancelled) {
@@ -101,20 +126,35 @@ async function main() {
     });
     console.log(text);
     if (!opts.dryRun) {
-      appendLog(root, { cmd: "init", exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind });
+      appendAutoLog(
+        root,
+        { cmd: "init", exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
+        plan.burnIn,
+      );
     }
   } else if (opts.cmd === "doctor") {
     const res = runDoctor(root);
     console.log(res.text);
-    appendLog(root, { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn });
+    appendAutoLog(root, { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn });
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
     const res = runCheck(root);
     console.log(res.text);
-    appendLog(root, { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs });
+    appendAutoLog(root, { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs });
     process.exit(res.exitCode);
+  } else if (opts.cmd === "burn-in") {
+    if (opts.mode === "on" || opts.mode === "off") {
+      const next = setBurnIn(root, opts.mode === "on");
+      console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, ".guardrails", "manifest.json")})`);
+    } else {
+      console.log(`burn-in mode: ${isBurnInEnabled(root) ? "ON" : "OFF"}`);
+    }
   } else if (opts.cmd === "log") {
     if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");
+    if (!isBurnInEnabled(root)) {
+      console.log("Skipped: burn-in mode is OFF. Enable with: guardrails-for-ai burn-in . on");
+      return;
+    }
     const rec = appendLog(root, { event: opts.event, target: opts.target ?? undefined, msg: opts.msg ?? undefined });
     console.log("Logged:", JSON.stringify(rec));
   } else if (opts.cmd === "report") {

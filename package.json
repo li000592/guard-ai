@@ -1,7 +1,7 @@
 {
   "name": "guardrails-for-ai",
   "version": "0.1.0",
-  "description": "AI-first engineering guardrails, interactive setup wizard, ESLint rules, and verification scaffolds for AI coding agents (Tauri, Web, Electron).",
+  "description": "AI-first engineering guardrails, interactive setup wizard, ESLint & clang-tidy rules, and verification scaffolds for AI coding agents.",
   "type": "module",
   "bin": {
     "guardrails-for-ai": "./bin/ui-guardrails.mjs",
@@ -16,6 +16,27 @@
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/li000592/guardrails-for-ai.git"
+  },
+  "homepage": "https://github.com/li000592/guardrails-for-ai#readme",
+  "bugs": {
+    "url": "https://github.com/li000592/guardrails-for-ai/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "guardrails",
+    "eslint",
+    "clang-tidy",
+    "oxlint",
+    "tauri",
+    "electron",
+    "vite",
+    "cursor",
+    "claude-code",
+    "copilot"
+  ],
   "engines": {
     "node": ">=18"
   },

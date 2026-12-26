@@ -102,6 +102,12 @@ export function runDoctor(root) {
 
   add(
     "PASS",
+    "burn-in",
+    manifest?.burnIn === false ? "off (enable via: guardrails-for-ai burn-in . on)" : "on (.guardrails/log.jsonl)",
+  );
+
+  add(
+    "PASS",
     "detected",
     "stack=" + info.stack.kind + " pm=" + info.packageManager + " linter=" + (info.linter.kinds.join(",") || "none"),
   );
@@ -115,14 +121,23 @@ export function runDoctor(root) {
 export function runCheck(root) {
   const parts = [];
   let code = 0;
+  const pkg = readJson(path.join(root, "package.json")) ?? {};
+  const lintScript = pkg.scripts?.["guardrails:lint"] ?? "";
   const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
-  const eslintBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "eslint.cmd" : "eslint");
-  if (!exists(lintConfig)) {
-    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run ui-guardrails init first.");
+  const binExt = process.platform === "win32" ? ".cmd" : "";
+  const vpBin = path.join(root, "node_modules", ".bin", "vp" + binExt);
+  const eslintBin = path.join(root, "node_modules", ".bin", "eslint" + binExt);
+
+  if (lintScript === "vp lint" && exists(vpBin)) {
+    const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
+    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (exit " + lint.status + ")");
+    if (out) parts.push(out);
+    if (lint.status !== 0) code = 1;
+  } else if (!exists(lintConfig)) {
+    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run guardrails-for-ai init first.");
     code = 1;
-  } else if (!exists(eslintBin)) {
-    parts.push("WARN  local eslint not installed; skipped lint.");
-  } else {
+  } else if (exists(eslintBin)) {
     const lint = spawnSync(eslintBin, ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."], {
       cwd: root,
       encoding: "utf8",
@@ -131,6 +146,14 @@ export function runCheck(root) {
     parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails lint (exit " + lint.status + ")");
     if (out) parts.push(out);
     if (lint.status !== 0) code = 1;
+  } else if (exists(vpBin)) {
+    const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
+    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (exit " + lint.status + ")");
+    if (out) parts.push(out);
+    if (lint.status !== 0) code = 1;
+  } else {
+    parts.push("WARN  neither local eslint nor vp installed; skipped lint.");
   }
   const verify = path.join(root, "scripts", "verify.mjs");
   if (!exists(verify)) {

@@ -88,7 +88,9 @@ node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs doctor .
 # Run lint guardrails + verify --doctor
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs check .
 
-# 📊 Burn-in mode: log what guardrails caught / missed, then review
+# 📊 Burn-in mode: toggle on/off, log what guardrails caught / missed, then review
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs burn-in . status
+node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs burn-in . off   # or `on`
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs log . --event catch --target vp-lint --msg "caught unused var"
 node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
 ```
@@ -101,8 +103,9 @@ node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
 | --- | --- |
 | `AGENTS.md` | Compact hard rules + **Enforcement Matrix** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & case studies |
-| `.guardrails/eslint-plugin-ui-guardrails.mjs` | ESLint rules (`no-explanatory-comments`, `no-suppression-comments`, `electron-boundary`, `no-product-use-effect`) |
-| `eslint.config.guardrails.mjs` | Standalone flat ESLint config |
+| `.guardrails/eslint-plugin-ui-guardrails.mjs` | ESLint rules (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |
+| `eslint.config.guardrails.mjs` | Standalone flat ESLint config (also enforces `no-empty` on `catch {}`, `no-eval`, `no-implied-eval`) |
+| `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) for OpenWrt / Drogon |
 | `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold |
 | `docs/feature-map.md` | User-facing sitemap template for verification |
 | `.cursor/`, `.claude/`, `.github/prompts/` | Tool adapters + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |

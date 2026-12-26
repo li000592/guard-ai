@@ -7,7 +7,7 @@ import { detect } from "../src/detect.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findStaleDocPaths, runDoctor } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
-import { appendLog, formatReport, readLogs } from "../src/telemetry.mjs";
+import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -83,16 +83,30 @@ test("no-suppression-comments flags bare disable and allows https URL", () => {
   assert.equal(reports[0].loc.start.line, 1);
 });
 
-test("burn-in telemetry logs events and summarizes report", () => {
+test("burn-in telemetry logs events, respects on/off switch, and summarizes report", () => {
   const dir = makeTemp("ui-g-log-");
-  appendLog(dir, { cmd: "check", exitCode: 0, durationMs: 12 });
+  assert.equal(isBurnInEnabled(dir), true);
+  appendAutoLog(dir, { cmd: "check", exitCode: 0, durationMs: 12 });
   appendLog(dir, { event: "catch", target: "vp-lint", msg: "unused layout var" });
   appendLog(dir, { event: "false-positive", target: "no-comments", msg: "external doc link" });
   assert.equal(readLogs(dir).length, 3);
+
+  // Turning burn-in OFF suppresses automatic logging
+  assert.equal(setBurnIn(dir, false), false);
+  assert.equal(isBurnInEnabled(dir), false);
+  assert.equal(appendAutoLog(dir, { cmd: "doctor", exitCode: 0, durationMs: 5 }), null);
+  assert.equal(readLogs(dir).length, 3);
+
   const report = formatReport(dir);
+  assert.ok(report.includes("mode=OFF"));
   assert.ok(report.includes("CLI runs: 1 (0 failed)"));
   assert.ok(report.includes("catch"));
   assert.ok(report.includes("false-positive"));
+
+  // Turning burn-in back ON re-enables automatic logging
+  assert.equal(setBurnIn(dir, true), true);
+  assert.ok(appendAutoLog(dir, { cmd: "doctor", exitCode: 0, durationMs: 4 }));
+  assert.equal(readLogs(dir).length, 4);
 });
 
 test("findStaleDocPaths flags missing files and ignores valid refs", () => {

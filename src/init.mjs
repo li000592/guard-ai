@@ -76,7 +76,7 @@ export function renderAgents(info, strictReact) {
   const rp = runPrefix(info.packageManager);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
-    : "- `useEffect` ban is off by default. Re-run `ui-guardrails init --strict-react` to enforce it in UI product code (excluding tests and `hooks/use*.ts`).";
+    : "- `useEffect` ban is off by default. Re-run `guardrails-for-ai init --strict-react` to enforce it in UI product code (excluding tests and `hooks/use*.ts`).";
 
   return template("agents-template.md")
     .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
@@ -246,7 +246,7 @@ function planWrite(plans, root, rel, contents, manifest, force, kind = "managed"
     return;
   }
   if (!force && !rec) {
-    plans.push({ rel, action: "skip-existing", contents, kind, note: "existing file is not managed by ui-guardrails" });
+    plans.push({ rel, action: "skip-existing", contents, kind, note: "existing file is not managed by guardrails-for-ai" });
     return;
   }
   plans.push({ rel, action: "overwrite", contents, kind });
@@ -492,7 +492,7 @@ function applyPlan(root, plan, strictReact, tools) {
 export function formatPlan(plan, dryRun) {
   const { info } = plan;
   const lines = [
-    (dryRun ? "dry-run: " : "") + "ui-guardrails init",
+    (dryRun ? "dry-run: " : "") + "guardrails-for-ai init",
     "stack: " + info.stack.kind + " (react=" + info.stack.react + " ts=" + info.stack.typescript + " vite=" + info.stack.vite + ")",
     "package manager: " + info.packageManager,
     "linter: " + (info.linter.kinds.join(", ") || "none detected"),

@@ -1,10 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 
+const MANIFEST_REL = path.join(".guardrails", "manifest.json");
 const LOG_REL = path.join(".guardrails", "log.jsonl");
 
 export function logFilePath(root) {
   return path.join(root, LOG_REL);
+}
+
+export function isBurnInEnabled(root) {
+  try {
+    const raw = fs.readFileSync(path.join(root, MANIFEST_REL), "utf8");
+    const manifest = JSON.parse(raw);
+    return manifest.burnIn !== false;
+  } catch {
+    return true;
+  }
+}
+
+export function setBurnIn(root, enabled) {
+  const file = path.join(root, MANIFEST_REL);
+  let manifest = { version: 1, files: {} };
+  if (fs.existsSync(file)) {
+    try {
+      manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      manifest = { version: 1, files: {} };
+    }
+  }
+  manifest.burnIn = Boolean(enabled);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
+  return manifest.burnIn;
 }
 
 export function appendLog(root, entry) {
@@ -20,6 +47,12 @@ export function appendLog(root, entry) {
   } catch {
     return null;
   }
+}
+
+export function appendAutoLog(root, entry, explicitEnabled = undefined) {
+  const enabled = explicitEnabled !== undefined ? Boolean(explicitEnabled) : isBurnInEnabled(root);
+  if (!enabled) return null;
+  return appendLog(root, entry);
 }
 
 export function readLogs(root) {
@@ -40,9 +73,10 @@ export function readLogs(root) {
 }
 
 export function formatReport(root) {
+  const enabled = isBurnInEnabled(root);
   const entries = readLogs(root);
   if (!entries.length) {
-    return `No burn-in records yet in ${LOG_REL}.\nLog events with: guardrails-for-ai log . --event catch --target <rule> --msg "<what happened>"`;
+    return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog events with: guardrails-for-ai log . --event catch --target <rule> --msg "<what happened>"`;
   }
 
   const byEvent = new Map();
@@ -64,7 +98,7 @@ export function formatReport(root) {
   }
 
   const lines = [
-    `guardrails-for-ai burn-in report (${entries.length} records, ${LOG_REL})`,
+    `guardrails-for-ai burn-in report [mode=${enabled ? "ON" : "OFF"}] (${entries.length} records, ${LOG_REL})`,
     `CLI runs: ${runs} (${failedRuns} failed)`,
     "",
     "Event counts:",
