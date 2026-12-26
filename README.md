@@ -23,7 +23,7 @@ Most "AI rules" are giant markdown files that drift out of date and get ignored.
 | Stack | Status | Notes |
 | --- | --- | --- |
 | **Tauri v2** | ✅ Ready | Auto-detected; defaults to `vp lint` (`oxlint`) when `vite-plus` is present |
-| **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) |
+| **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) and `explanatoryComments` |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
 | **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `.clang-tidy` baseline included (`src/templates/clang-tidy.yaml`), `-Werror`, UCI single-writer |
 | **Drogon Web Server** | 🔜 Next | Async handler safety, auth-guard checks, config/secret hygiene, REST/WS smoke checks |
@@ -88,6 +88,7 @@ export default defineConfig({
   tools: ["antigravity", "cursor", "claude", "copilot"],
   burnIn: true,
   strictReact: false,
+  explanatoryComments: false,
   verify: {
     cmd: "pnpm dev",
     url: "http://127.0.0.1:5173",
@@ -104,7 +105,7 @@ Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > aut
 
 | Path | Purpose |
 | --- | --- |
-| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `verify`) |
+| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `verify`) |
 | `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
 | `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |

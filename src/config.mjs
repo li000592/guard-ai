@@ -27,6 +27,7 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.burnIn === "boolean") cfg.burnIn = raw.burnIn;
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
+  if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
   if (raw.verify && typeof raw.verify === "object") {
     cfg.verify = {};
@@ -64,6 +65,9 @@ export function readConfigSync(root) {
   const strictPresetM = text.match(/["']?strict["']?\s*:\s*(true|false)\b/);
   if (strictPresetM) cfg.strict = strictPresetM[1] === "true";
 
+  const commentsM = text.match(/["']?explanatoryComments["']?\s*:\s*(true|false)\b/);
+  if (commentsM) cfg.explanatoryComments = commentsM[1] === "true";
+
   const toolsM = text.match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
   if (toolsM) {
     cfg.tools = [...toolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
@@ -83,7 +87,7 @@ export function readConfigSync(root) {
   return { file: rel, config: cfg };
 }
 
-export function renderConfigSource({ stack, tools, burnIn, strictReact, devCmd }) {
+export function renderConfigSource({ stack, tools, burnIn, strictReact, explanatoryComments, devCmd }) {
   const toolsJson = JSON.stringify(tools);
   return `/** @type {import("guard-ai").GuardConfig} */
 export default {
@@ -91,6 +95,7 @@ export default {
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},
+  explanatoryComments: ${Boolean(explanatoryComments)},
   verify: {
     cmd: ${JSON.stringify(devCmd || "pnpm dev")},
     url: "http://127.0.0.1:5173",

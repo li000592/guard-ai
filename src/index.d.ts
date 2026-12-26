@@ -25,6 +25,8 @@ export interface GuardConfig {
   strictReact?: boolean;
   /** Enable the full strict API banlist preset (use with `gai baseline` on existing repos). */
   strict?: boolean;
+  /** Enforce `no-explanatory-comments` (default: `false`; also enabled by `strict` or `strictReact`). */
+  explanatoryComments?: boolean;
   /** Optional custom directory layout overrides (primarily for Electron). */
   dirs?: GuardDirsConfig;
   /** Verification harness settings consumed by `scripts/verify.mjs`. */

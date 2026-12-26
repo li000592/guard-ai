@@ -77,7 +77,6 @@ export const DEFAULT_RULES = {
   "no-empty": ["error", { allowEmptyCatch: false }],
   "no-eval": "error",
   "no-implied-eval": "error",
-  "ui-guardrails/no-explanatory-comments": "error",
   "ui-guardrails/no-suppression-comments": "error",
   "ui-guardrails/ui-layer-boundary": "error",
   "ui-guardrails/no-danger": "error",
@@ -95,7 +94,17 @@ export const STRICT_BANLIST_RULES = {
   "ui-guardrails/no-array-index-key": "error",
 };
 
-export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin, strict = false) {
+export function commentsRuleEnabled(strictReact, strict, explanatoryComments = false) {
+  return Boolean(strictReact || strict || explanatoryComments);
+}
+
+export function buildEslintConfigObject(
+  info,
+  strictReact,
+  pluginImpl = plugin,
+  strict = false,
+  explanatoryComments = false,
+) {
   const layout = {
     main: info.dirs.main,
     preload: info.dirs.preload,
@@ -107,6 +116,9 @@ export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin, 
   };
   if (info.stack.kind === "electron") {
     rules["ui-guardrails/electron-boundary"] = ["error", layout];
+  }
+  if (commentsRuleEnabled(strictReact, strict, explanatoryComments)) {
+    rules["ui-guardrails/no-explanatory-comments"] = "error";
   }
   if (strictReact || strict) {
     rules["ui-guardrails/no-product-use-effect"] = ["error", { ...layout, allow: [] }];
@@ -124,7 +136,7 @@ export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin, 
   };
 }
 
-export function renderEslintConfigSource(info, strictReact, strict = false) {
+export function renderEslintConfigSource(info, strictReact, strict = false, explanatoryComments = false) {
   const layout = {
     main: info.dirs.main,
     preload: info.dirs.preload,
@@ -134,6 +146,9 @@ export function renderEslintConfigSource(info, strictReact, strict = false) {
     info.stack.kind === "electron"
       ? `      "ui-guardrails/electron-boundary": ["error", layout],\n`
       : "";
+  const comments = commentsRuleEnabled(strictReact, strict, explanatoryComments)
+    ? `      "ui-guardrails/no-explanatory-comments": "error",\n`
+    : "";
   const effect = strictReact || strict
     ? `      "ui-guardrails/no-product-use-effect": ["error", { ...layout, allow: [] }],\n`
     : "";
@@ -163,8 +178,7 @@ ${layoutLine}const config = [
       "no-empty": ["error", { allowEmptyCatch: false }],
       "no-eval": "error",
       "no-implied-eval": "error",
-      "ui-guardrails/no-explanatory-comments": "error",
-      "ui-guardrails/no-suppression-comments": "error",
+${comments}      "ui-guardrails/no-suppression-comments": "error",
       "ui-guardrails/ui-layer-boundary": "error",
       "ui-guardrails/no-danger": "error",
       "ui-guardrails/no-sync-ipc-and-exec": "error",

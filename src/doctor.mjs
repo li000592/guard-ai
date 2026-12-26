@@ -309,6 +309,7 @@ export async function runLint(root) {
   if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
   const strict = Boolean(cfg.strict);
+  const explanatoryComments = Boolean(cfg.explanatoryComments);
 
   let ESLint;
   try {
@@ -323,7 +324,7 @@ export async function runLint(root) {
   const useStrict = strict || Boolean(baseline?.strict);
   let guardrailsConfig;
   try {
-    guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, useStrict);
+    guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, useStrict, explanatoryComments);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     parts.push("FAIL  typescript parser — " + message);
@@ -373,6 +374,7 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
   if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
+  const explanatoryComments = Boolean(cfg.explanatoryComments);
 
   let ESLint;
   try {
@@ -381,7 +383,7 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
     return { text: "FAIL  eslint not available", exitCode: 1 };
   }
 
-  const guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, strict);
+  const guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, strict, explanatoryComments);
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,

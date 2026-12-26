@@ -8,7 +8,7 @@ Priority: explicit user instructions in the current conversation override this f
 
 | Rule | Enforced by |
 | --- | --- |
-| No explanatory comments without URL | `ui-guardrails/no-explanatory-comments` (`{{RUN_PREFIX}} guardrails:lint`) |
+| No explanatory comments without URL (opt-in) | `ui-guardrails/no-explanatory-comments` via `strict`, `strictReact`, or `explanatoryComments` |
 | No lint/type suppression without `https://` URL | `ui-guardrails/no-suppression-comments` (`{{RUN_PREFIX}} guardrails:lint`) |
 | Pure `components/ui/` layer (no store/page imports) | `ui-guardrails/ui-layer-boundary` (`{{RUN_PREFIX}} guardrails:lint`) |
 | No silent empty `catch {}` or `eval` | `no-empty`, `no-eval`, `no-implied-eval` (`{{RUN_PREFIX}} guardrails:lint`) |

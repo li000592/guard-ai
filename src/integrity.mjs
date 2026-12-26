@@ -29,6 +29,110 @@ function isDocOrConfigIgnored(file) {
   return /\.(?:md|mdx|txt|json|lock|yaml|yml)$/.test(file) && !isCoverageFile(file);
 }
 
+function createScanState() {
+  return { stack: [{ kind: "code", expr: false, depth: 0 }], escaped: false };
+}
+
+function scanFrame(state) {
+  return state.stack[state.stack.length - 1];
+}
+
+function takeCodeFromLine(line, state) {
+  let out = "";
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    const next = line[i + 1];
+    const frame = scanFrame(state);
+
+    if (frame.kind === "line") {
+      out += " ";
+      continue;
+    }
+
+    if (frame.kind === "block") {
+      out += " ";
+      if (c === "*" && next === "/") {
+        out += " ";
+        i += 1;
+        state.stack.pop();
+      }
+      continue;
+    }
+
+    if (frame.kind === "sq" || frame.kind === "dq" || frame.kind === "tpl") {
+      out += " ";
+      if (state.escaped) {
+        state.escaped = false;
+        continue;
+      }
+      if (c === "\\") {
+        state.escaped = true;
+        continue;
+      }
+      if (frame.kind === "tpl" && c === "$" && next === "{") {
+        out += " ";
+        i += 1;
+        state.stack.push({ kind: "code", expr: true, depth: 1 });
+        continue;
+      }
+      const closer = frame.kind === "sq" ? "'" : frame.kind === "dq" ? '"' : "`";
+      if (c === closer) state.stack.pop();
+      continue;
+    }
+
+    if (c === "/" && next === "/") {
+      out += "  ";
+      i += 1;
+      state.stack.push({ kind: "line" });
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      out += "  ";
+      i += 1;
+      state.stack.push({ kind: "block" });
+      continue;
+    }
+    if (c === "'") {
+      out += " ";
+      state.stack.push({ kind: "sq" });
+      continue;
+    }
+    if (c === '"') {
+      out += " ";
+      state.stack.push({ kind: "dq" });
+      continue;
+    }
+    if (c === "`") {
+      out += " ";
+      state.stack.push({ kind: "tpl" });
+      continue;
+    }
+    if (frame.expr) {
+      if (c === "{") frame.depth += 1;
+      else if (c === "}") {
+        frame.depth -= 1;
+        if (frame.depth === 0) {
+          out += " ";
+          state.stack.pop();
+          continue;
+        }
+      }
+    }
+    out += c;
+  }
+
+  const frame = scanFrame(state);
+  if (frame.kind === "line") state.stack.pop();
+  if (frame.kind === "sq" || frame.kind === "dq") {
+    if (state.escaped) state.escaped = false;
+    else {
+      state.stack.pop();
+      state.escaped = false;
+    }
+  }
+  return out;
+}
+
 /**
  * Pure diff analyzer catching AI test-tampering, lowered coverage thresholds,
  * and newly introduced bare lint/type suppressions across JS/TS/Python/Rust/C++.
@@ -38,6 +142,7 @@ export function analyzeDiffIntegrity(diffText) {
   if (!diffText || !diffText.trim()) return findings;
 
   let currentFile = null;
+  let scan = createScanState();
   const assertStats = new Map();
   const removedCoverage = new Map();
   const addedCoverage = new Map();
@@ -46,10 +151,15 @@ export function analyzeDiffIntegrity(diffText) {
     if (rawLine.startsWith("+++ ")) {
       const target = rawLine.slice(4).trim();
       currentFile = target === "/dev/null" ? null : target.replace(/^b\//, "");
+      scan = createScanState();
       continue;
     }
     if (!currentFile) continue;
-    if (rawLine.startsWith("---") || rawLine.startsWith("@@") || rawLine.startsWith("diff --git")) {
+    if (rawLine.startsWith("@@")) {
+      scan = createScanState();
+      continue;
+    }
+    if (rawLine.startsWith("---") || rawLine.startsWith("diff --git")) {
       continue;
     }
 
@@ -67,7 +177,7 @@ export function analyzeDiffIntegrity(diffText) {
       assertStats.set(currentFile, stat);
 
       if (isAdd) {
-        const skipM = body.match(SKIP_TEST_RE);
+        const skipM = takeCodeFromLine(body, scan).match(SKIP_TEST_RE);
         if (skipM) {
           const token = skipM[0].replace(/\s*\($/, "");
           findings.push({
