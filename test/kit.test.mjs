@@ -214,13 +214,18 @@ test("burn-in auto telemetry captures bounded rule metadata, separates manual ca
   assert.equal(formatBurnInHint(dir, false), "");
 
   const styledHint = formatBurnInOutput(formatBurnInHint(dir, true), createStyler(true));
-  assert.ok(styledHint.includes("📊"));
+  assert.ok(styledHint.includes("✅"));
   const plainHint = formatBurnInOutput(formatBurnInHint(dir, true), createStyler(false));
-  assert.equal(plainHint.includes("📊"), false);
+  assert.equal(plainHint.includes("✅"), false);
+  const styledHit = formatBurnInOutput(
+    formatBurnInHint(dir, true, [{ ruleId: "drogon/no-sync-db-and-orm", count: 1 }]),
+    createStyler(true),
+  );
+  assert.ok(styledHit.includes("❌"));
   const styledReport = formatBurnInOutput(report, createStyler(true));
-  assert.ok(styledReport.includes("📏"));
-  assert.ok(styledReport.includes("🐞"));
-  assert.ok(styledReport.includes("💡"));
+  assert.equal(styledReport.includes("📏"), false);
+  assert.equal(styledReport.includes("🐞"), false);
+  assert.equal(styledReport.includes("💡"), false);
 
   // File size rotation keeps valid JSONL lines
   const bigMsg = "x".repeat(120 * 1024);
