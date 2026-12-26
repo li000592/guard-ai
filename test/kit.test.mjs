@@ -107,3 +107,24 @@ test("findStaleDocPaths flags missing files and ignores valid refs", () => {
   assert.equal(stale.length, 1);
   assert.equal(stale[0].ref, "missing/gone.ts");
 });
+
+test("ui-layer-boundary blocks store and page imports from components/ui", () => {
+  const reports = [];
+  const rule = plugin.rules["ui-layer-boundary"];
+  const visitor = rule.create({
+    filename: "/repo/src/components/ui/Button.tsx",
+    report: (r) => reports.push(r),
+  });
+  visitor.Program({
+    type: "Program",
+    body: [
+      { type: "ImportDeclaration", source: { value: "../../store/useAppStore" } },
+      { type: "ImportDeclaration", source: { value: "../../pages/HomePage" } },
+      { type: "ImportDeclaration", source: { value: "./Card" } },
+      { type: "ImportDeclaration", source: { value: "react" } },
+    ],
+  });
+  assert.equal(reports.length, 2);
+  assert.equal(reports[0].data.spec, "../../store/useAppStore");
+  assert.equal(reports[1].data.spec, "../../pages/HomePage");
+});

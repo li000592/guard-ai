@@ -1,0 +1,26 @@
+# High-ROI clang-tidy baseline for AI-assisted C++20/23 services (OpenWrt / Drogon).
+# Pair with compiler flags: -Wall -Wextra -Werror -Werror=old-style-cast -Wunused-result
+#
+# What each check prevents:
+# - cert-env33-c: bans system() / popen() (use fork/execvp or posix_spawn wrapper instead)
+# - cppcoreguidelines-owning-memory: bans raw new/delete and malloc/free (use std::unique_ptr / containers)
+# - cppcoreguidelines-pro-type-cstyle-cast: bans (T)x C-style casts (use static_cast / std::bit_cast)
+# - cppcoreguidelines-pro-type-reinterpret-cast: bans reinterpret_cast in business code
+# - cppcoreguidelines-pro-type-const-cast: bans const_cast in business code
+# - concurrency-*: flags unsafe concurrent patterns and lock misuse
+# - bugprone-not-null-terminated-result: catches unsafe C string functions (strcpy/sprintf/strcat)
+#
+# Note: Prefer .find() / .contains() / .at() over std::map::operator[] on read paths.
+
+Checks: >-
+  -*,
+  cert-env33-c,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-const-cast,
+  concurrency-*,
+  bugprone-not-null-terminated-result
+
+WarningsAsErrors: '*'
+HeaderFilterRegex: '^(src|include)/'

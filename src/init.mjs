@@ -124,8 +124,12 @@ ${layoutLine}const config = [
     },
     plugins: { "ui-guardrails": guardrails },
     rules: {
+      "no-empty": ["error", { allowEmptyCatch: false }],
+      "no-eval": "error",
+      "no-implied-eval": "error",
       "ui-guardrails/no-explanatory-comments": "error",
       "ui-guardrails/no-suppression-comments": "error",
+      "ui-guardrails/ui-layer-boundary": "error",
 ${boundary}${effect}    },
   },
 ];

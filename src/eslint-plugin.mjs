@@ -303,12 +303,46 @@ const noProductUseEffect = {
   },
 };
 
+const uiLayerBoundary = {
+  meta: {
+    type: "problem",
+    docs: { description: "Keep UI primitives pure by blocking store/page imports from components/ui" },
+    schema: [],
+    messages: {
+      forbiddenImport:
+        "UI primitive imports '{{spec}}' from a state or page layer. Keep components/ui/ pure — pass data and callbacks via props, or move this component into features/ or pages/.",
+    },
+  },
+  create(context) {
+    const filename = normalizePath(context.filename ?? context.getFilename());
+    const inUiDir = filename.includes("/components/ui/") || filename.startsWith("components/ui/");
+    return {
+      Program(program) {
+        if (!inUiDir) return;
+        const specs = [];
+        collectModuleSpecs(program, specs);
+        for (const { spec, node } of specs) {
+          if (typeof spec !== "string") continue;
+          const resolved = resolveSpecifier(filename, spec) ?? spec;
+          const norm = normalizePath(resolved);
+          if (
+            /(?:^|\/)(?:stores?|pages)(?:\/|$)/.test(norm)
+          ) {
+            context.report({ node, messageId: "forbiddenImport", data: { spec } });
+          }
+        }
+      },
+    };
+  },
+};
+
 const plugin = {
   meta: { name: "ui-guardrails", version: "0.1.0" },
   rules: {
     "no-explanatory-comments": noExplanatoryComments,
     "no-suppression-comments": noSuppressionComments,
     "electron-boundary": electronBoundary,
+    "ui-layer-boundary": uiLayerBoundary,
     "no-product-use-effect": noProductUseEffect,
   },
 };
