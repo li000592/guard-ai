@@ -204,6 +204,17 @@ export function runDoctor(root, userConfig = undefined) {
     add("WARN", "verification evidence", "none recorded yet — run scripts/verify.mjs or E2E and save real evidence");
   }
 
+  const pkgDeps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
+  const hasLocalGai =
+    Boolean(pkgDeps["guard-ai"]) ||
+    exists(path.join(root, "node_modules", ".bin", process.platform === "win32" ? "gai.cmd" : "gai"));
+  if (hasLocalGai) {
+    add("PASS", "guard-ai dependency", pkgDeps["guard-ai"] ? `guard-ai ${pkgDeps["guard-ai"]}` : "node_modules/.bin/gai present");
+  } else {
+    const installCmd = info.packageManager === "pnpm" ? "pnpm add -D guard-ai" : info.packageManager === "yarn" ? "yarn add -D guard-ai" : info.packageManager === "bun" ? "bun add -d guard-ai" : "npm i -D guard-ai";
+    add("FAIL", "guard-ai dependency", `not installed locally — run: ${installCmd}`);
+  }
+
   const scripts = info.pkg?.scripts ?? {};
   for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
     add(scripts[name] ? "PASS" : "FAIL", "script " + name, scripts[name] ?? "missing");

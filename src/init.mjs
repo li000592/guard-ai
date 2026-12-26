@@ -196,7 +196,14 @@ function ciWorkflow(pm) {
       : pm === "bun"
         ? "      - uses: oven-sh/setup-bun@v2\n"
         : "";
-  const rp = runPrefix(pm);
+  const ciCmd =
+    pm === "pnpm"
+      ? "pnpm exec gai check"
+      : pm === "yarn"
+        ? "yarn gai check"
+        : pm === "bun"
+          ? "bunx --no-install gai check"
+          : "npx --no-install gai check";
   return `name: ui-guardrails
 on:
   push:
@@ -210,7 +217,7 @@ ${setup}      - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: ${install}
-      - run: ${rp} guardrails:check
+      - run: ${ciCmd}
 `;
 }
 
@@ -582,6 +589,18 @@ export function formatPlan(plan, dryRun) {
   ];
   for (const item of plan.plans) {
     lines.push(item.action.padEnd(14) + " " + item.rel + (item.note ? "  (" + item.note + ")" : ""));
+  }
+  const deps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
+  if (!deps["guard-ai"]) {
+    const installCmd =
+      info.packageManager === "pnpm"
+        ? "pnpm add -D guard-ai"
+        : info.packageManager === "yarn"
+          ? "yarn add -D guard-ai"
+          : info.packageManager === "bun"
+            ? "bun add -d guard-ai"
+            : "npm i -D guard-ai";
+    lines.push("", `next: install guard-ai locally so CI and scripts work: ${installCmd}`);
   }
   return lines.join("\n");
 }

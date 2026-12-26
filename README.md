@@ -37,41 +37,41 @@ Paste this into Cursor, Claude Code, Copilot, or Antigravity opened in your targ
 
 ```text
 Install guard-ai into this repository:
-1. Run `npx guard-ai@latest init . --dry-run` first and show me the plan.
-2. After confirming no unexpected overwrites, install it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`) and run `npx gai init . --yes` (or run `npx guard-ai@latest init . --yes` without installing).
-3. Run `npx gai check` and `npx gai doctor` (or `npx guard-ai@latest check .`), and report the observed output as Evidence.
-4. Fill in `docs/feature-map.md` with the repo's real dev command, routes, and core user flows.
+1. Install it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`).
+2. Run `npx --no-install gai init . --dry-run` first and show me the plan.
+3. After confirming no unexpected overwrites, run `npx --no-install gai init . --yes`.
+4. Populate `docs/feature-map.md` with the repo's real dev command, routes, and core user flows, and record at least one real verification artifact in `.guardrails/evidence/`.
+5. Run `npx --no-install gai doctor` and `npx --no-install gai check`, and report the observed output as Evidence.
 ```
 
 ---
 
-## 🚀 Quick Start (`npx guard-ai` & `gai`)
+## 🚀 Quick Start
 
 ```bash
-# Zero-install interactive wizard (like create-vite)
-npx guard-ai@latest
-
-# Or install locally so the 3-letter `gai` command is always available (like vite-plus -> vp)
-pnpm add -D guard-ai
+# Official install (required so CI and npm scripts run pinned local `gai`)
+pnpm add -D guard-ai              # or: npm i -D guard-ai
 
 # Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
-gai init --yes          # preview first with: gai init --dry-run
+npx --no-install gai init --yes   # preview first: npx --no-install gai init --dry-run
 
-# Unified all-in-one check (lint + diff test-integrity + stale doc refs + verify --doctor)
-gai check
+# Unified all-in-one check (lint + diff integrity + doc refs + feature-map + evidence + verify --doctor)
+npm run guardrails:check          # runs local `gai check`
 
-# Individual commands
-gai lint                # runs vp lint (if vite-plus installed) or eslint guardrails
-gai integrity           # catches AI test cheating (.skip/.only, lowered coverage, bare suppressions)
-gai verify-deps         # verifies package.json deps exist on npm (blocks 404 hallucinated packages)
-gai verify-deps zod foo # pre-check specific packages before installing
-gai doctor              # checks installation health, config & stale doc refs
+# Individual commands (or install globally with `npm i -g guard-ai` to run bare `gai`)
+npx --no-install gai lint         # runs vp lint (if present) + guard-ai custom ESLint rules
+npx --no-install gai integrity    # catches AI test cheating (.skip/.only, lowered coverage, bare suppressions)
+npx --no-install gai verify-deps  # verifies package.json deps exist on npm (blocks 404 hallucinated packages)
+npx --no-install gai doctor       # checks install health, config, placeholder map & evidence
 
 # 📊 Burn-in calibration mode
-gai burn-in status      # check current mode
-gai burn-in off         # updates `burnIn: false` in guard.config.mjs (or `on`)
-gai log --event catch --target vp-lint --msg "caught forbidden store import in ui/"
-gai report
+npx --no-install gai burn-in status
+npx --no-install gai burn-in off  # updates `burnIn: false` in guard.config.mjs (or `on`)
+npx --no-install gai log --event catch --target vp-lint --msg "caught forbidden store import in ui/"
+npx --no-install gai report
+
+# Preview-only (does NOT make CI runnable until guard-ai is added to devDependencies)
+npx guard-ai@latest init . --dry-run
 ```
 
 ---

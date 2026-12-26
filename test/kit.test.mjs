@@ -42,7 +42,7 @@ test("init is idempotent and doctor passes", () => {
   const dir = makeTemp("ui-g-init-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "main.tsx"), "export const x = 1;\n");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "demo", scripts: { dev: "vite" } }, null, 2));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "demo", scripts: { dev: "vite" }, devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
   fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
 
   runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("antigravity,cursor,claude,copilot"), stack: "tauri" });
@@ -155,7 +155,7 @@ test("guard.config.mjs drives init/doctor, respects CLI flag overrides, and sync
   const dir = makeTemp("ui-g-cfg-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "main.tsx"), "export const x = 1;\n");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "cfg-demo", scripts: { dev: "vite" } }, null, 2));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "cfg-demo", scripts: { dev: "vite" }, devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
 
   // Initial install scaffolds guard.config.mjs
   runInit(dir, { dryRun: false, stack: "web" });
@@ -394,7 +394,7 @@ test("doctor and check flag placeholder feature-map, reject fake evidence, and p
   const dir = makeTemp("ui-g-doc-ready-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "index.ts"), "export const ok = 1;\n");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ready-demo" }, null, 2));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ready-demo", devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
   runInit(dir, { dryRun: false, stack: "web" });
 
   assert.equal(isFeatureMapPlaceholder(dir), true);
@@ -461,4 +461,17 @@ test("init upgrades legacy guardrails scripts without clobbering custom scripts"
   const customPkg = JSON.parse(fs.readFileSync(path.join(customDir, "package.json"), "utf8"));
   assert.equal(customPkg.scripts["guardrails:lint"], "echo my-custom-lint");
   assert.equal(customPkg.scripts["guardrails:check"], "echo my-custom-check");
+});
+
+test("doctor fails when guard-ai is not installed locally and CI uses pinned local gai", () => {
+  const dir = makeTemp("ui-g-dep-");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "no-dep" }, null, 2));
+  const res = runInit(dir, { dryRun: false, stack: "web" });
+  assert.ok(res.text.includes("npm i -D guard-ai"), res.text);
+  const wf = fs.readFileSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml"), "utf8");
+  assert.ok(wf.includes("npx --no-install gai check"), wf);
+  assert.ok(!wf.includes("npx --yes"), wf);
+  const doc = runDoctor(dir);
+  assert.equal(doc.exitCode, 1, doc.text);
+  assert.ok(doc.text.includes("FAIL  guard-ai dependency"), doc.text);
 });
