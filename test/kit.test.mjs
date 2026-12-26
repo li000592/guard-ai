@@ -14,7 +14,7 @@ import {
   verifyNpmPackages,
 } from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
-import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
 import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
@@ -557,6 +557,41 @@ test("banlist rules catch dangerous patterns and allow clean code", () => {
     ).length,
     0,
   );
+});
+
+test("baseline ratchet lets legacy debt pass, blocks new regressions, and reports improvements", async () => {
+  const dir = makeTemp("ui-g-ratchet-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "legacy-app" }, null, 2));
+  runInit(dir, { dryRun: false, stack: "web" });
+
+  // Existing legacy file with strict-mode violations (raw fetch + Math.random)
+  fs.writeFileSync(
+    path.join(dir, "src", "legacy.ts"),
+    "export const load = () => fetch('/api');\nexport const id = () => Math.random();\n",
+  );
+
+  // Snapshot baseline in strict mode -> passes ratchet on unchanged repo
+  const baseRes = await runBaseline(dir, { strict: true });
+  assert.equal(baseRes.exitCode, 0);
+  assert.ok(baseRes.baseline.total >= 2, JSON.stringify(baseRes.baseline));
+
+  const cleanLint = await runLint(dir);
+  assert.equal(cleanLint.exitCode, 0, cleanLint.text);
+  assert.ok(cleanLint.text.includes("legacy violation(s) tracked"), cleanLint.text);
+
+  // Adding a NEW violation fails the ratchet
+  fs.writeFileSync(path.join(dir, "src", "new.ts"), "export const raw = (s: string) => JSON.parse(s);\n");
+  const regressed = await runLint(dir);
+  assert.equal(regressed.exitCode, 1, regressed.text);
+  assert.ok(regressed.text.includes("no-raw-json-parse"), regressed.text);
+
+  // Removing new violation + fixing one legacy item reports improvement
+  fs.unlinkSync(path.join(dir, "src", "new.ts"));
+  fs.writeFileSync(path.join(dir, "src", "legacy.ts"), "export const load = () => fetch('/api');\n");
+  const improved = await runLint(dir);
+  assert.equal(improved.exitCode, 0, improved.text);
+  assert.ok(improved.text.includes("improved by -"), improved.text);
 });
 
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {

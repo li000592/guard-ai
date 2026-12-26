@@ -21,8 +21,10 @@ export interface GuardConfig {
   tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */
   burnIn?: boolean;
-  /** Ban `useEffect` in UI product code outside `hooks/use*.ts` and tests (default: `false`). */
+  /** Ban `useEffect`/`useLayoutEffect` in UI product code outside `hooks/use*.ts` and tests (default: `false`). */
   strictReact?: boolean;
+  /** Enable the full strict API banlist preset (use with `gai baseline` on existing repos). */
+  strict?: boolean;
   /** Optional custom directory layout overrides (primarily for Electron). */
   dirs?: GuardDirsConfig;
   /** Verification harness settings consumed by `scripts/verify.mjs`. */

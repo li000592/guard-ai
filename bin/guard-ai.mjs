@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
-import { runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
@@ -24,7 +24,8 @@ Usage:
   gai                                    Interactive setup wizard (after local install: \`./node_modules/.bin/gai\`)
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
   gai check [dir]                        All-in-one check (lint + integrity + doc refs + verify --doctor)
-  gai lint [dir]                         Run guardrail lint (vp lint / eslint)
+  gai lint [dir]                         Run guardrail lint (vp lint / eslint / ratchet baseline)
+  gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
   gai integrity [dir]                    Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
   gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
@@ -52,12 +53,13 @@ function parseArgs(argv) {
     return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, all: false, packages: [], yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === "-y" || a === "--yes") opts.yes = true;
     else if (a === "--all") opts.all = true;
+    else if (a === "--json") opts.json = true;
     else if (a === "--dry-run") { opts.dryRun = true; opts.explicitFlags = true; }
     else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
     else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
@@ -161,6 +163,11 @@ async function main() {
         plan.burnIn,
       );
     }
+  } else if (opts.cmd === "baseline") {
+    if (!opts.json) console.log(BANNER);
+    const res = await runBaseline(root, { strict: true, json: opts.json });
+    console.log(opts.json ? res.text : formatStatusOutput(res.text, styler));
+    process.exit(res.exitCode);
   } else if (opts.cmd === "lint") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);

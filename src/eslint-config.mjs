@@ -73,28 +73,42 @@ export function resolveBundledTsParser() {
   }
 }
 
-export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin) {
+export const DEFAULT_RULES = {
+  "no-empty": ["error", { allowEmptyCatch: false }],
+  "no-eval": "error",
+  "no-implied-eval": "error",
+  "ui-guardrails/no-explanatory-comments": "error",
+  "ui-guardrails/no-suppression-comments": "error",
+  "ui-guardrails/ui-layer-boundary": "error",
+  "ui-guardrails/no-danger": "error",
+  "ui-guardrails/no-sync-ipc-and-exec": "error",
+};
+
+export const STRICT_BANLIST_RULES = {
+  "ui-guardrails/no-unsafe-type-escape": "error",
+  "ui-guardrails/no-math-random": "error",
+  "ui-guardrails/no-raw-timers": "error",
+  "ui-guardrails/no-raw-json-parse": "error",
+  "ui-guardrails/no-raw-local-storage": "error",
+  "ui-guardrails/no-raw-fetch": "error",
+  "ui-guardrails/no-bare-date": "error",
+  "ui-guardrails/no-array-index-key": "error",
+};
+
+export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin, strict = false) {
   const layout = {
     main: info.dirs.main,
     preload: info.dirs.preload,
     renderer: info.dirs.renderer,
   };
   const rules = {
-    "no-empty": ["error", { allowEmptyCatch: false }],
-    "no-eval": "error",
-    "no-implied-eval": "error",
-    "ui-guardrails/no-explanatory-comments": "error",
-    "ui-guardrails/no-suppression-comments": "error",
-    "ui-guardrails/ui-layer-boundary": "error",
-    "ui-guardrails/no-danger": "error",
-    "ui-guardrails/no-math-random": "error",
-    "ui-guardrails/no-unsafe-type-escape": "error",
-    "ui-guardrails/no-sync-ipc-and-exec": "error",
+    ...DEFAULT_RULES,
+    ...(strict ? STRICT_BANLIST_RULES : {}),
   };
   if (info.stack.kind === "electron") {
     rules["ui-guardrails/electron-boundary"] = ["error", layout];
   }
-  if (strictReact) {
+  if (strictReact || strict) {
     rules["ui-guardrails/no-product-use-effect"] = ["error", { ...layout, allow: [] }];
   }
   const tsParser = resolveBundledTsParser();
@@ -110,7 +124,7 @@ export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin) 
   };
 }
 
-export function renderEslintConfigSource(info, strictReact) {
+export function renderEslintConfigSource(info, strictReact, strict = false) {
   const layout = {
     main: info.dirs.main,
     preload: info.dirs.preload,
@@ -120,10 +134,15 @@ export function renderEslintConfigSource(info, strictReact) {
     info.stack.kind === "electron"
       ? `      "ui-guardrails/electron-boundary": ["error", layout],\n`
       : "";
-  const effect = strictReact
+  const effect = strictReact || strict
     ? `      "ui-guardrails/no-product-use-effect": ["error", { ...layout, allow: [] }],\n`
     : "";
-  const needsLayout = info.stack.kind === "electron" || strictReact;
+  const strictLines = strict
+    ? Object.keys(STRICT_BANLIST_RULES)
+        .map((r) => `      "${r}": "error",\n`)
+        .join("")
+    : "";
+  const needsLayout = info.stack.kind === "electron" || strictReact || strict;
   const layoutLine = needsLayout ? `const layout = ${JSON.stringify(layout)};\n\n` : "";
   const ignores = JSON.stringify(GUARDRAILS_IGNORES);
   return `import guardrails from "guard-ai/eslint-plugin";
@@ -148,10 +167,8 @@ ${layoutLine}const config = [
       "ui-guardrails/no-suppression-comments": "error",
       "ui-guardrails/ui-layer-boundary": "error",
       "ui-guardrails/no-danger": "error",
-      "ui-guardrails/no-math-random": "error",
-      "ui-guardrails/no-unsafe-type-escape": "error",
       "ui-guardrails/no-sync-ipc-and-exec": "error",
-${boundary}${effect}    },
+${strictLines}${boundary}${effect}    },
   },
 ];
 

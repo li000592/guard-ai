@@ -5,6 +5,14 @@ import { createRequire } from "node:module";
 import { detect, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync } from "./config.mjs";
 import { buildEslintConfigObject } from "./eslint-config.mjs";
+import {
+  BASELINE_REL,
+  buildBaselineMap,
+  compareAgainstBaseline,
+  formatBaselineSummary,
+  loadBaseline,
+  saveBaseline,
+} from "./baseline.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 
@@ -300,6 +308,7 @@ export async function runLint(root) {
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
   if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
+  const strict = Boolean(cfg.strict);
 
   let ESLint;
   try {
@@ -310,9 +319,11 @@ export async function runLint(root) {
   }
 
   const eStart = Date.now();
+  const baseline = loadBaseline(root);
+  const useStrict = strict || Boolean(baseline?.strict);
   let guardrailsConfig;
   try {
-    guardrailsConfig = buildEslintConfigObject(info, strictReact);
+    guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, useStrict);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     parts.push("FAIL  typescript parser — " + message);
@@ -324,14 +335,66 @@ export async function runLint(root) {
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
   const results = await eslint.lintFiles(["."]);
-  const formatter = await eslint.loadFormatter("stylish");
-  const out = formatter.format(results).trim();
-  const failed = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
-  parts.push((failed ? "FAIL" : "PASS") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
-  if (out) parts.push(out);
-  if (failed) code = 1;
+  const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
+
+  if (baseline) {
+    const current = buildBaselineMap(root, results);
+    const diff = compareAgainstBaseline(baseline, current);
+    if (!diff.ok) {
+      parts.push("FAIL  guardrails eslint ratchet (" + (Date.now() - eStart) + "ms) — new violations above baseline");
+      for (const r of diff.regressions) {
+        parts.push(`  +${r.delta}  ${r.file}  ${r.rule} (${r.prev} -> ${r.count})`);
+      }
+      code = 1;
+    } else {
+      parts.push(
+        `PASS  guardrails eslint ratchet (${Date.now() - eStart}ms) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
+      );
+      if (diff.improved.length) {
+        const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
+        parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
+      }
+    }
+  } else {
+    const formatter = await eslint.loadFormatter("stylish");
+    const out = formatter.format(results).trim();
+    parts.push((failedRaw ? "FAIL" : "PASS") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
+    if (out) parts.push(out);
+    if (failedRaw) code = 1;
+  }
 
   return { text: parts.join("\n"), exitCode: code };
+}
+
+export async function runBaseline(root, { strict = true, json = false } = {}) {
+  const loaded = readConfigSync(root);
+  const cfg = loaded.config ?? {};
+  const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
+
+  let ESLint;
+  try {
+    ({ ESLint } = require("eslint"));
+  } catch {
+    return { text: "FAIL  eslint not available", exitCode: 1 };
+  }
+
+  const guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, strict);
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
+  });
+  const results = await eslint.lintFiles(["."]);
+  const baseline = { ...buildBaselineMap(root, results), strict: Boolean(strict) };
+  saveBaseline(root, baseline);
+
+  if (json) {
+    return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
+  }
+  return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
 }
 
 export async function runCheck(root) {

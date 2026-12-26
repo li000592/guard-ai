@@ -26,6 +26,7 @@ function normalizeLoadedConfig(raw) {
   }
   if (typeof raw.burnIn === "boolean") cfg.burnIn = raw.burnIn;
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
+  if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
   if (raw.verify && typeof raw.verify === "object") {
     cfg.verify = {};
@@ -59,6 +60,9 @@ export function readConfigSync(root) {
 
   const strictM = text.match(/["']?strictReact["']?\s*:\s*(true|false)\b/);
   if (strictM) cfg.strictReact = strictM[1] === "true";
+
+  const strictPresetM = text.match(/["']?strict["']?\s*:\s*(true|false)\b/);
+  if (strictPresetM) cfg.strict = strictPresetM[1] === "true";
 
   const toolsM = text.match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
   if (toolsM) {
