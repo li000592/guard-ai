@@ -383,7 +383,7 @@ function planPackageScripts(plans, root, pm) {
   const wanted = {
     "verify:doctor": "node scripts/verify.mjs --doctor",
     "guardrails:lint": useVp
-      ? "vp lint"
+      ? "vp lint && gai lint"
       : "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
     "guardrails:check": `${rp} guardrails:lint && ${rp} verify:doctor`,
   };

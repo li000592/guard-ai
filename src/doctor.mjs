@@ -1,10 +1,56 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { detect, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync } from "./config.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const bundledNodeModules = path.resolve(here, "..", "node_modules");
+const require = createRequire(import.meta.url);
+
+function resolveBundledEslintBin() {
+  try {
+    const pkgPath = require.resolve("eslint/package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    const rel = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.eslint;
+    if (rel) return path.resolve(path.dirname(pkgPath), rel);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isFeatureMapPlaceholder(root) {
+  const abs = path.join(root, "docs", "feature-map.md");
+  if (!exists(abs)) return true;
+  const text = fs.readFileSync(abs, "utf8");
+  return /_\(fill in|_\(\.\.\.\)_/.test(text);
+}
+
+export function hasRealEvidence(root) {
+  const dir = path.join(root, ".guardrails", "evidence");
+  if (!exists(dir)) return false;
+  const entries = fs.readdirSync(dir).filter((name) => !name.startsWith("."));
+  if (!entries.length) return false;
+  return entries.some((name) => {
+    const abs = path.join(dir, name);
+    try {
+      const stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size === 0) return false;
+      if (name.endsWith(".txt")) {
+        const text = fs.readFileSync(abs, "utf8");
+        if (text.includes("replace with real Playwright screenshot")) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 function line(status, label, detail) {
   return status.padEnd(4) + "  " + label + (detail ? " — " + detail : "");
@@ -98,7 +144,19 @@ export function runDoctor(root, userConfig = undefined) {
   );
   add(exists(path.join(root, "eslint.config.guardrails.mjs")) ? "PASS" : "FAIL", "ESLint config", "eslint.config.guardrails.mjs");
   add(exists(path.join(root, "scripts/verify.mjs")) ? "PASS" : "FAIL", "scripts/verify.mjs", "present");
-  add(exists(path.join(root, "docs/feature-map.md")) ? "PASS" : "FAIL", "docs/feature-map.md", "present");
+  if (!exists(path.join(root, "docs/feature-map.md"))) {
+    add("FAIL", "docs/feature-map.md", "missing");
+  } else if (isFeatureMapPlaceholder(root)) {
+    add("WARN", "docs/feature-map.md", "template placeholders remain — populate via create-verification-skill");
+  } else {
+    add("PASS", "docs/feature-map.md", "populated");
+  }
+
+  if (hasRealEvidence(root)) {
+    add("PASS", "verification evidence", ".guardrails/evidence/ has recorded artifacts");
+  } else {
+    add("WARN", "verification evidence", "none recorded yet — run scripts/verify.mjs or E2E and save real evidence");
+  }
 
   const scripts = info.pkg?.scripts ?? {};
   for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
@@ -140,7 +198,6 @@ export function runDoctor(root, userConfig = undefined) {
 }
 
 export function runLint(root) {
-  const start = Date.now();
   const parts = [];
   let code = 0;
   const pkg = readJson(path.join(root, "package.json")) ?? {};
@@ -148,34 +205,46 @@ export function runLint(root) {
   const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
   const binExt = process.platform === "win32" ? ".cmd" : "";
   const vpBin = path.join(root, "node_modules", ".bin", "vp" + binExt);
-  const eslintBin = path.join(root, "node_modules", ".bin", "eslint" + binExt);
+  const localEslintBin = path.join(root, "node_modules", ".bin", "eslint" + binExt);
+  const bundledEslintBin = resolveBundledEslintBin();
 
-  if (lintScript === "vp lint" && exists(vpBin)) {
+  if ((lintScript.includes("vp lint") || exists(vpBin)) && exists(vpBin)) {
+    const vpStart = Date.now();
     const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
     const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - start) + "ms)");
+    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - vpStart) + "ms)");
     if (out) parts.push(out);
     if (lint.status !== 0) code = 1;
-  } else if (!exists(lintConfig)) {
+  }
+
+  if (!exists(lintConfig)) {
     parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `npx guard-ai init` first.");
     code = 1;
-  } else if (exists(eslintBin)) {
-    const lint = spawnSync(eslintBin, ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails lint (" + (Date.now() - start) + "ms)");
-    if (out) parts.push(out);
-    if (lint.status !== 0) code = 1;
-  } else if (exists(vpBin)) {
-    const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
-    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - start) + "ms)");
-    if (out) parts.push(out);
-    if (lint.status !== 0) code = 1;
   } else {
-    parts.push("WARN  neither local eslint nor vp installed; skipped lint.");
+    const useLocal = exists(localEslintBin);
+    const cmd = useLocal ? localEslintBin : bundledEslintBin ? process.execPath : null;
+    const args = useLocal
+      ? ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."]
+      : bundledEslintBin
+        ? [bundledEslintBin, "--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."]
+        : null;
+
+    if (!cmd || !args) {
+      parts.push("FAIL  eslint not available (neither local nor bundled) — guard-ai rules did not run");
+      code = 1;
+    } else {
+      const eStart = Date.now();
+      const nodePath = [process.env.NODE_PATH, bundledNodeModules].filter(Boolean).join(path.delimiter);
+      const lint = spawnSync(cmd, args, {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, NODE_PATH: nodePath },
+      });
+      const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
+      parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
+      if (out) parts.push(out);
+      if (lint.status !== 0) code = 1;
+    }
   }
 
   return { text: parts.join("\n"), exitCode: code };

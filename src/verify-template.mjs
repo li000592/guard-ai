@@ -40,7 +40,13 @@ function doctor() {
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const rows = [];
   rows.push([hasFile("package.json") ? "PASS" : "FAIL", "package.json", pkg.name ?? "missing"]);
-  rows.push([hasFile("docs/feature-map.md") ? "PASS" : "WARN", "docs/feature-map.md", hasFile("docs/feature-map.md") ? "present" : "missing"]);
+  if (!hasFile("docs/feature-map.md")) {
+    rows.push(["WARN", "docs/feature-map.md", "missing"]);
+  } else {
+    const fm = fs.readFileSync(path.join(ROOT, "docs/feature-map.md"), "utf8");
+    const isStub = /_\(fill in|_\(\.\.\.\)_/.test(fm);
+    rows.push([isStub ? "WARN" : "PASS", "docs/feature-map.md", isStub ? "template placeholders remain" : "populated"]);
+  }
   rows.push([hasFile(".guardrails/BACKGROUND.md") ? "PASS" : "WARN", ".guardrails/BACKGROUND.md", "background context"]);
   if (deps.playwright || deps["@playwright/test"]) {
     rows.push(["PASS", "playwright", "available for real-user browser verification"]);
@@ -116,7 +122,7 @@ function cleanup() {
       try {
         process.kill(state.pid, "SIGTERM");
       } catch {
-        // already exited
+        void 0;
       }
     }
     console.log(`Stopped managed verify process group pid=${state.pid}`);

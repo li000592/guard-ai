@@ -16,6 +16,7 @@ const DIRECTIVE_RES = [
   /^\s*eslint-env\b/,
   /^\s*<reference\b/,
   /^\s*@ts-check\b/,
+  /^\s*\*?\s*@type\b/,
   /^\s*@jsx(?:ImportSource|Runtime|Frag)?\b/,
   /^\s*@(?:license|preserve)\b/,
   /SPDX-License-Identifier:/,

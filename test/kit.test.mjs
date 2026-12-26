@@ -12,7 +12,7 @@ import {
   verifyNpmPackages,
 } from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
-import { findStaleDocPaths, runDoctor } from "../src/doctor.mjs";
+import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
 
@@ -305,4 +305,112 @@ test("verifyNpmPackages flags hallucinated 404, deprecated, and <7d-old packages
     "old-deprecated": "WARN",
     "brand-new-squat": "WARN",
   });
+});
+
+test("electron-boundary blocks cross-process imports and allows valid imports", () => {
+  const rule = plugin.rules["electron-boundary"];
+  const layout = { main: ["src/main"], preload: ["src/preload"], renderer: ["src/renderer"] };
+
+  const runOn = (filename, specs) => {
+    const reports = [];
+    const visitor = rule.create({
+      filename,
+      options: [layout],
+      report: (r) => reports.push(r),
+    });
+    visitor.Program({
+      type: "Program",
+      body: specs.map((spec) => ({ type: "ImportDeclaration", source: { value: spec } })),
+    });
+    return reports;
+  };
+
+  const badRenderer = runOn("/repo/src/renderer/App.tsx", ["electron", "../main/db", "./Button", "../shared/types"]);
+  assert.equal(badRenderer.length, 2);
+  assert.equal(badRenderer[0].messageId, "rendererImportsElectron");
+  assert.equal(badRenderer[1].messageId, "rendererImportsMain");
+
+  const badMain = runOn("/repo/src/main/index.ts", ["../renderer/App", "electron"]);
+  assert.equal(badMain.length, 1);
+  assert.equal(badMain[0].messageId, "mainImportsRenderer");
+
+  const badPreload = runOn("/repo/src/preload/index.ts", ["../renderer/App", "electron"]);
+  assert.equal(badPreload.length, 1);
+  assert.equal(badPreload[0].messageId, "preloadImportsRenderer");
+
+  const goodRenderer = runOn("/repo/src/renderer/Home.tsx", ["./Card", "../shared/ipc", "react"]);
+  assert.equal(goodRenderer.length, 0);
+});
+
+test("no-product-use-effect blocks product UI code and allows hooks/tests/allowlist", () => {
+  const rule = plugin.rules["no-product-use-effect"];
+  const runOn = (filename, callees, allow = []) => {
+    const reports = [];
+    const visitor = rule.create({
+      filename,
+      options: [{ renderer: ["src"], allow }],
+      report: (r) => reports.push(r),
+    });
+    for (const c of callees) visitor.CallExpression({ callee: c });
+    return reports;
+  };
+
+  const direct = { type: "Identifier", name: "useEffect" };
+  const member = {
+    type: "MemberExpression",
+    computed: false,
+    object: { type: "Identifier", name: "React" },
+    property: { type: "Identifier", name: "useEffect" },
+  };
+
+  assert.equal(runOn("/repo/src/pages/Home.tsx", [direct, member]).length, 2);
+  assert.equal(runOn("/repo/src/hooks/useAuth.ts", [direct]).length, 0);
+  assert.equal(runOn("/repo/src/pages/Home.test.tsx", [direct]).length, 0);
+  assert.equal(runOn("/repo/src/legacy/Widget.tsx", [direct], ["src/legacy/"]).length, 0);
+});
+
+test("runLint enforces custom rules in both plain and vite-plus repos", () => {
+  const makeFixture = (pkgObj) => {
+    const dir = makeTemp("ui-g-lint-");
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkgObj, null, 2));
+    runInit(dir, { dryRun: false, stack: "web" });
+    fs.writeFileSync(path.join(dir, "src", "bad.ts"), "// workaround hack\nexport const x: number = 1;\n");
+    return dir;
+  };
+
+  const plainDir = makeFixture({ name: "plain-fixture" });
+  const plainRes = runLint(plainDir);
+  assert.equal(plainRes.exitCode, 1, plainRes.text);
+  assert.ok(plainRes.text.includes("no-explanatory-comments"), plainRes.text);
+
+  const vpDir = makeFixture({ name: "vp-fixture", devDependencies: { "vite-plus": "1.0.0" } });
+  const vpRes = runLint(vpDir);
+  assert.equal(vpRes.exitCode, 1, vpRes.text);
+  assert.ok(vpRes.text.includes("no-explanatory-comments"), vpRes.text);
+});
+
+test("doctor flags placeholder feature-map and missing real evidence as WARN", () => {
+  const dir = makeTemp("ui-g-doc-ready-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src", "index.ts"), "export const ok = 1;\n");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ready-demo" }, null, 2));
+  runInit(dir, { dryRun: false, stack: "web" });
+
+  assert.equal(isFeatureMapPlaceholder(dir), true);
+  assert.equal(hasRealEvidence(dir), false);
+  const firstDoc = runDoctor(dir);
+  assert.ok(firstDoc.warn >= 2, firstDoc.text);
+  assert.ok(firstDoc.text.includes("template placeholders remain"), firstDoc.text);
+  assert.ok(firstDoc.text.includes("none recorded yet"), firstDoc.text);
+
+  fs.writeFileSync(path.join(dir, "docs", "feature-map.md"), "# Feature Map\n\n## Home\nReal populated map.\n");
+  fs.mkdirSync(path.join(dir, ".guardrails", "evidence"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".guardrails", "evidence", "01-home.png"), "fake-png-bytes");
+
+  assert.equal(isFeatureMapPlaceholder(dir), false);
+  assert.equal(hasRealEvidence(dir), true);
+  const secondDoc = runDoctor(dir);
+  assert.equal(secondDoc.fail, 0, secondDoc.text);
+  assert.equal(secondDoc.warn, 0, secondDoc.text);
 });
