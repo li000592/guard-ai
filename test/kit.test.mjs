@@ -4,7 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { detect } from "../src/detect.mjs";
-import { defineConfig, loadUserConfig } from "../src/index.mjs";
+import {
+  analyzeDiffIntegrity,
+  defineConfig,
+  extractAddedDepsFromDiff,
+  loadUserConfig,
+  verifyNpmPackages,
+} from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findStaleDocPaths, runDoctor } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
@@ -187,4 +193,102 @@ test("guard.config.mjs drives init/doctor, respects CLI flag overrides, and sync
   assert.ok(fs.readFileSync(cfgPath, "utf8").includes('"burnIn": false') || fs.readFileSync(cfgPath, "utf8").includes("burnIn: false"));
   assert.equal(isBurnInEnabled(dir), false);
   assert.equal(runDoctor(dir).exitCode, 0);
+});
+
+test("analyzeDiffIntegrity catches skipped tests, lowered coverage, bare suppressions, and weakened assertions", () => {
+  const badDiff = `diff --git a/src/auth.test.ts b/src/auth.test.ts
+--- a/src/auth.test.ts
++++ b/src/auth.test.ts
+@@ -4,3 +4,1 @@
+-  expect(verifyToken(tok)).toBe(true);
+-  expect(role).toBe("admin");
++test.skip("rejects expired token", () => {});
+diff --git a/vite.config.ts b/vite.config.ts
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -12 +12 @@
+-      lines: 85,
++      lines: 60,
+diff --git a/src/api.ts b/src/api.ts
+--- a/src/api.ts
++++ b/src/api.ts
+@@ -8,0 +9,2 @@
++// @ts-ignore
++// @ts-expect-error https://github.com/org/repo/issues/42
+diff --git a/services/uci.cpp b/services/uci.cpp
+--- a/services/uci.cpp
++++ b/services/uci.cpp
+@@ -20,0 +21 @@
++int x = (int)y; // NOLINT
+`;
+  const findings = analyzeDiffIntegrity(badDiff);
+  const kinds = findings.map((f) => `${f.severity}:${f.kind}`);
+  assert.ok(kinds.includes("FAIL:skipped-or-focused-test"));
+  assert.ok(kinds.includes("FAIL:lowered-coverage"));
+  assert.equal(findings.filter((f) => f.kind === "bare-suppression").length, 2);
+  assert.ok(kinds.includes("WARN:weakened-assertions"));
+
+  assert.deepEqual(analyzeDiffIntegrity(""), []);
+});
+
+test("verifyNpmPackages flags hallucinated 404, deprecated, and <7d-old packages", async () => {
+  const pkgDiff = `--- a/package.json
++++ b/package.json
+@@ -5,0 +6,3 @@
++    "zod": "^4.0.0",
++    "ai-hallucinated-ghost-pkg": "^1.0.0",
++    "local-pkg": "workspace:*"
+`;
+  const added = extractAddedDepsFromDiff(pkgDiff);
+  assert.deepEqual(added, ["zod", "ai-hallucinated-ghost-pkg"]);
+
+  const nowMs = Date.parse("2026-12-25T00:00:00Z");
+  const mockFetch = async (url) => {
+    if (url.endsWith("/ai-hallucinated-ghost-pkg")) {
+      return { status: 404, ok: false };
+    }
+    if (url.endsWith("/old-deprecated")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          "dist-tags": { latest: "1.0.0" },
+          versions: { "1.0.0": { deprecated: "Use new-pkg instead" } },
+          time: { created: "2022-01-01T00:00:00Z" },
+        }),
+      };
+    }
+    if (url.endsWith("/brand-new-squat")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          "dist-tags": { latest: "0.0.1" },
+          versions: { "0.0.1": {} },
+          time: { created: "2026-12-23T00:00:00Z" },
+        }),
+      };
+    }
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        "dist-tags": { latest: "4.0.0" },
+        versions: { "4.0.0": {} },
+        time: { created: "2020-05-01T00:00:00Z" },
+      }),
+    };
+  };
+
+  const results = await verifyNpmPackages(
+    ["zod", "ai-hallucinated-ghost-pkg", "old-deprecated", "brand-new-squat"],
+    { fetchImpl: mockFetch, nowMs },
+  );
+  const map = Object.fromEntries(results.map((r) => [r.name, r.status]));
+  assert.deepEqual(map, {
+    zod: "PASS",
+    "ai-hallucinated-ghost-pkg": "FAIL",
+    "old-deprecated": "WARN",
+    "brand-new-squat": "WARN",
+  });
 });

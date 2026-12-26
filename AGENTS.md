@@ -3,7 +3,9 @@
 This repository is the **Vite+ style unified AI engineering guardrails CLI** (`guard-ai`, short command `gai`) that scaffolds `guard.config.mjs`, compact hard rules, background rationale, workflows, ESLint/oxlint/clang-tidy checks, and verification harnesses into repositories.
 
 ## Where the Generated Instructions Live
-- `bin/guard-ai.mjs` — unified `gai` CLI (`init`, `check`, `lint`, `doctor`, `burn-in`, `log`, `report`)
+- `bin/guard-ai.mjs` — unified `gai` CLI (`init`, `check`, `lint`, `integrity`, `verify-deps`, `doctor`, `burn-in`, `log`, `report`)
+- `src/integrity.mjs` — `git diff` test-tampering, coverage-threshold, and cross-language bare-suppression detector
+- `src/verify-deps.mjs` — npm registry verifier catching hallucinated (404), deprecated, or `<7d`-old packages
 - `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardConfig` types
 - `src/config.mjs` — Vite-style `guard.config.mjs` loader, renderer, and `burnIn` updater
 - `src/agents-template.md` — compact hard rules installed as `AGENTS.md` in target repos

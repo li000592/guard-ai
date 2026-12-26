@@ -9,3 +9,5 @@ export function defineConfig(config) {
 }
 
 export { loadUserConfig, readConfigSync, findConfigFile } from "./config.mjs";
+export { analyzeDiffIntegrity, runIntegrity } from "./integrity.mjs";
+export { extractAddedDepsFromDiff, verifyNpmPackages, runVerifyDeps } from "./verify-deps.mjs";

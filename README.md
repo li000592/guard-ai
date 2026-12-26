@@ -16,7 +16,7 @@ Most "AI rules" are giant markdown files that drift out of date and get ignored.
 
 1. **Enforce deterministically** — Move constraints up the inverse pyramid into architecture boundaries, types, teaching-style lints (`vp lint` / ESLint / `clang-tidy`), and runnable verification scripts.
 2. **Calibrate with real data** — **Burn-In Mode** logs real catches vs. false positives to `.guardrails/log.jsonl` (toggle anytime with `gai burn-in on|off`).
-3. **One command for humans & AI** — `gai check` runs guardrail lint, doc path validation, and verification health in milliseconds.
+3. **One command for humans & AI** — `gai check` runs guardrail lint, **diff test-integrity checks** (catching `.skip`/`.only`, lowered coverage, and bare suppressions across TS/Python/Rust/C++), doc path validation, and verification health in milliseconds, plus `gai verify-deps` to block hallucinated (404) npm packages.
 
 ### Supported & Planned Stacks
 
@@ -57,11 +57,14 @@ pnpm add -D guard-ai
 # Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
 gai init --yes          # preview first with: gai init --dry-run
 
-# Unified all-in-one check (lint + stale doc refs + verify --doctor)
+# Unified all-in-one check (lint + diff test-integrity + stale doc refs + verify --doctor)
 gai check
 
 # Individual commands
 gai lint                # runs vp lint (if vite-plus installed) or eslint guardrails
+gai integrity           # catches AI test cheating (.skip/.only, lowered coverage, bare suppressions)
+gai verify-deps         # verifies package.json deps exist on npm (blocks 404 hallucinated packages)
+gai verify-deps zod foo # pre-check specific packages before installing
 gai doctor              # checks installation health, config & stale doc refs
 
 # 📊 Burn-in calibration mode

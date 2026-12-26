@@ -12,6 +12,8 @@ Priority: explicit user instructions in the current conversation override this f
 | No lint/type suppression without `https://` URL | `ui-guardrails/no-suppression-comments` (`{{RUN_PREFIX}} guardrails:lint`) |
 | Pure `components/ui/` layer (no store/page imports) | `ui-guardrails/ui-layer-boundary` (`{{RUN_PREFIX}} guardrails:lint`) |
 | No silent empty `catch {}` or `eval` | `no-empty`, `no-eval`, `no-implied-eval` (`{{RUN_PREFIX}} guardrails:lint`) |
+| No test tampering (`.skip`/`.only`, lowered coverage, bare diff suppressions) | `gai integrity` (included in `gai check`) |
+| No hallucinated (404) or suspicious npm packages | `gai verify-deps` |
 {{EXTRA_MATRIX_ROWS}}
 | Verification environment & feature map | `{{RUN_PREFIX}} verify:doctor` / `scripts/verify.mjs` |
 | Intent gate, bug/perf protocol, shift-left | Process rule (review against Evidence & `git diff`) |

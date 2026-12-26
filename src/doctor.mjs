@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { detect, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync } from "./config.mjs";
+import { runIntegrity } from "./integrity.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 
 function line(status, label, detail) {
@@ -188,6 +189,10 @@ export function runCheck(root) {
   const lintRes = runLint(root);
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
+
+  const integrityRes = runIntegrity(root);
+  parts.push(integrityRes.text);
+  if (integrityRes.exitCode !== 0) code = 1;
 
   const stale = findStaleDocPaths(root);
   if (stale.length) {

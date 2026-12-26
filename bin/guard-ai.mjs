@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import { runIntegrity } from "../src/integrity.mjs";
+import { runVerifyDeps } from "../src/verify-deps.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
 
@@ -24,8 +26,10 @@ const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 Usage:
   gai                                    Interactive setup wizard (or \`npx guard-ai\`)
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
-  gai check [dir]                        All-in-one check (lint + doc refs + verify --doctor)
+  gai check [dir]                        All-in-one check (lint + integrity + doc refs + verify --doctor)
   gai lint [dir]                         Run guardrail lint (vp lint / eslint)
+  gai integrity [dir]                    Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
+  gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
   gai burn-in [dir] [on|off|status]      Toggle or inspect burn-in telemetry mode
   gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
@@ -51,11 +55,12 @@ function parseArgs(argv) {
     return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const opts = { cmd, dir: ".", mode: null, all: false, packages: [], yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
     if (a === "-y" || a === "--yes") opts.yes = true;
+    else if (a === "--all") opts.all = true;
     else if (a === "--dry-run") { opts.dryRun = true; opts.explicitFlags = true; }
     else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
     else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
@@ -92,6 +97,13 @@ function parseArgs(argv) {
       opts.mode = "status";
     } else {
       throw new Error("Usage: gai burn-in [dir] [on|off|status]");
+    }
+  } else if (cmd === "verify-deps") {
+    if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {
+      opts.dir = positionals[0];
+      opts.packages = positionals.slice(1);
+    } else {
+      opts.packages = positionals;
     }
   } else if (positionals.length <= 1) {
     if (positionals.length === 1) opts.dir = positionals[0];
@@ -158,6 +170,28 @@ async function main() {
     const res = runLint(root);
     console.log(res.text);
     appendAutoLog(root, { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs }, isBurnInEnabled(root, userConfig));
+    process.exit(res.exitCode);
+  } else if (opts.cmd === "integrity") {
+    console.log(BANNER);
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = runIntegrity(root);
+    console.log(res.text);
+    appendAutoLog(
+      root,
+      { cmd: "integrity", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
+      isBurnInEnabled(root, userConfig),
+    );
+    process.exit(res.exitCode);
+  } else if (opts.cmd === "verify-deps") {
+    console.log(BANNER);
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all });
+    console.log(res.text);
+    appendAutoLog(
+      root,
+      { cmd: "verify-deps", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
+      isBurnInEnabled(root, userConfig),
+    );
     process.exit(res.exitCode);
   } else if (opts.cmd === "doctor") {
     console.log(BANNER);
