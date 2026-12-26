@@ -94,7 +94,8 @@ function eslintConfigSource(info, strictReact) {
 }
 
 function isLegacyGuardrailsEslintConfig(source) {
-  return source.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs") && source.includes("ui-guardrails");
+  if (source.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs") && source.includes("ui-guardrails")) return true;
+  return source.includes("guard-ai/eslint-plugin") && source.includes("tsParser = undefined");
 }
 
 function cursorRule(pm) {

@@ -608,5 +608,60 @@ test("init upgrades a legacy copied-plugin eslint config", () => {
   runInit(dir, { dryRun: false, stack: "web" });
   const cfg = fs.readFileSync(path.join(dir, "eslint.config.guardrails.mjs"), "utf8");
   assert.ok(cfg.includes('from "guard-ai/eslint-plugin"'), cfg);
+  assert.ok(cfg.includes('from "guard-ai/eslint-config"'), cfg);
   assert.ok(!cfg.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs"), cfg);
+});
+
+test("lint parses TypeScript when the target repo exposes TypeScript 7", async () => {
+  const dir = makeTemp("ui-g-ts7-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "ts7-lint", devDependencies: { "guard-ai": "0.2.1" } }, null, 2),
+  );
+  fs.writeFileSync(path.join(dir, "src", "ok.ts"), "interface Box { n: number }\nexport const box: Box = { n: 1 };\n");
+  runInit(dir, { dryRun: false, stack: "web" });
+
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const packDir = makeTemp("ui-g-pack-");
+  const packed = spawnSync("npm", ["pack", "--silent", "--pack-destination", packDir], {
+    cwd: pkgRoot,
+    encoding: "utf8",
+  });
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+  const tarball = path.join(packDir, packed.stdout.trim());
+  const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", tarball], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.equal(install.status, 0, install.stdout + install.stderr);
+
+  const nestedTs = path.join(dir, "node_modules", "guard-ai", "node_modules", "typescript");
+  fs.mkdirSync(path.dirname(nestedTs), { recursive: true });
+  fs.cpSync(path.join(dir, "node_modules", "typescript"), nestedTs, { recursive: true });
+
+  const fakeTs = path.join(dir, "node_modules", "typescript");
+  fs.rmSync(fakeTs, { recursive: true, force: true });
+  fs.mkdirSync(fakeTs, { recursive: true });
+  fs.writeFileSync(path.join(fakeTs, "package.json"), JSON.stringify({ name: "typescript", version: "7.1.2", main: "index.js" }));
+  fs.writeFileSync(path.join(fakeTs, "index.js"), "exports.version = '7.1.2';\nexports.versionMajorMinor = '7.1';\n");
+
+  const clean = spawnSync("sh", ["-c", "./node_modules/.bin/gai lint"], { cwd: dir, encoding: "utf8" });
+  const cleanOut = clean.stdout + clean.stderr;
+  assert.equal(clean.status, 0, cleanOut);
+  assert.ok(!cleanOut.includes("Parsing error"), cleanOut);
+
+  fs.writeFileSync(path.join(dir, "src", "ok.ts"), "// leftover comment\ninterface Box { n: number }\nexport const box: Box = { n: 1 };\n");
+  const commented = spawnSync("sh", ["-c", "./node_modules/.bin/gai lint"], { cwd: dir, encoding: "utf8" });
+  const commentedOut = commented.stdout + commented.stderr;
+  assert.equal(commented.status, 1, commentedOut);
+  assert.ok(commentedOut.includes("no-explanatory-comments"), commentedOut);
+  assert.ok(!commentedOut.includes("Parsing error"), commentedOut);
+
+  fs.rmSync(nestedTs, { recursive: true, force: true });
+  const missing = spawnSync("sh", ["-c", "./node_modules/.bin/gai lint"], { cwd: dir, encoding: "utf8" });
+  const missingOut = missing.stdout + missing.stderr;
+  assert.equal(missing.status, 1, missingOut);
+  assert.ok(missingOut.includes("typescript parser"), missingOut);
+  assert.ok(!missingOut.includes("Parsing error"), missingOut);
 });

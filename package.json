@@ -1,6 +1,6 @@
 {
   "name": "guard-ai",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Vite-Plus style unified AI engineering guardrails CLI (gai): defineConfig, ESLint/oxlint/clang-tidy rules, runtime verification, and burn-in telemetry.",
   "type": "module",
   "main": "./src/index.mjs",
@@ -11,6 +11,7 @@
       "import": "./src/index.mjs"
     },
     "./eslint-plugin": "./src/eslint-plugin.mjs",
+    "./eslint-config": "./src/eslint-config.mjs",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -58,6 +59,7 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "@typescript-eslint/parser": "^8.77.0",
-    "eslint": "^10.17.0"
+    "eslint": "^10.17.0",
+    "typescript": "6.0.3"
   }
 }

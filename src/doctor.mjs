@@ -310,7 +310,14 @@ export async function runLint(root) {
   }
 
   const eStart = Date.now();
-  const guardrailsConfig = buildEslintConfigObject(info, strictReact);
+  let guardrailsConfig;
+  try {
+    guardrailsConfig = buildEslintConfigObject(info, strictReact);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    parts.push("FAIL  typescript parser — " + message);
+    return { text: parts.join("\n"), exitCode: 1 };
+  }
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,
