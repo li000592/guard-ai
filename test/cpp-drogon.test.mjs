@@ -73,6 +73,87 @@ test("DrogonTest integrity catches empty cases, [&] captures, and coroutine REQU
   assert.equal(isCppTestPath("src/Users.cc", "#include <drogon/drogon_test.h>\n"), true);
 });
 
+test("Drogon corpus regressions keep official assertions, narrow [&] captures, catch nested coroutine REQUIRE, and ignore sync API definitions", () => {
+  const staticRequire = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Static) {\n  STATIC_REQUIRE(true);\n}\n",
+  );
+  assert.equal(staticRequire.some((f) => f.message.includes("0 assertions")), false, JSON.stringify(staticRequire));
+
+  const compileAssert = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Compile) {\n  static_assert(true);\n}\n",
+  );
+  assert.equal(compileAssert.some((f) => f.message.includes("0 assertions")), false, JSON.stringify(compileAssert));
+
+  const successFault = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Legacy) {\n  if (ok) SUCCESS(); else FAULT(\"no\");\n}\n",
+  );
+  assert.equal(successFault.some((f) => f.message.includes("0 assertions")), false, JSON.stringify(successFault));
+
+  const empty = lintCppFile("api_test.cc", "DROGON_TEST(Empty) {\n}\n");
+  assert.ok(empty.some((f) => f.message.includes("0 assertions")), JSON.stringify(empty));
+
+  const namedRef = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Named) {\n  auto request = [&client](const std::string&) { return client; };\n  CHECK(true);\n}\n",
+  );
+  assert.equal(namedRef.some((f) => f.message.includes("[&]")), false, JSON.stringify(namedRef));
+
+  const mixedCap = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Mixed) {\n  query >> [&count, TEST_CTX](bool, const std::string&) { SUCCESS(); };\n}\n",
+  );
+  assert.equal(mixedCap.some((f) => f.message.includes("[&]")), false, JSON.stringify(mixedCap));
+
+  const syncCap = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Sync) {\n  binder.handleRequest(req, [&](const HttpResponsePtr&) { CHECK(true); });\n}\n",
+  );
+  assert.equal(syncCap.some((f) => f.message.includes("[&]")), false, JSON.stringify(syncCap));
+
+  const asyncCap = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Async) {\n  client->sendRequest(req, [&](ReqResult r, const HttpResponsePtr&) { CHECK(r == ReqResult::Ok); });\n}\n",
+  );
+  const asyncHit = asyncCap.find((f) => f.message.includes("[&]"));
+  assert.ok(asyncHit, JSON.stringify(asyncCap));
+  assert.equal(asyncHit.line, 2, JSON.stringify(asyncHit));
+
+  const nestedCoro = lintCppFile(
+    "api_test.cc",
+    "DROGON_TEST(Coro) {\n  sync_wait([TEST_CTX]() -> Task<> {\n    co_await work();\n    if (done) {\n      CO_REQUIRE(done);\n      REQUIRE(done);\n    }\n  }());\n}\n",
+  );
+  const coroHit = nestedCoro.find((f) => f.message.includes("CO_REQUIRE"));
+  assert.ok(coroHit, JSON.stringify(nestedCoro));
+  assert.equal(coroHit.line, 6, JSON.stringify(coroHit));
+
+  const syncWaitDef = lintCppFile(
+    "lib/inc/drogon/utils/coroutine.h",
+    "template <typename Await>\nauto sync_wait(Await &&await)\n{\n  return await;\n}\n",
+  );
+  assert.equal(syncWaitDef.some((f) => f.rule === "drogon/no-sync-http-and-redis"), false, JSON.stringify(syncWaitDef));
+
+  const sqlDef = lintCppFile(
+    "orm_lib/inc/drogon/orm/DbClient.h",
+    "template <typename... Arguments>\nResult execSqlSync(const std::string &sql, Arguments &&...args) noexcept(false)\n{\n  return Result();\n}\n",
+  );
+  assert.equal(sqlDef.some((f) => f.rule === "drogon/no-sync-db-and-orm"), false, JSON.stringify(sqlDef));
+
+  const redisDef = lintCppFile(
+    "nosql_lib/redis/inc/drogon/nosql/RedisClient.h",
+    "template <typename T, typename... Args>\nT execCommandSync(std::function<T(const RedisResult &)> &&processFunc, const std::string &command, Args &&...args)\n{\n  return T();\n}\n",
+  );
+  assert.equal(redisDef.some((f) => f.rule === "drogon/no-sync-http-and-redis"), false, JSON.stringify(redisDef));
+
+  const nestedCall = lintCppFile(
+    "controllers/Cache.cc",
+    "auto v = client->execCommandSync<std::decay_t<decltype(f)>>(cmd);\n",
+  );
+  assert.ok(kinds(nestedCall).includes("WARN:drogon/no-sync-http-and-redis"), JSON.stringify(nestedCall));
+});
+
 test("pure Drogon lint skips ESLint and mixed repos run both surfaces", async () => {
   const drogon = makeTemp("ui-g-cpp-lint-");
   fs.writeFileSync(path.join(drogon, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(api)\nfind_package(Drogon REQUIRED)\n");

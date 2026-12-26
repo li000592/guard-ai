@@ -10,17 +10,29 @@ import {
   scopeStartingAt,
 } from "./cpp-scan.mjs";
 
-const ASSERT_RE = /\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(/;
-const REQUIRE_RE = /\bREQUIRE(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(/;
+const ASSERT_RE =
+  /\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
+const REQUIRE_RE = /\bREQUIRE(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(/g;
 const FAST_DB_RE = /\bgetFastDbClient\s*\(/;
 const FAST_REDIS_RE = /\bgetFastRedisClient\s*\(/;
-const SYNC_SQL_RE = /\bexecSqlSync\s*\(/g;
-const SYNC_REDIS_RE = /\bexecCommandSync\s*(?:<[^>]+>)?\s*\(/g;
-const SYNC_WAIT_RE = /\bsync_wait\s*\(/g;
+const SYNC_NAME_RE = /\b(execSqlSync|execCommandSync|sync_wait)\b/g;
 const ASYNC_FUTURE_GET_RE = /\bexecSqlAsyncFuture\s*\([\s\S]*?\)\s*\.get\s*\(/g;
 const NEW_TRANSACTION_RE = /\bnewTransaction\s*\(/g;
-const REF_CAPTURE_RE = /\[\s*&[^\]]*\]/;
 const TEST_CTX_ARG_RE = /\b[A-Za-z_]\w*\s*\([^;]*\bTEST_CTX\b/;
+const TEST_CTX_OR_ASSERT_RE =
+  /\bTEST_CTX\b|\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
+const ASYNC_CALLEES = new Set([
+  "sendRequest",
+  "execSqlAsync",
+  "execCommandAsync",
+  "async_run",
+  "async_func",
+  "queueInLoop",
+  "runInLoop",
+  "runAfter",
+]);
+const CALL_PREFIX = new Set(["return", "co_return", "co_await", "co_yield"]);
+const CONTROL_KEYWORDS = new Set(["if", "for", "while", "switch", "catch"]);
 
 function walkCppFiles(root) {
   const out = [];
@@ -124,6 +136,133 @@ function callUsesFast(stripped, scopes, index, getterRe) {
   return Boolean(name) && nameIsFast(stripped, scopes, index, name, getterRe);
 }
 
+function skipWs(text, index) {
+  let i = index;
+  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i += 1;
+  return i;
+}
+
+function skipWsBack(text, index) {
+  let i = index;
+  while (i >= 0 && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i -= 1;
+  return i;
+}
+
+function skipBalancedAngles(text, pos) {
+  let i = skipWs(text, pos);
+  if (text[i] !== "<") return i;
+  let depth = 0;
+  for (; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "<") depth += 1;
+    else if (c === ">") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    } else if (c === ";" || c === "{" || c === "}") {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+function findMatchingParen(text, openParenPos) {
+  let depth = 0;
+  for (let i = openParenPos; i < text.length; i += 1) {
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function skipDeclSuffix(text, index) {
+  let i = skipWs(text, index);
+  while (i < text.length) {
+    if (text.startsWith("const", i) && !isIdentChar(text[i + 5])) {
+      i = skipWs(text, i + 5);
+      continue;
+    }
+    if (text.startsWith("volatile", i) && !isIdentChar(text[i + 8])) {
+      i = skipWs(text, i + 8);
+      continue;
+    }
+    if (text.startsWith("override", i) && !isIdentChar(text[i + 8])) {
+      i = skipWs(text, i + 8);
+      continue;
+    }
+    if (text.startsWith("final", i) && !isIdentChar(text[i + 5])) {
+      i = skipWs(text, i + 5);
+      continue;
+    }
+    if (text[i] === "&") {
+      i += 1;
+      if (text[i] === "&") i += 1;
+      i = skipWs(text, i);
+      continue;
+    }
+    if (text.startsWith("noexcept", i) && !isIdentChar(text[i + 8])) {
+      i = skipWs(text, i + 8);
+      if (text[i] === "(") {
+        const close = findMatchingParen(text, i);
+        if (close < 0) return i;
+        i = skipWs(text, close + 1);
+      }
+      continue;
+    }
+    if (text.startsWith("->", i)) {
+      i += 2;
+      while (i < text.length && text[i] !== "{" && text[i] !== ";") i += 1;
+      return i;
+    }
+    break;
+  }
+  return i;
+}
+
+function prevToken(text, index) {
+  const i = skipWsBack(text, index - 1);
+  if (i < 0) return { token: "", start: -1 };
+  if (i > 0 && text[i] === ">" && text[i - 1] === "-") return { token: "->", start: i - 1 };
+  if (i > 0 && text[i] === ":" && text[i - 1] === ":") return { token: "::", start: i - 1 };
+  if (isIdentChar(text[i])) {
+    let j = i;
+    while (j >= 0 && isIdentChar(text[j])) j -= 1;
+    return { token: text.slice(j + 1, i + 1), start: j + 1 };
+  }
+  return { token: text[i], start: i };
+}
+
+function isSyncCallSite(stripped, nameIndex, openParen) {
+  const close = findMatchingParen(stripped, openParen);
+  if (close < 0) return false;
+  const after = skipDeclSuffix(stripped, close + 1);
+  if (stripped[after] === "{") return false;
+
+  let prev = prevToken(stripped, nameIndex);
+  if (prev.token === "::") prev = prevToken(stripped, prev.start);
+  if (prev.token === "." || prev.token === "->") return true;
+  if (CALL_PREFIX.has(prev.token)) return true;
+  if (!prev.token) return true;
+  if ("=,;{}()[]?:!".includes(prev.token)) return true;
+  return false;
+}
+
+function eachSyncCall(stripped, onCall) {
+  SYNC_NAME_RE.lastIndex = 0;
+  let match;
+  while ((match = SYNC_NAME_RE.exec(stripped))) {
+    const name = match[1];
+    const afterAngles = skipBalancedAngles(stripped, match.index + name.length);
+    if (afterAngles < 0) continue;
+    const open = skipWs(stripped, afterAngles);
+    if (stripped[open] !== "(") continue;
+    if (!isSyncCallSite(stripped, match.index, open)) continue;
+    onCall(name, match.index);
+  }
+}
+
 function scanSyncApis(rel, source, scanned, findings) {
   const { stripped, scopes, lineOf } = scanned;
   const testFile = isCppTestPath(rel, source);
@@ -136,16 +275,34 @@ function scanSyncApis(rel, source, scanned, findings) {
     while ((match = re.exec(hay))) onMatch(match.index, match[0]);
   };
 
-  scanCalls(SYNC_SQL_RE, (index) => {
+  eachSyncCall(stripped, (name, index) => {
     const line = lineOf(index);
-    if (callUsesFast(stripped, scopes, index, FAST_DB_RE)) {
-      if (!testFile) {
-        push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, line, "sync SQL on FastDbClient deadlocks the IO loop; use execSqlCoro or async callbacks");
+    if (name === "execSqlSync") {
+      if (callUsesFast(stripped, scopes, index, FAST_DB_RE)) {
+        if (!testFile) {
+          push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, line, "sync SQL on FastDbClient deadlocks the IO loop; use execSqlCoro or async callbacks");
+        }
+        return;
+      }
+      if (!testFile && !mainFile) {
+        push(findings, "WARN", "drogon/no-sync-db-and-orm", rel, line, "execSqlSync is blocking; prefer execSqlCoro / async APIs unless this is a dedicated worker");
       }
       return;
     }
-    if (!testFile && !mainFile) {
-      push(findings, "WARN", "drogon/no-sync-db-and-orm", rel, line, "execSqlSync is blocking; prefer execSqlCoro / async APIs unless this is a dedicated worker");
+    if (name === "execCommandSync") {
+      if (callUsesFast(stripped, scopes, index, FAST_REDIS_RE)) {
+        if (!testFile) {
+          push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, line, "execCommandSync on FastRedisClient deadlocks the IO loop");
+        }
+        return;
+      }
+      if (!testFile && !mainFile) {
+        push(findings, "WARN", "drogon/no-sync-http-and-redis", rel, line, "execCommandSync is blocking; prefer execCommandAsync / execCommandCoro");
+      }
+      return;
+    }
+    if (name === "sync_wait" && !testFile) {
+      push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, line, "drogon::sync_wait blocks the current thread; tests may use it, handlers must co_await");
     }
   });
 
@@ -159,24 +316,6 @@ function scanSyncApis(rel, source, scanned, findings) {
     if (callUsesFast(stripped, scopes, index, FAST_DB_RE)) {
       push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(index), "sync newTransaction on FastDbClient can deadlock; use the async/coro transaction API");
     }
-  });
-
-  scanCalls(SYNC_REDIS_RE, (index) => {
-    const line = lineOf(index);
-    if (callUsesFast(stripped, scopes, index, FAST_REDIS_RE)) {
-      if (!testFile) {
-        push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, line, "execCommandSync on FastRedisClient deadlocks the IO loop");
-      }
-      return;
-    }
-    if (!testFile && !mainFile) {
-      push(findings, "WARN", "drogon/no-sync-http-and-redis", rel, line, "execCommandSync is blocking; prefer execCommandAsync / execCommandCoro");
-    }
-  });
-
-  scanCalls(SYNC_WAIT_RE, (index) => {
-    if (testFile) return;
-    push(findings, "FAIL", "drogon/no-sync-http-and-redis", rel, lineOf(index), "drogon::sync_wait blocks the current thread; tests may use it, handlers must co_await");
   });
 }
 
@@ -202,6 +341,147 @@ function extractMacroBlocks(source, scanned, macro) {
   return blocks;
 }
 
+function capturesTestCtxByRef(capture) {
+  const text = capture.trim();
+  if (/(?:^|,)\s*&TEST_CTX\b/.test(text)) return true;
+  if (text !== "&" && !text.startsWith("&,")) return false;
+  return !/(?:^|,)\s*TEST_CTX\b/.test(text);
+}
+
+function lambdaBodyStart(stripped, captureEnd) {
+  let i = skipWs(stripped, captureEnd + 1);
+  if (stripped[i] === "(") {
+    const close = findMatchingParen(stripped, i);
+    if (close < 0) return -1;
+    i = skipWs(stripped, close + 1);
+  }
+  if (stripped.startsWith("mutable", i) && !isIdentChar(stripped[i + 7])) i = skipWs(stripped, i + 7);
+  if (stripped.startsWith("noexcept", i) && !isIdentChar(stripped[i + 8])) {
+    i = skipWs(stripped, i + 8);
+    if (stripped[i] === "(") {
+      const close = findMatchingParen(stripped, i);
+      if (close < 0) return -1;
+      i = skipWs(stripped, close + 1);
+    }
+  }
+  if (stripped.startsWith("->", i)) {
+    i += 2;
+    while (i < stripped.length && stripped[i] !== "{") i += 1;
+  }
+  return stripped[i] === "{" ? i : -1;
+}
+
+function isAsyncLambdaArg(stripped, captureIndex) {
+  let paren = 0;
+  let brace = 0;
+  let bracket = 0;
+  for (let i = captureIndex - 1; i >= 0; i -= 1) {
+    const c = stripped[i];
+    if (c === ")") paren += 1;
+    else if (c === "(") {
+      if (paren === 0 && brace === 0 && bracket === 0) {
+        const callee = prevToken(stripped, i);
+        return ASYNC_CALLEES.has(callee.token);
+      }
+      paren -= 1;
+    } else if (c === "}") brace += 1;
+    else if (c === "{") {
+      if (brace === 0 && paren === 0 && bracket === 0) return false;
+      brace -= 1;
+    } else if (c === "]") bracket += 1;
+    else if (c === "[") bracket = Math.max(0, bracket - 1);
+    else if (c === ">" && stripped[i - 1] === ">" && paren === 0 && brace === 0 && bracket === 0) return true;
+  }
+  return false;
+}
+
+function scanRefCaptures(rel, scanned, block, findings) {
+  const { stripped, scopes, lineOf } = scanned;
+  for (let i = block.brace; i < block.end; i += 1) {
+    if (stripped[i] !== "[" || stripped[i + 1] === "[") continue;
+    const close = stripped.indexOf("]", i + 1);
+    if (close < 0 || close > block.end) break;
+    const capture = stripped.slice(i + 1, close);
+    if (capture.includes("[")) continue;
+    if (!capturesTestCtxByRef(capture)) {
+      i = close;
+      continue;
+    }
+    const brace = lambdaBodyStart(stripped, close);
+    if (brace < 0) {
+      i = close;
+      continue;
+    }
+    const scope = scopeStartingAt(scopes, brace);
+    if (!scope) {
+      i = close;
+      continue;
+    }
+    const lambdaBody = stripped.slice(scope.start, scope.end + 1);
+    if (!TEST_CTX_OR_ASSERT_RE.test(lambdaBody)) {
+      i = scope.end;
+      continue;
+    }
+    if (!isAsyncLambdaArg(stripped, i)) {
+      i = scope.end;
+      continue;
+    }
+    push(
+      findings,
+      "FAIL",
+      "drogon/test-integrity",
+      rel,
+      lineOf(i),
+      "async test callback captures [&]; capture [TEST_CTX] by value so the shared_ptr stays alive",
+    );
+    i = scope.end;
+  }
+}
+
+function isCoroutineCallable(stripped, brace) {
+  const windowStart = Math.max(0, brace - 160);
+  const before = stripped.slice(windowStart, brace);
+  const closeCapture = before.lastIndexOf("]");
+  if (closeCapture >= 0) {
+    const after = before.slice(closeCapture + 1);
+    if (/^\s*(?:\([^)]*\))?\s*(?:mutable\s*)?(?:noexcept(?:\s*\([^)]*\))?\s*)?(?:->\s*[\w:<>,\s*&]+)?\s*$/.test(after)) {
+      return true;
+    }
+  }
+  const fn = before.match(/([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept(?:\s*\([^)]*\))?\s*)?(?:->\s*[^{]+)?$/);
+  return Boolean(fn) && !CONTROL_KEYWORDS.has(fn[1]);
+}
+
+function scanCoroRequires(rel, scanned, block, findings) {
+  const { stripped, scopes, lineOf } = scanned;
+  const candidates = [];
+  for (const scope of scopes) {
+    if (scope.start <= block.brace || scope.end > block.end) continue;
+    const body = stripped.slice(scope.start, scope.end + 1);
+    if (!/\b(?:co_await|co_return)\b/.test(body)) continue;
+    if (!isCoroutineCallable(stripped, scope.start)) continue;
+    candidates.push(scope);
+  }
+  const outer = candidates.filter(
+    (scope) => !candidates.some((other) => other !== scope && other.start < scope.start && other.end > scope.end),
+  );
+  for (const scope of outer) {
+    const body = stripped.slice(scope.start, scope.end + 1);
+    REQUIRE_RE.lastIndex = 0;
+    let match;
+    while ((match = REQUIRE_RE.exec(body))) {
+      push(
+        findings,
+        "FAIL",
+        "drogon/test-integrity",
+        rel,
+        lineOf(scope.start + match.index),
+        "coroutine test body uses REQUIRE; use CO_REQUIRE so failure co_returns",
+      );
+    }
+  }
+}
+
 function scanTests(rel, source, scanned, findings) {
   const { stripped, lineOf } = scanned;
   const rawIf0 = /#\s*if\s+0\b[\s\S]*?\bDROGON_TEST\s*\(/;
@@ -220,17 +500,8 @@ function scanTests(rel, source, scanned, findings) {
     if (!hasAssert && !delegates) {
       push(findings, "FAIL", "drogon/test-integrity", rel, line, "DROGON_TEST has 0 assertions; add CHECK/REQUIRE/CO_REQUIRE/MANDATE or pass TEST_CTX to a helper");
     }
-    if (REF_CAPTURE_RE.test(body)) {
-      push(findings, "FAIL", "drogon/test-integrity", rel, line, "async test callback captures [&]; capture [TEST_CTX] by value so the shared_ptr stays alive");
-    }
-
-    const coroRe = /\{[^{}]*\b(?:co_await|co_return)\b[^{}]*\}/g;
-    let coro;
-    while ((coro = coroRe.exec(body))) {
-      if (REQUIRE_RE.test(coro[0]) && !/\bCO_REQUIRE/.test(coro[0])) {
-        push(findings, "FAIL", "drogon/test-integrity", rel, line, "coroutine test body uses REQUIRE; use CO_REQUIRE so failure co_returns");
-      }
-    }
+    scanRefCaptures(rel, scanned, block, findings);
+    scanCoroRequires(rel, scanned, block, findings);
   }
 }
 
