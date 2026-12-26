@@ -490,12 +490,13 @@ export function buildPlan(root, options = {}) {
     for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
   }
 
-  const isCppStack = info.stack.kind === "drogon";
-  if (isCppStack) {
+  const caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
+  if (caps.cpp) {
     planWrite(plans, root, ".clang-tidy", template("templates/clang-tidy.yaml"), manifest, force);
     planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
     planWrite(plans, root, ".editorconfig", template("templates/editorconfig"), manifest, force);
-  } else {
+  }
+  if (caps.js) {
     planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
     const eslintRel = "eslint.config.guardrails.mjs";
     const eslintAbs = path.join(root, eslintRel);
@@ -515,7 +516,7 @@ export function buildPlan(root, options = {}) {
   }
   planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
   planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
-  if (!isCppStack) {
+  if (caps.js) {
     const workflowsDir = path.join(root, ".github", "workflows");
     const existingCiRunsGuardrails =
       exists(workflowsDir) &&
@@ -601,9 +602,9 @@ export function formatPlan(plan, dryRun) {
   for (const item of plan.plans) {
     lines.push(item.action.padEnd(14) + " " + item.rel + (item.note ? "  (" + item.note + ")" : ""));
   }
-  const isCppStack = info.stack.kind === "drogon";
+  const caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
   const deps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
-  if (!isCppStack && !deps["guard-ai"]) {
+  if (caps.js && !deps["guard-ai"]) {
     const installCmd =
       info.packageManager === "pnpm"
         ? "pnpm add -D guard-ai"

@@ -61,7 +61,7 @@ export function detectLinter(root, pkg) {
   return { kinds, flat, legacy, oxlint: ox, biome, eslintInstalled: Boolean(deps.eslint) };
 }
 
-function dirHasCode(dir) {
+function dirHasMatch(dir, fileRe, skipDir = () => false) {
   if (!exists(dir) || !fs.statSync(dir).isDirectory()) return false;
   const stack = [dir];
   while (stack.length) {
@@ -69,11 +69,38 @@ function dirHasCode(dir) {
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       if (ent.name === "node_modules" || ent.name.startsWith(".")) continue;
       const p = path.join(cur, ent.name);
-      if (ent.isDirectory()) stack.push(p);
-      else if (/\.[cm]?[jt]sx?$/.test(ent.name)) return true;
+      if (ent.isDirectory()) {
+        if (!skipDir(ent.name)) stack.push(p);
+        continue;
+      }
+      if (fileRe.test(ent.name)) return true;
     }
   }
   return false;
+}
+
+function dirHasCode(dir) {
+  return dirHasMatch(dir, /\.[cm]?[jt]sx?$/);
+}
+
+function hasJsSources(root) {
+  return ["src", "app", "frontend", "web", "ui", "client"].some((rel) => dirHasCode(path.join(root, rel)));
+}
+
+function hasCppSources(root) {
+  return dirHasMatch(root, /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i, (name) =>
+    ["build", "models", "views", "third_party", "node_modules"].includes(name),
+  );
+}
+
+export function detectCapabilities(root, pkg, stack) {
+  const js =
+    stack.kind !== "drogon" ||
+    Boolean(stack.react || stack.vite || stack.typescript) ||
+    hasJsSources(root) ||
+    exists(path.join(root, "eslint.config.guardrails.mjs"));
+  const cpp = Boolean(stack.drogon || stack.kind === "drogon" || hasCppSources(root));
+  return { js, cpp };
 }
 
 const ELECTRON_CANDIDATES = {
@@ -177,6 +204,7 @@ export function detect(root, overrideStack = null) {
     linter: detectLinter(root, pkg),
     dirs: detectUiDirs(root, stack.kind),
     stack,
+    capabilities: detectCapabilities(root, pkg, stack),
     pkg,
   };
 }

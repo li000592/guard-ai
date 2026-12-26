@@ -14,6 +14,7 @@ import {
   saveBaseline,
 } from "./baseline.mjs";
 import { runIntegrity } from "./integrity.mjs";
+import { runDrogonLint } from "./drogon-lint.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 
 const require = createRequire(import.meta.url);
@@ -177,14 +178,20 @@ export function runDoctor(root, userConfig = undefined) {
     add(missing.length ? "FAIL" : "PASS", "Copilot prompts", missing.length ? "missing " + missing.join(", ") : "6 workflows");
   }
 
-  add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
-  const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
-  if (!exists(eslintCfgPath)) {
-    add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
-  } else if (!fs.readFileSync(eslintCfgPath, "utf8").includes("guard-ai/eslint-plugin")) {
-    add("FAIL", "ESLint config", "eslint.config.guardrails.mjs must import guard-ai/eslint-plugin — re-run gai init");
-  } else {
-    add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
+  const caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
+  if (caps.js) {
+    add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
+    const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
+    if (!exists(eslintCfgPath)) {
+      add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
+    } else if (!fs.readFileSync(eslintCfgPath, "utf8").includes("guard-ai/eslint-plugin")) {
+      add("FAIL", "ESLint config", "eslint.config.guardrails.mjs must import guard-ai/eslint-plugin — re-run gai init");
+    } else {
+      add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
+    }
+  }
+  if (caps.cpp) {
+    add(exists(path.join(root, ".clang-tidy")) ? "PASS" : "WARN", "clang-tidy config", exists(path.join(root, ".clang-tidy")) ? ".clang-tidy" : "missing — re-run gai init");
   }
   add(exists(path.join(root, "scripts/verify.mjs")) ? "PASS" : "FAIL", "scripts/verify.mjs", "present");
   if (!exists(path.join(root, "docs/feature-map.md"))) {
@@ -297,19 +304,34 @@ export async function runLint(root) {
     if (lint.status !== 0) code = 1;
   }
 
-  if (!exists(lintConfig)) {
-    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
-    return { text: parts.join("\n"), exitCode: 1 };
-  }
-
   const loaded = readConfigSync(root);
   const cfg = loaded.config ?? {};
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
   if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  const caps = info.capabilities ?? { js: true, cpp: false };
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
   const strict = Boolean(cfg.strict);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
+
+  if (caps.cpp) {
+    const cppRes = runDrogonLint(root);
+    parts.push(cppRes.text);
+    if (cppRes.exitCode !== 0) code = 1;
+  }
+
+  if (!caps.js) {
+    if (!caps.cpp) {
+      parts.push("FAIL  no JS/TS or C++ lint surface detected");
+      return { text: parts.join("\n"), exitCode: 1 };
+    }
+    return { text: parts.join("\n"), exitCode: code };
+  }
+
+  if (!exists(lintConfig)) {
+    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
+    return { text: parts.join("\n"), exitCode: 1 };
+  }
 
   let ESLint;
   try {

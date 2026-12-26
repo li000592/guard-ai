@@ -26,7 +26,7 @@ Most "AI rules" are giant markdown files that drift out of date and get ignored.
 | **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) and `explanatoryComments` |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
 | **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `.clang-tidy` baseline included (`src/templates/clang-tidy.yaml`), `-Werror`, UCI single-writer |
-| **Drogon Web Server** | 🔜 Next | Async handler safety, auth-guard checks, config/secret hygiene, REST/WS smoke checks |
+| **Drogon Web Server** | ✅ Phase 1 | Lexical `gai lint` for NOLINT, DrogonTest integrity, and FastDbClient/sync API checks |
 | **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
 ---
