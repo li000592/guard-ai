@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { detect, exists, readJson } from "./detect.mjs";
+import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
 import { SKILLS } from "./prompts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -214,6 +215,9 @@ ${setup}      - uses: actions/setup-node@v4
 }
 
 export function parseTools(value) {
+  if (Array.isArray(value)) {
+    return parseTools(value.join(","));
+  }
   const raw = (value ?? "cursor,claude,copilot")
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -406,15 +410,52 @@ function planPackageScripts(plans, root, pm) {
   });
 }
 
-export function buildPlan(root, options) {
-  const info = detect(root, options.stack ?? null);
+export function buildPlan(root, options = {}) {
+  const loaded = options.userConfig
+    ? { file: findConfigFile(root), config: options.userConfig }
+    : readConfigSync(root);
+  const cfg = loaded.config ?? {};
   const manifestPath = path.join(root, ".guardrails", "manifest.json");
   const manifest = readJson(manifestPath) ?? { files: {}, strictReact: false };
-  const strictReact = Boolean(options.strictReact || manifest.strictReact);
-  const burnIn = options.burnIn !== undefined ? Boolean(options.burnIn) : (manifest.burnIn ?? true);
-  const tools = options.tools;
+
+  const stackOverride = options.stack ?? cfg.stack ?? manifest.stack ?? null;
+  const info = detect(root, stackOverride);
+  if (cfg.dirs && typeof cfg.dirs === "object") {
+    info.dirs = { ...info.dirs, ...cfg.dirs };
+  }
+
+  const strictReact =
+    options.strictReact !== undefined
+      ? Boolean(options.strictReact)
+      : cfg.strictReact !== undefined
+        ? Boolean(cfg.strictReact)
+        : Boolean(manifest.strictReact);
+  const burnIn =
+    options.burnIn !== undefined
+      ? Boolean(options.burnIn)
+      : cfg.burnIn !== undefined
+        ? Boolean(cfg.burnIn)
+        : (manifest.burnIn ?? true);
+  const tools = parseTools(options.tools ?? cfg.tools ?? manifest.tools);
   const force = Boolean(options.force);
   const plans = [];
+
+  const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
+  const configRel = loaded.file ?? "guardrails.config.mjs";
+  const renderedConfig = renderConfigSource({
+    stack: info.stack.kind,
+    tools,
+    burnIn,
+    strictReact,
+    devCmd,
+  });
+  if (!exists(path.join(root, configRel))) {
+    plans.push({ rel: configRel, action: "create", contents: renderedConfig, kind: "config" });
+  } else if (force && readText(path.join(root, configRel)) !== renderedConfig) {
+    plans.push({ rel: configRel, action: "overwrite", contents: renderedConfig, kind: "config" });
+  } else {
+    plans.push({ rel: configRel, action: "unchanged", contents: readText(path.join(root, configRel)), kind: "config" });
+  }
 
   planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact), manifest, force);
   planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
@@ -481,7 +522,7 @@ function applyPlan(root, plan, strictReact, tools) {
       const end = item.contents.indexOf(END);
       const block = start >= 0 && end > start ? item.contents.slice(start, end + END.length) : item.contents;
       manifest.files[item.rel] = { hash: sha(block), kind: "block" };
-    } else if (!["scripts", "integration", "gitignore"].includes(item.kind)) {
+    } else if (!["scripts", "integration", "gitignore", "config"].includes(item.kind)) {
       manifest.files[item.rel] = { hash: sha(item.contents), kind: item.kind ?? "managed" };
     }
   }

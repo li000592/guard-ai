@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { parseTools, runInit } from "../src/init.mjs";
+import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
@@ -36,10 +37,10 @@ function parseArgs(argv) {
     return { help: true };
   }
   if (!args.length) {
-    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: false, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
+    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, yes: false, dryRun: false, strictReact: false, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const opts = { cmd, dir: ".", mode: null, yes: false, dryRun: false, strictReact: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -115,14 +116,15 @@ async function main() {
       strictReact = wiz.strictReact;
       burnIn = wiz.burnIn;
     }
-    const tools = parseTools(toolsRaw);
+    const { config: userConfig } = await loadUserConfig(root);
     const { text, plan } = runInit(root, {
       dryRun: opts.dryRun,
       strictReact,
       burnIn,
       force: opts.force,
-      tools,
+      tools: toolsRaw ? parseTools(toolsRaw) : undefined,
       stack,
+      userConfig,
     });
     console.log(text);
     if (!opts.dryRun) {
@@ -133,21 +135,33 @@ async function main() {
       );
     }
   } else if (opts.cmd === "doctor") {
-    const res = runDoctor(root);
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = runDoctor(root, userConfig);
     console.log(res.text);
-    appendAutoLog(root, { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn });
+    appendAutoLog(
+      root,
+      { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
+      isBurnInEnabled(root, userConfig),
+    );
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
+    const { config: userConfig } = await loadUserConfig(root);
     const res = runCheck(root);
     console.log(res.text);
-    appendAutoLog(root, { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs });
+    appendAutoLog(
+      root,
+      { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs },
+      isBurnInEnabled(root, userConfig),
+    );
     process.exit(res.exitCode);
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "on" || opts.mode === "off") {
       const next = setBurnIn(root, opts.mode === "on");
-      console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, ".guardrails", "manifest.json")})`);
+      const target = findConfigFile(root) ?? path.join(".guardrails", "manifest.json");
+      console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, target)})`);
     } else {
-      console.log(`burn-in mode: ${isBurnInEnabled(root) ? "ON" : "OFF"}`);
+      const { config: userConfig } = await loadUserConfig(root);
+      console.log(`burn-in mode: ${isBurnInEnabled(root, userConfig) ? "ON" : "OFF"}`);
     }
   } else if (opts.cmd === "log") {
     if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");

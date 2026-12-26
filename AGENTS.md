@@ -3,6 +3,8 @@
 This repository is the **AI-first guardrails CLI** (`guardrails-for-ai`) that scaffolds rules, background rationale, workflows, ESLint rules, and verification harnesses into UI repositories (Tauri, Web/React/Vite, Electron).
 
 ## Where the Generated Instructions Live
+- `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardrailsConfig` types
+- `src/config.mjs` — Vite-style `guardrails.config.mjs` loader, renderer, and `burnIn` updater
 - `src/agents-template.md` — compact hard rules installed as `AGENTS.md` in target repos
 - `src/background-template.md` — inverse-pyramid model, verification skill guide, anti-prose rationale, and case studies (installed as `.guardrails/BACKGROUND.md`)
 - `src/prompts.mjs` — 6 reusable workflow prompts (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`)

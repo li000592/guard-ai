@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readConfigSync, updateConfigBurnIn } from "./config.mjs";
 
 const MANIFEST_REL = path.join(".guardrails", "manifest.json");
 const LOG_REL = path.join(".guardrails", "log.jsonl");
@@ -8,7 +9,14 @@ export function logFilePath(root) {
   return path.join(root, LOG_REL);
 }
 
-export function isBurnInEnabled(root) {
+export function isBurnInEnabled(root, userConfig = undefined) {
+  if (userConfig && typeof userConfig.burnIn === "boolean") {
+    return userConfig.burnIn;
+  }
+  const { config } = readConfigSync(root);
+  if (typeof config.burnIn === "boolean") {
+    return config.burnIn;
+  }
   try {
     const raw = fs.readFileSync(path.join(root, MANIFEST_REL), "utf8");
     const manifest = JSON.parse(raw);
@@ -19,6 +27,7 @@ export function isBurnInEnabled(root) {
 }
 
 export function setBurnIn(root, enabled) {
+  updateConfigBurnIn(root, enabled);
   const file = path.join(root, MANIFEST_REL);
   let manifest = { version: 1, files: {} };
   if (fs.existsSync(file)) {

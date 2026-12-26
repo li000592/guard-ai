@@ -97,10 +97,34 @@ node /path/to/guardrails-for-ai/bin/ui-guardrails.mjs report .
 
 ---
 
+## ⚙️ Configuration (`guardrails.config.mjs`)
+
+`init` generates a Vite-style `guardrails.config.mjs` at your project root so both humans and AI have a single declarative config file (with full IDE autocomplete via `GuardrailsConfig` / `defineConfig`):
+
+```js
+// Works with zero local dependency via JSDoc, or `import { defineConfig } from "guardrails-for-ai"`
+/** @type {import("guardrails-for-ai").GuardrailsConfig} */
+export default {
+  stack: "tauri", // "tauri" | "web" | "electron"
+  tools: ["cursor", "claude", "copilot"],
+  burnIn: true,
+  strictReact: false,
+  verify: {
+    cmd: "pnpm dev",
+    url: "http://127.0.0.1:5173",
+  },
+};
+```
+
+Edit `guardrails.config.mjs` and re-run `guardrails-for-ai init . --yes` (or toggle `burn-in . on|off`, which updates `guardrails.config.mjs` directly). Precedence: **CLI flags > `guardrails.config.mjs` > `.guardrails/manifest.json` > auto-detect**.
+
+---
+
 ## 📦 What Gets Installed
 
 | Path | Purpose |
 | --- | --- |
+| `guardrails.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `verify`) |
 | `AGENTS.md` | Compact hard rules + **Enforcement Matrix** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & case studies |
 | `.guardrails/eslint-plugin-ui-guardrails.mjs` | ESLint rules (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |

@@ -1,0 +1,120 @@
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const CONFIG_FILES = ["guardrails.config.mjs", "guardrails.config.js"];
+
+export function findConfigFile(root) {
+  for (const name of CONFIG_FILES) {
+    if (fs.existsSync(path.join(root, name))) return name;
+  }
+  return null;
+}
+
+function normalizeLoadedConfig(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const cfg = {};
+  if (typeof raw.stack === "string") cfg.stack = raw.stack;
+  if (Array.isArray(raw.tools)) cfg.tools = raw.tools.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+  else if (typeof raw.tools === "string") {
+    cfg.tools = raw.tools.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+  }
+  if (typeof raw.burnIn === "boolean") cfg.burnIn = raw.burnIn;
+  if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
+  if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
+  if (raw.verify && typeof raw.verify === "object") {
+    cfg.verify = {};
+    if (typeof raw.verify.cmd === "string") cfg.verify.cmd = raw.verify.cmd;
+    if (typeof raw.verify.url === "string") cfg.verify.url = raw.verify.url;
+  }
+  return cfg;
+}
+
+/**
+ * Loads `guardrails.config.mjs` / `guardrails.config.js` via native ESM dynamic import
+ * (cache-busted by mtime so edits reflect immediately in tests and CLI runs).
+ */
+export async function loadUserConfig(root) {
+  const rel = findConfigFile(root);
+  if (!rel) return { file: null, config: {} };
+  const abs = path.join(root, rel);
+  const stat = fs.statSync(abs);
+  const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}`;
+  const mod = await import(url);
+  return { file: rel, config: normalizeLoadedConfig(mod.default ?? mod) };
+}
+
+/**
+ * Zero-dependency synchronous reader for standard declarative `guardrails.config.mjs`
+ * (supports `export default { ... }` and `export default defineConfig({ ... })`).
+ */
+export function readConfigSync(root) {
+  const rel = findConfigFile(root);
+  if (!rel) return { file: null, config: {} };
+  const text = fs.readFileSync(path.join(root, rel), "utf8");
+  const cfg = {};
+
+  const stackM = text.match(/["']?stack["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
+  if (stackM) cfg.stack = stackM[1].toLowerCase();
+
+  const burnM = text.match(/["']?burnIn["']?\s*:\s*(true|false)\b/);
+  if (burnM) cfg.burnIn = burnM[1] === "true";
+
+  const strictM = text.match(/["']?strictReact["']?\s*:\s*(true|false)\b/);
+  if (strictM) cfg.strictReact = strictM[1] === "true";
+
+  const toolsM = text.match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
+  if (toolsM) {
+    cfg.tools = [...toolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
+  }
+
+  const verifyBlock = text.match(/["']?verify["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (verifyBlock) {
+    const cmdM = verifyBlock[1].match(/["']?cmd["']?\s*:\s*["']([^"']+)["']/);
+    const urlM = verifyBlock[1].match(/["']?url["']?\s*:\s*["']([^"']+)["']/);
+    if (cmdM || urlM) {
+      cfg.verify = {};
+      if (cmdM) cfg.verify.cmd = cmdM[1];
+      if (urlM) cfg.verify.url = urlM[1];
+    }
+  }
+
+  return { file: rel, config: cfg };
+}
+
+export function renderConfigSource({ stack, tools, burnIn, strictReact, devCmd }) {
+  const toolsJson = JSON.stringify(tools);
+  return `/** @type {import("guardrails-for-ai").GuardrailsConfig} */
+export default {
+  stack: ${JSON.stringify(stack)},
+  tools: ${toolsJson},
+  burnIn: ${Boolean(burnIn)},
+  strictReact: ${Boolean(strictReact)},
+  verify: {
+    cmd: ${JSON.stringify(devCmd || "pnpm dev")},
+    url: "http://127.0.0.1:5173",
+  },
+};
+`;
+}
+
+export function updateConfigBurnIn(root, enabled) {
+  const rel = findConfigFile(root);
+  if (!rel) return false;
+  const abs = path.join(root, rel);
+  const text = fs.readFileSync(abs, "utf8");
+  if (/["']?burnIn["']?\s*:\s*(?:true|false)\b/.test(text)) {
+    const next = text.replace(/(["']?burnIn["']?\s*:\s*)(?:true|false)\b/, `$1${Boolean(enabled)}`);
+    fs.writeFileSync(abs, next);
+    return true;
+  }
+  if (/export\s+default\s+(?:defineConfig\s*\(\s*)?\{/.test(text)) {
+    const next = text.replace(
+      /(export\s+default\s+(?:defineConfig\s*\(\s*)?\{)/,
+      `$1\n  burnIn: ${Boolean(enabled)},`,
+    );
+    fs.writeFileSync(abs, next);
+    return true;
+  }
+  return false;
+}

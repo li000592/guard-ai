@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { detect, exists, readJson } from "./detect.mjs";
+import { findConfigFile, readConfigSync } from "./config.mjs";
+import { isBurnInEnabled } from "./telemetry.mjs";
 
 function line(status, label, detail) {
   return status.padEnd(4) + "  " + label + (detail ? " — " + detail : "");
@@ -51,11 +53,16 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
   return stale;
 }
 
-export function runDoctor(root) {
+export function runDoctor(root, userConfig = undefined) {
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, manifest?.stack ?? null);
+  const cfgFile = findConfigFile(root);
+  const cfg = userConfig ?? readConfigSync(root).config ?? {};
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
   const rows = [];
   const add = (status, label, detail) => rows.push({ status, label, detail });
+
+  if (cfgFile) add("PASS", "config", cfgFile);
+  else add("WARN", "config", "guardrails.config.mjs not found (using manifest/defaults)");
 
   if (has(root, "AGENTS.md", "ui-guardrails:start")) add("PASS", "AGENTS.md", "hard rules present");
   else if (exists(path.join(root, "AGENTS.md"))) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
@@ -64,7 +71,7 @@ export function runDoctor(root) {
   if (exists(path.join(root, ".guardrails/BACKGROUND.md"))) add("PASS", "BACKGROUND.md", ".guardrails/BACKGROUND.md");
   else add("FAIL", "BACKGROUND.md", "missing");
 
-  const tools = manifest?.tools ?? ["cursor", "claude", "copilot"];
+  const tools = cfg.tools ?? manifest?.tools ?? ["cursor", "claude", "copilot"];
   const skillIds = ["no-prose", "no-comments", "create-verification-skill", "shift-left", "intent-compete", "statechart"];
   if (tools.includes("cursor")) {
     const missing = skillIds.filter((id) => !exists(path.join(root, ".cursor/skills", id, "SKILL.md")));
@@ -100,10 +107,11 @@ export function runDoctor(root) {
     add("PASS", "doc path refs", "all referenced files exist");
   }
 
+  const burnOn = isBurnInEnabled(root, cfg);
   add(
     "PASS",
     "burn-in",
-    manifest?.burnIn === false ? "off (enable via: guardrails-for-ai burn-in . on)" : "on (.guardrails/log.jsonl)",
+    !burnOn ? "off (enable via: guardrails-for-ai burn-in . on)" : "on (.guardrails/log.jsonl)",
   );
 
   add(

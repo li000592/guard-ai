@@ -56,9 +56,24 @@ function doctor() {
   process.exit(fail ? 1 : 0);
 }
 
+function readVerifyConfig() {
+  for (const name of ["guardrails.config.mjs", "guardrails.config.js"]) {
+    const p = path.join(ROOT, name);
+    if (!fs.existsSync(p)) continue;
+    const text = fs.readFileSync(p, "utf8");
+    const block = text.match(/\bverify\s*:\s*\{([\s\S]*?)\}/);
+    if (!block) return {};
+    const cmdM = block[1].match(/\bcmd\s*:\s*["']([^"']+)["']/);
+    const urlM = block[1].match(/\burl\s*:\s*["']([^"']+)["']/);
+    return { cmd: cmdM?.[1], url: urlM?.[1] };
+  }
+  return {};
+}
+
 function launch() {
-  const url = process.env.VERIFY_URL || "http://127.0.0.1:5173";
-  const devCmd = process.env.VERIFY_CMD || "pnpm dev";
+  const cfg = readVerifyConfig();
+  const url = process.env.VERIFY_URL || cfg.url || "http://127.0.0.1:5173";
+  const devCmd = process.env.VERIFY_CMD || cfg.cmd || "pnpm dev";
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const logFd = fs.openSync(LOG_FILE, "a");
   const child = spawn(devCmd, {
