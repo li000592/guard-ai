@@ -262,7 +262,7 @@ diff --git a/services/uci.cpp b/services/uci.cpp
   const kinds = findings.map((f) => `${f.severity}:${f.kind}`);
   assert.ok(kinds.includes("FAIL:skipped-or-focused-test"));
   assert.ok(kinds.includes("FAIL:lowered-coverage"));
-  assert.equal(findings.filter((f) => f.kind === "bare-suppression").length, 2);
+  assert.equal(findings.filter((f) => f.kind === "bare-suppression").length, 1);
   assert.ok(kinds.includes("WARN:weakened-assertions"));
 
   assert.deepEqual(analyzeDiffIntegrity(""), []);

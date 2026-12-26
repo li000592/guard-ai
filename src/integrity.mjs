@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { isCppPath, scanCppNolint } from "./cpp-scan.mjs";
 
 const TEST_FILE_RE =
-  /(?:^|\/)(?:__tests__|tests?|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/;
+  /(?:^|\/)(?:__tests__|tests?|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.(?:py|cc|cpp|cxx)$|_test\.(?:py|go|rs|cc|cpp|cxx)$|Test\.(?:cc|cpp|cxx)$/;
 
 const COVERAGE_FILE_RE =
   /(?:vite|vitest|jest)\.config\.[cm]?[jt]s$|\.nycrc(?:\.json)?$|pyproject\.toml$/;
@@ -12,7 +15,7 @@ const SKIP_TEST_RE =
 const ASSERT_RE = /\b(?:expect\s*\(|assert(?:\.[a-zA-Z_]+|\s*\(|!))/;
 
 const SUPPRESSION_RE =
-  /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore|NOLINT(?:NEXTLINE)?)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
+  /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
 
 const COVERAGE_METRIC_RE =
   /\b(lines|functions|branches|statements|perFile|fail_under)\b\s*[:=]\s*(\d+(?:\.\d+)?)/;
@@ -274,6 +277,26 @@ export function runIntegrity(root) {
   });
 
   const findings = analyzeDiffIntegrity(diff.stdout ?? "");
+  const touchedCpp = new Set();
+  for (const rawLine of String(diff.stdout ?? "").split(/\r?\n/)) {
+    if (!rawLine.startsWith("+++ ")) continue;
+    const target = rawLine.slice(4).trim();
+    if (target === "/dev/null") continue;
+    const rel = target.replace(/^b\//, "");
+    if (isCppPath(rel)) touchedCpp.add(rel);
+  }
+  for (const rel of [...touchedCpp].sort()) {
+    const abs = path.join(root, rel);
+    if (!fs.existsSync(abs)) continue;
+    for (const item of scanCppNolint(fs.readFileSync(abs, "utf8"))) {
+      findings.push({
+        severity: item.severity,
+        kind: item.kind,
+        file: rel,
+        message: `${rel}:${item.line}: ${item.message}`,
+      });
+    }
+  }
   const fail = findings.filter((f) => f.severity === "FAIL").length;
   const warn = findings.filter((f) => f.severity === "WARN").length;
   const status = fail ? "FAIL" : warn ? "WARN" : "PASS";

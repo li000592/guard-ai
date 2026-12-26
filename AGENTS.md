@@ -5,6 +5,7 @@ This repository is the **Vite+ style unified AI engineering guardrails CLI** (`g
 ## Where the Generated Instructions Live
 - `bin/guard-ai.mjs` — unified `gai` CLI (`init`, `check`, `lint`, `integrity`, `verify-deps`, `doctor`, `burn-in`, `log`, `report`)
 - `src/integrity.mjs` — `git diff` test-tampering, coverage-threshold, and cross-language bare-suppression detector
+- `src/cpp-scan.mjs` — C++ lexer and shared `scanCppNolint` used by lint and integrity
 - `src/verify-deps.mjs` — npm registry verifier catching hallucinated (404), deprecated, or `<7d`-old packages
 - `src/index.mjs` & `src/index.d.ts` — package entry exporting `defineConfig` and TypeScript `GuardConfig` types
 - `src/config.mjs` — Vite-style `guard.config.mjs` loader, renderer, and `burnIn` updater
