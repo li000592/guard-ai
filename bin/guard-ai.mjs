@@ -24,7 +24,7 @@ const BANNER = `${bold(cyan("gai"))} ${dim(`v${VERSION} (guard-ai)`)}`;
 const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 
 Usage:
-  gai                                    Interactive setup wizard (or \`npx guard-ai\`)
+  gai                                    Interactive setup wizard (after local install: \`./node_modules/.bin/gai\`)
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
   gai check [dir]                        All-in-one check (lint + integrity + doc refs + verify --doctor)
   gai lint [dir]                         Run guardrail lint (vp lint / eslint)
@@ -167,7 +167,7 @@ async function main() {
   } else if (opts.cmd === "lint") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const res = runLint(root);
+    const res = await runLint(root);
     console.log(res.text);
     appendAutoLog(root, { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs }, isBurnInEnabled(root, userConfig));
     process.exit(res.exitCode);
@@ -207,7 +207,7 @@ async function main() {
   } else if (opts.cmd === "check") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const res = runCheck(root);
+    const res = await runCheck(root);
     console.log(res.text);
     appendAutoLog(
       root,

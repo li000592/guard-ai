@@ -82,22 +82,21 @@ const ELECTRON_CANDIDATES = {
   renderer: ["src/renderer", "electron/renderer", "app/renderer", "src/electron/renderer"],
 };
 
+const ELECTRON_FILE_CANDIDATES = {
+  main: ["electron/main.ts", "electron/main.js", "electron/main.mjs", "electron/index.ts", "electron/index.js"],
+  preload: ["electron/preload.ts", "electron/preload.js", "electron/preload.mjs", "src/preload.ts", "src/preload.js"],
+  renderer: ["src/renderer.ts", "src/renderer.tsx", "src/renderer.js"],
+};
+
 export function detectElectronDirs(root) {
   const found = { main: [], preload: [], renderer: [] };
   for (const role of Object.keys(ELECTRON_CANDIDATES)) {
     for (const rel of ELECTRON_CANDIDATES[role]) {
-      if (rel === "electron" && role === "main") {
-        const abs = path.join(root, "electron");
-        if (
-          dirHasCode(abs) &&
-          !exists(path.join(abs, "main")) &&
-          (exists(path.join(abs, "index.ts")) || exists(path.join(abs, "index.js")) || exists(path.join(abs, "main.ts")))
-        ) {
-          found.main.push("electron");
-        }
-        continue;
-      }
+      if (rel === "electron" && role === "main") continue;
       if (dirHasCode(path.join(root, rel))) found[role].push(rel);
+    }
+    for (const rel of ELECTRON_FILE_CANDIDATES[role]) {
+      if (exists(path.join(root, rel))) found[role].push(rel);
     }
   }
   const assumed = [];

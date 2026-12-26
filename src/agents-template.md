@@ -89,7 +89,7 @@ Wait for user approval before adding a new lint/test/script.
 
 ## 9. Burn-In Mode (Default Recommended)
 While calibrating guardrails on a repo, log real outcomes to `.guardrails/log.jsonl` (gitignored):
-- `npx guard-ai log . --event catch|false-positive|override|skill --target <name> --msg "<summary>"` (or `gai log ...` when installed)
+- `./node_modules/.bin/gai log . --event catch|false-positive|override|skill --target <name> --msg "<summary>"`
 - Review periodically with `gai report` to keep high-signal checks and prune noisy ones.
 - Toggle anytime with `gai burn-in on|off|status` (updates `guard.config.mjs`).
 
@@ -100,6 +100,6 @@ Before telling the user a task is done, verify every applicable item:
 - [ ] **Lint**: Repo linter (`vp lint`, `eslint`, `clippy`, `-Werror`) passes with zero new warnings.
 - [ ] **Tests**: Relevant unit/integration tests pass (prefer targeted runs like `vp test related` or `--changed`); bug fixes include a failing→passing test.
 - [ ] **Runtime Evidence**: Ran the real CLI / API / UI path (no internal setters) and pasted verbatim output (plus screenshot/trace for UI).
-- [ ] **Docs & Paths**: No dead file references in `AGENTS.md` / `docs/feature-map.md` (`gai doctor` or `npx guard-ai doctor .`).
+- [ ] **Docs & Paths**: No dead file references in `AGENTS.md` / `docs/feature-map.md` (`./node_modules/.bin/gai doctor`).
 - [ ] **Diff Hygiene**: No unrequested markdown docs, no stray secrets/keys, no workaround comments or bare suppressions (`git diff`).
 - [ ] **Shift-Left**: If corrected by the user, proposed a higher-level check (types/lint/test/script) and logged the outcome in `.guardrails/log.jsonl`.

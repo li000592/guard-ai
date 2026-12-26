@@ -1,6 +1,6 @@
 {
   "name": "guard-ai",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Vite-Plus style unified AI engineering guardrails CLI (gai): defineConfig, ESLint/oxlint/clang-tidy rules, runtime verification, and burn-in telemetry.",
   "type": "module",
   "main": "./src/index.mjs",
@@ -9,7 +9,9 @@
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
-    }
+    },
+    "./eslint-plugin": "./src/eslint-plugin.mjs",
+    "./package.json": "./package.json"
   },
   "bin": {
     "guard-ai": "bin/guard-ai.mjs",

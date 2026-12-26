@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { detect, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
+import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -89,54 +90,11 @@ export function renderAgents(info, strictReact) {
 }
 
 function eslintConfigSource(info, strictReact) {
-  const layout = {
-    main: info.dirs.main,
-    preload: info.dirs.preload,
-    renderer: info.dirs.renderer,
-  };
-  const boundary =
-    info.stack.kind === "electron"
-      ? `      "ui-guardrails/electron-boundary": ["error", layout],\n`
-      : "";
-  const effect = strictReact
-    ? `      "ui-guardrails/no-product-use-effect": ["error", { ...layout, allow: [] }],\n`
-    : "";
-
-  const needsLayout = info.stack.kind === "electron" || strictReact;
-  const layoutLine = needsLayout ? `const layout = ${JSON.stringify(layout)};\n\n` : "";
-  return `import { createRequire } from "node:module";
-import guardrails from "./.guardrails/eslint-plugin-ui-guardrails.mjs";
-
-const require = createRequire(import.meta.url);
-let tsParser;
-try {
-  tsParser = require("@typescript-eslint/parser");
-} catch {
-  tsParser = undefined;
+  return renderEslintConfigSource(info, strictReact);
 }
 
-${layoutLine}const config = [
-  {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "**/build/**", ".guardrails/**", "**/src/generated/**"],
-    languageOptions: {
-      ...(tsParser ? { parser: tsParser } : {}),
-      parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
-    },
-    plugins: { "ui-guardrails": guardrails },
-    rules: {
-      "no-empty": ["error", { allowEmptyCatch: false }],
-      "no-eval": "error",
-      "no-implied-eval": "error",
-      "ui-guardrails/no-explanatory-comments": "error",
-      "ui-guardrails/no-suppression-comments": "error",
-      "ui-guardrails/ui-layer-boundary": "error",
-${boundary}${effect}    },
-  },
-];
-
-export default config;
-`;
+function isLegacyGuardrailsEslintConfig(source) {
+  return source.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs") && source.includes("ui-guardrails");
 }
 
 function cursorRule(pm) {
@@ -203,7 +161,7 @@ function ciWorkflow(pm) {
         ? "yarn gai check"
         : pm === "bun"
           ? "bunx --no-install gai check"
-          : "npx --no-install gai check";
+          : "./node_modules/.bin/gai check";
   return `name: ui-guardrails
 on:
   push:
@@ -502,7 +460,20 @@ export function buildPlan(root, options = {}) {
   }
 
   planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
-  planWrite(plans, root, "eslint.config.guardrails.mjs", eslintConfigSource(info, strictReact), manifest, force);
+  const eslintRel = "eslint.config.guardrails.mjs";
+  const eslintAbs = path.join(root, eslintRel);
+  const eslintSource = eslintConfigSource(info, strictReact);
+  if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
+    plans.push({
+      rel: eslintRel,
+      action: "overwrite",
+      contents: eslintSource,
+      kind: "managed",
+      note: "upgraded generated config to load guard-ai/eslint-plugin",
+    });
+  } else {
+    planWrite(plans, root, eslintRel, eslintSource, manifest, force);
+  }
   planEslintIntegration(plans, root, info);
   planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
   planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
@@ -512,7 +483,7 @@ export function buildPlan(root, options = {}) {
     fs.readdirSync(workflowsDir).some((name) => {
       if (name === "ui-guardrails.yml" || !/\.(ya?ml)$/.test(name)) return false;
       const content = readText(path.join(workflowsDir, name));
-      return /\b(?:guardrails:check|gai\s+check|guard-ai\s+check)\b/.test(content);
+      return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
     });
   if (existingCiRunsGuardrails) {
     plans.push({

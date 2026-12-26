@@ -14,7 +14,7 @@ const DIRECTIVE_RES = [
   /^\s*eslint-enable\b/,
   /^\s*(?:global|globals|exported)\b/,
   /^\s*eslint-env\b/,
-  /^\s*<reference\b/,
+  /^\s*\/?\s*<reference\b/,
   /^\s*@ts-check\b/,
   /^\s*\*?\s*@type\b/,
   /^\s*@jsx(?:ImportSource|Runtime|Frag)?\b/,
@@ -53,8 +53,10 @@ function segmentsOf(p) {
 function dirMatches(filePath, dirs) {
   const norm = "/" + normalizePath(filePath).replace(/^\/+/, "");
   return dirs.some((d) => {
-    const dd = "/" + normalizePath(d).replace(/^\/+|\/+$/g, "") + "/";
-    return norm.includes(dd);
+    const clean = normalizePath(d).replace(/^\/+|\/+$/g, "");
+    if (!clean) return false;
+    if (norm === "/" + clean || norm.endsWith("/" + clean)) return true;
+    return norm.includes("/" + clean + "/");
   });
 }
 

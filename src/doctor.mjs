@@ -2,27 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { detect, exists, readJson } from "./detect.mjs";
 import { findConfigFile, readConfigSync } from "./config.mjs";
+import { buildEslintConfigObject } from "./eslint-config.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const bundledNodeModules = path.resolve(here, "..", "node_modules");
 const require = createRequire(import.meta.url);
-
-function resolveBundledEslintBin() {
-  try {
-    const pkgPath = require.resolve("eslint/package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    const rel = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.eslint;
-    if (rel) return path.resolve(path.dirname(pkgPath), rel);
-  } catch {
-    return null;
-  }
-  return null;
-}
 
 export function isFeatureMapPlaceholder(root) {
   const abs = path.join(root, "docs", "feature-map.md");
@@ -183,12 +169,15 @@ export function runDoctor(root, userConfig = undefined) {
     add(missing.length ? "FAIL" : "PASS", "Copilot prompts", missing.length ? "missing " + missing.join(", ") : "6 workflows");
   }
 
-  add(
-    exists(path.join(root, ".guardrails/eslint-plugin-ui-guardrails.mjs")) ? "PASS" : "FAIL",
-    "ESLint plugin",
-    ".guardrails/eslint-plugin-ui-guardrails.mjs",
-  );
-  add(exists(path.join(root, "eslint.config.guardrails.mjs")) ? "PASS" : "FAIL", "ESLint config", "eslint.config.guardrails.mjs");
+  add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
+  const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
+  if (!exists(eslintCfgPath)) {
+    add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
+  } else if (!fs.readFileSync(eslintCfgPath, "utf8").includes("guard-ai/eslint-plugin")) {
+    add("FAIL", "ESLint config", "eslint.config.guardrails.mjs must import guard-ai/eslint-plugin — re-run gai init");
+  } else {
+    add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
+  }
   add(exists(path.join(root, "scripts/verify.mjs")) ? "PASS" : "FAIL", "scripts/verify.mjs", "present");
   if (!exists(path.join(root, "docs/feature-map.md"))) {
     add("FAIL", "docs/feature-map.md", "missing");
@@ -216,8 +205,36 @@ export function runDoctor(root, userConfig = undefined) {
   }
 
   const scripts = info.pkg?.scripts ?? {};
+  const rp = info.packageManager === "pnpm" ? "pnpm" : info.packageManager === "yarn" ? "yarn" : info.packageManager === "bun" ? "bun run" : "npm run";
+  const legacyLint = new Set([
+    "vp lint",
+    "vp lint && gai lint",
+    "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
+  ]);
+  const legacyCheck = `${rp} guardrails:lint && ${rp} verify:doctor`;
   for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
-    add(scripts[name] ? "PASS" : "FAIL", "script " + name, scripts[name] ?? "missing");
+    if (!scripts[name]) add("FAIL", "script " + name, "missing");
+    else if (name === "guardrails:lint" && legacyLint.has(scripts[name])) {
+      add("FAIL", "script " + name, `${scripts[name]} is stale — re-run gai init to upgrade to gai lint`);
+    } else if (name === "guardrails:check" && scripts[name] === legacyCheck) {
+      add("FAIL", "script " + name, `${scripts[name]} is stale — re-run gai init to upgrade to gai check`);
+    } else add("PASS", "script " + name, scripts[name]);
+  }
+
+  const workflowsDir = path.join(root, ".github", "workflows");
+  if (exists(workflowsDir)) {
+    const workflowText = fs
+      .readdirSync(workflowsDir)
+      .filter((name) => /\.(ya?ml)$/.test(name))
+      .map((name) => fs.readFileSync(path.join(workflowsDir, name), "utf8"))
+      .join("\n");
+    const pinned =
+      workflowText.includes("node_modules/.bin/gai check") ||
+      workflowText.includes("pnpm exec gai check") ||
+      workflowText.includes("yarn gai check") ||
+      workflowText.includes("bunx --no-install gai check");
+    if (!pinned) add("FAIL", "CI guardrails check", "no workflow runs a pinned local gai check");
+    else add("PASS", "CI guardrails check", "pinned local gai check");
   }
 
   const stale = findStaleDocPaths(root);
@@ -254,7 +271,7 @@ export function runDoctor(root, userConfig = undefined) {
   return { rows, fail, warn, text, exitCode: fail ? 1 : 0 };
 }
 
-export function runLint(root) {
+export async function runLint(root) {
   const parts = [];
   let code = 0;
   const pkg = readJson(path.join(root, "package.json")) ?? {};
@@ -262,8 +279,6 @@ export function runLint(root) {
   const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
   const binExt = process.platform === "win32" ? ".cmd" : "";
   const vpBin = path.join(root, "node_modules", ".bin", "vp" + binExt);
-  const localEslintBin = path.join(root, "node_modules", ".bin", "eslint" + binExt);
-  const bundledEslintBin = resolveBundledEslintBin();
 
   if ((lintScript.includes("vp lint") || exists(vpBin)) && exists(vpBin)) {
     const vpStart = Date.now();
@@ -275,44 +290,49 @@ export function runLint(root) {
   }
 
   if (!exists(lintConfig)) {
-    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `npx guard-ai init` first.");
-    code = 1;
-  } else {
-    const useLocal = exists(localEslintBin);
-    const cmd = useLocal ? localEslintBin : bundledEslintBin ? process.execPath : null;
-    const args = useLocal
-      ? ["--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."]
-      : bundledEslintBin
-        ? [bundledEslintBin, "--no-error-on-unmatched-pattern", "-c", "eslint.config.guardrails.mjs", "."]
-        : null;
-
-    if (!cmd || !args) {
-      parts.push("FAIL  eslint not available (neither local nor bundled) — guard-ai rules did not run");
-      code = 1;
-    } else {
-      const eStart = Date.now();
-      const nodePath = [process.env.NODE_PATH, bundledNodeModules].filter(Boolean).join(path.delimiter);
-      const lint = spawnSync(cmd, args, {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, NODE_PATH: nodePath },
-      });
-      const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-      parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
-      if (out) parts.push(out);
-      if (lint.status !== 0) code = 1;
-    }
+    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
+    return { text: parts.join("\n"), exitCode: 1 };
   }
+
+  const loaded = readConfigSync(root);
+  const cfg = loaded.config ?? {};
+  const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
+
+  let ESLint;
+  try {
+    ({ ESLint } = require("eslint"));
+  } catch {
+    parts.push("FAIL  eslint not available (neither local nor bundled) — guard-ai rules did not run");
+    return { text: parts.join("\n"), exitCode: 1 };
+  }
+
+  const eStart = Date.now();
+  const guardrailsConfig = buildEslintConfigObject(info, strictReact);
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
+  });
+  const results = await eslint.lintFiles(["."]);
+  const formatter = await eslint.loadFormatter("stylish");
+  const out = formatter.format(results).trim();
+  const failed = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
+  parts.push((failed ? "FAIL" : "PASS") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
+  if (out) parts.push(out);
+  if (failed) code = 1;
 
   return { text: parts.join("\n"), exitCode: code };
 }
 
-export function runCheck(root) {
+export async function runCheck(root) {
   const start = Date.now();
   const parts = [];
   let code = 0;
 
-  const lintRes = runLint(root);
+  const lintRes = await runLint(root);
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { detect } from "../src/detect.mjs";
 import {
   analyzeDiffIntegrity,
@@ -49,7 +51,10 @@ test("init is idempotent and doctor passes", () => {
   assert.equal(runDoctor(dir).exitCode, 0);
   assert.ok(fs.existsSync(path.join(dir, ".guardrails", "BACKGROUND.md")));
   assert.ok(fs.existsSync(path.join(dir, ".agents", "skills", "shift-left", "SKILL.md")));
-  assert.ok(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes("no-product-use-effect"));
+  const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.ok(agents.includes("no-product-use-effect"));
+  assert.ok(agents.includes("./node_modules/.bin/gai doctor"));
+  assert.ok(!agents.includes("npx guard-ai"));
 
   const second = runInit(dir, { dryRun: false, strictReact: true, force: false, tools: parseTools("antigravity,cursor,claude,copilot"), stack: "tauri" });
   const changed = second.plan.plans.filter((p) => ["create", "overwrite", "merge"].includes(p.action));
@@ -65,6 +70,8 @@ test("no-explanatory-comments flags plain comments and allows URL citations", ()
         { type: "Line", value: " explain what this does", loc: { start: { line: 1 } } },
         { type: "Line", value: " workaround: https://example.com/issue/1", loc: { start: { line: 2 } } },
         { type: "Line", value: " prettier-ignore", loc: { start: { line: 3 } } },
+        { type: "Line", value: "/ <reference types=\"vite/client\" />", loc: { start: { line: 4 } } },
+        { type: "Block", value: "* @type {import(\"guard-ai\").GuardConfig} ", loc: { start: { line: 5 } } },
       ],
     },
     report: (r) => reports.push(r),
@@ -201,7 +208,7 @@ test("init skips creating ui-guardrails.yml when another workflow already runs g
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-demo" }, null, 2));
   fs.writeFileSync(
     path.join(dir, ".github", "workflows", "ci.yml"),
-    "name: CI\njobs:\n  test:\n    steps:\n      - run: pnpm guardrails:check\n",
+    "name: CI\njobs:\n  test:\n    steps:\n      - run: pnpm exec gai check\n",
   );
   const res = runInit(dir, { dryRun: false, stack: "web" });
   assert.equal(fs.existsSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml")), false);
@@ -369,7 +376,7 @@ test("no-product-use-effect blocks product UI code and allows hooks/tests/allowl
   assert.equal(runOn("/repo/src/legacy/Widget.tsx", [direct], ["src/legacy/"]).length, 0);
 });
 
-test("runLint enforces custom rules in both plain and vite-plus repos", () => {
+test("runLint enforces custom rules in both plain and vite-plus repos", async () => {
   const makeFixture = (pkgObj) => {
     const dir = makeTemp("ui-g-lint-");
     fs.mkdirSync(path.join(dir, "src"), { recursive: true });
@@ -380,17 +387,17 @@ test("runLint enforces custom rules in both plain and vite-plus repos", () => {
   };
 
   const plainDir = makeFixture({ name: "plain-fixture" });
-  const plainRes = runLint(plainDir);
+  const plainRes = await runLint(plainDir);
   assert.equal(plainRes.exitCode, 1, plainRes.text);
   assert.ok(plainRes.text.includes("no-explanatory-comments"), plainRes.text);
 
   const vpDir = makeFixture({ name: "vp-fixture", devDependencies: { "vite-plus": "1.0.0" } });
-  const vpRes = runLint(vpDir);
+  const vpRes = await runLint(vpDir);
   assert.equal(vpRes.exitCode, 1, vpRes.text);
   assert.ok(vpRes.text.includes("no-explanatory-comments"), vpRes.text);
 });
 
-test("doctor and check flag placeholder feature-map, reject fake evidence, and pass with valid PNG evidence", () => {
+test("doctor and check flag placeholder feature-map, reject fake evidence, and pass with valid PNG evidence", async () => {
   const dir = makeTemp("ui-g-doc-ready-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "index.ts"), "export const ok = 1;\n");
@@ -404,7 +411,7 @@ test("doctor and check flag placeholder feature-map, reject fake evidence, and p
   assert.ok(firstDoc.text.includes("template placeholders remain"), firstDoc.text);
   assert.ok(firstDoc.text.includes("none recorded yet"), firstDoc.text);
 
-  const firstCheck = runCheck(dir);
+  const firstCheck = await runCheck(dir);
   assert.equal(firstCheck.exitCode, 1, firstCheck.text);
   assert.ok(firstCheck.text.includes("FAIL  docs/feature-map.md"), firstCheck.text);
   assert.ok(firstCheck.text.includes("FAIL  verification evidence"), firstCheck.text);
@@ -469,9 +476,137 @@ test("doctor fails when guard-ai is not installed locally and CI uses pinned loc
   const res = runInit(dir, { dryRun: false, stack: "web" });
   assert.ok(res.text.includes("npm i -D guard-ai"), res.text);
   const wf = fs.readFileSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml"), "utf8");
-  assert.ok(wf.includes("npx --no-install gai check"), wf);
+  assert.ok(wf.includes("./node_modules/.bin/gai check"), wf);
+  assert.ok(!wf.includes("npx "), wf);
   assert.ok(!wf.includes("npx --yes"), wf);
   const doc = runDoctor(dir);
   assert.equal(doc.exitCode, 1, doc.text);
   assert.ok(doc.text.includes("FAIL  guard-ai dependency"), doc.text);
+});
+
+test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
+  const dir = makeTemp("ui-g-ci-bin-");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-bin" }, null, 2));
+  runInit(dir, { dryRun: false, stack: "web" });
+  const wf = fs.readFileSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml"), "utf8");
+  assert.ok(wf.includes("./node_modules/.bin/gai check"), wf);
+
+  const fakeDir = makeTemp("ui-g-fake-gai-");
+  const fakeGai = path.join(fakeDir, "gai");
+  fs.writeFileSync(fakeGai, "#!/bin/sh\necho fake-global-gai\nexit 0\n");
+  fs.chmodSync(fakeGai, 0o755);
+  const env = { ...process.env, PATH: fakeDir + path.delimiter + (process.env.PATH ?? "") };
+
+  const missing = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
+    cwd: dir,
+    encoding: "utf8",
+    env,
+  });
+  assert.notEqual(missing.status, 0, missing.stdout + missing.stderr);
+  assert.ok(!(missing.stdout + missing.stderr).includes("fake-global-gai"), missing.stdout + missing.stderr);
+
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", pkgRoot], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.equal(install.status, 0, install.stdout + install.stderr);
+  const present = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
+    cwd: dir,
+    encoding: "utf8",
+    env,
+  });
+  const out = present.stdout + present.stderr;
+  assert.equal(present.status, 1, out);
+  assert.ok(out.includes("gai v"), out);
+  assert.ok(!out.includes("fake-global-gai"), out);
+});
+
+test("lint uses the installed package plugin and ignores Tauri build output", async () => {
+  const dir = makeTemp("ui-g-pkg-plugin-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "src-tauri", "target", "release"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src-tauri", "tauri.conf.json"), "{}");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "tauri-lint", devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
+  fs.writeFileSync(path.join(dir, "src", "ok.ts"), "export const x = 1;\n");
+  runInit(dir, { dryRun: false, stack: "tauri" });
+  fs.writeFileSync(path.join(dir, ".guardrails", "eslint-plugin-ui-guardrails.mjs"), "export default { meta: { name: 'stub' }, rules: {} };\n");
+  fs.writeFileSync(path.join(dir, "src", "bad.ts"), "// leftover comment\nexport const y = 1;\n");
+  fs.writeFileSync(path.join(dir, "src-tauri", "target", "release", "codegen.js"), "\u0000\u0001not-js");
+  const lint = await runLint(dir);
+  assert.equal(lint.exitCode, 1, lint.text);
+  assert.ok(lint.text.includes("no-explanatory-comments"), lint.text);
+  assert.ok(!lint.text.includes("codegen.js"), lint.text);
+
+  fs.writeFileSync(path.join(dir, "src", "bad.ts"), "export const y = 1;\n");
+  const clean = await runLint(dir);
+  assert.equal(clean.exitCode, 0, clean.text);
+});
+
+test("detects Electron file layout and flags preload boundary breaks", async () => {
+  const dir = makeTemp("ui-g-elec-files-");
+  fs.mkdirSync(path.join(dir, "electron"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "src", "renderer"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "elec-files", devDependencies: { electron: "35.0.0", "guard-ai": "0.2.0" } }, null, 2),
+  );
+  fs.writeFileSync(path.join(dir, "electron", "main.ts"), "export const main = 1;\n");
+  fs.writeFileSync(path.join(dir, "electron", "preload.ts"), "export const preload = 1;\n");
+  fs.writeFileSync(path.join(dir, "src", "renderer", "App.tsx"), "export const ui = 1;\n");
+  const info = detect(dir);
+  assert.equal(info.stack.kind, "electron");
+  assert.ok(info.dirs.main.includes("electron/main.ts"), JSON.stringify(info.dirs));
+  assert.ok(info.dirs.preload.includes("electron/preload.ts"), JSON.stringify(info.dirs));
+  assert.ok(info.dirs.renderer.includes("src/renderer"), JSON.stringify(info.dirs));
+
+  runInit(dir, { dryRun: false });
+  fs.writeFileSync(
+    path.join(dir, "electron", "preload.ts"),
+    "import { App } from '../src/renderer/App';\nexport const preload = App;\n",
+  );
+  const bad = await runLint(dir);
+  assert.equal(bad.exitCode, 1, bad.text);
+  assert.ok(bad.text.includes("electron-boundary"), bad.text);
+  assert.ok(bad.text.includes("Preload imports"), bad.text);
+
+  fs.writeFileSync(path.join(dir, "electron", "preload.ts"), "export const preload = 1;\n");
+  const good = await runLint(dir);
+  assert.equal(good.exitCode, 0, good.text);
+});
+
+test("doctor fails on stale guardrails scripts and CI without pinned gai check", () => {
+  const dir = makeTemp("ui-g-stale-cli-");
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "stale-cli", devDependencies: { "guard-ai": "0.2.0", "vite-plus": "1.0.0" } }, null, 2),
+  );
+  runInit(dir, { dryRun: false, stack: "web" });
+  const pkgPath = path.join(dir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  pkg.scripts["guardrails:lint"] = "vp lint";
+  pkg.scripts["guardrails:check"] = "npm run guardrails:lint && npm run verify:doctor";
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+  fs.writeFileSync(
+    path.join(dir, ".github", "workflows", "ui-guardrails.yml"),
+    "name: ui-guardrails\njobs:\n  guardrails:\n    steps:\n      - run: npm run guardrails:check\n",
+  );
+  const doc = runDoctor(dir);
+  assert.equal(doc.exitCode, 1, doc.text);
+  assert.ok(doc.text.includes("stale"), doc.text);
+  assert.ok(doc.text.includes("FAIL  CI guardrails check"), doc.text);
+});
+
+test("init upgrades a legacy copied-plugin eslint config", () => {
+  const dir = makeTemp("ui-g-eslint-upgrade-");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "eslint-upgrade" }, null, 2));
+  runInit(dir, { dryRun: false, stack: "web" });
+  fs.writeFileSync(
+    path.join(dir, "eslint.config.guardrails.mjs"),
+    'import guardrails from "./.guardrails/eslint-plugin-ui-guardrails.mjs";\nexport default [{ plugins: { "ui-guardrails": guardrails } }];\n',
+  );
+  runInit(dir, { dryRun: false, stack: "web" });
+  const cfg = fs.readFileSync(path.join(dir, "eslint.config.guardrails.mjs"), "utf8");
+  assert.ok(cfg.includes('from "guard-ai/eslint-plugin"'), cfg);
+  assert.ok(!cfg.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs"), cfg);
 });
