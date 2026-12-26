@@ -500,6 +500,65 @@ test("ui formatter styles TTY output with emoji/ANSI and stays plain when disabl
   assert.ok(formatBanner("0.2.2", createStyler(true)).includes("🛡️"));
 });
 
+test("banlist rules catch dangerous patterns and allow clean code", () => {
+  const run = (ruleName, handlers) => {
+    const reports = [];
+    const visitor = plugin.rules[ruleName].create({
+      filename: "/repo/src/App.tsx",
+      report: (r) => reports.push(r),
+    });
+    handlers(visitor);
+    return reports;
+  };
+
+  assert.equal(run("no-danger", (v) => v.JSXAttribute({ name: { type: "JSXIdentifier", name: "dangerouslySetInnerHTML" } })).length, 1);
+  assert.equal(run("no-danger", (v) => v.JSXAttribute({ name: { type: "JSXIdentifier", name: "className" } })).length, 0);
+
+  assert.equal(
+    run("no-math-random", (v) =>
+      v.CallExpression({ callee: { type: "MemberExpression", computed: false, object: { type: "Identifier", name: "Math" }, property: { type: "Identifier", name: "random" } } }),
+    ).length,
+    1,
+  );
+  assert.equal(
+    run("no-unsafe-type-escape", (v) => {
+      v.TSAnyKeyword({});
+      v.TSNonNullExpression({});
+      v.TSAsExpression({ expression: { type: "TSAsExpression", typeAnnotation: { type: "TSUnknownKeyword" } } });
+    }).length,
+    3,
+  );
+  assert.equal(
+    run("no-sync-ipc-and-exec", (v) => {
+      v.CallExpression({ callee: { type: "MemberExpression", computed: false, object: { type: "Identifier", name: "ipcRenderer" }, property: { type: "Identifier", name: "sendSync" } } });
+      v.ImportDeclaration({ source: { value: "node:child_process" }, specifiers: [{ type: "ImportSpecifier", imported: { name: "exec" } }] });
+    }).length,
+    2,
+  );
+  assert.equal(run("no-raw-timers", (v) => v.CallExpression({ callee: { type: "Identifier", name: "setTimeout" } })).length, 1);
+  assert.equal(
+    run("no-raw-json-parse", (v) =>
+      v.CallExpression({ callee: { type: "MemberExpression", computed: false, object: { type: "Identifier", name: "JSON" }, property: { type: "Identifier", name: "parse" } } }),
+    ).length,
+    1,
+  );
+  assert.equal(run("no-raw-local-storage", (v) => v.Identifier({ name: "localStorage", parent: {} })).length, 1);
+  assert.equal(run("no-raw-fetch", (v) => v.CallExpression({ callee: { type: "Identifier", name: "fetch" } })).length, 1);
+  assert.equal(run("no-bare-date", (v) => v.NewExpression({ callee: { type: "Identifier", name: "Date" } })).length, 1);
+  assert.equal(
+    run("no-array-index-key", (v) =>
+      v.JSXAttribute({ name: { type: "JSXIdentifier", name: "key" }, value: { type: "JSXExpressionContainer", expression: { type: "Identifier", name: "index" } } }),
+    ).length,
+    1,
+  );
+  assert.equal(
+    run("no-array-index-key", (v) =>
+      v.JSXAttribute({ name: { type: "JSXIdentifier", name: "key" }, value: { type: "JSXExpressionContainer", expression: { type: "Identifier", name: "itemId" } } }),
+    ).length,
+    0,
+  );
+});
+
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
   const dir = makeTemp("ui-g-ci-bin-");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-bin" }, null, 2));

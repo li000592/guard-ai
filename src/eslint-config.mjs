@@ -86,6 +86,10 @@ export function buildEslintConfigObject(info, strictReact, pluginImpl = plugin) 
     "ui-guardrails/no-explanatory-comments": "error",
     "ui-guardrails/no-suppression-comments": "error",
     "ui-guardrails/ui-layer-boundary": "error",
+    "ui-guardrails/no-danger": "error",
+    "ui-guardrails/no-math-random": "error",
+    "ui-guardrails/no-unsafe-type-escape": "error",
+    "ui-guardrails/no-sync-ipc-and-exec": "error",
   };
   if (info.stack.kind === "electron") {
     rules["ui-guardrails/electron-boundary"] = ["error", layout];
@@ -143,6 +147,10 @@ ${layoutLine}const config = [
       "ui-guardrails/no-explanatory-comments": "error",
       "ui-guardrails/no-suppression-comments": "error",
       "ui-guardrails/ui-layer-boundary": "error",
+      "ui-guardrails/no-danger": "error",
+      "ui-guardrails/no-math-random": "error",
+      "ui-guardrails/no-unsafe-type-escape": "error",
+      "ui-guardrails/no-sync-ipc-and-exec": "error",
 ${boundary}${effect}    },
   },
 ];
