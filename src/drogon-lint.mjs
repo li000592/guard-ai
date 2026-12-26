@@ -5,10 +5,13 @@ import {
   isCppPath,
   isCppTestPath,
   isIgnoredCppPath,
+  pathUnderDirs,
+  resolveCppDirs,
   scanCpp,
   scanCppNolint,
   scopeStartingAt,
 } from "./cpp-scan.mjs";
+import { readConfigSync } from "./config.mjs";
 
 const ASSERT_RE =
   /\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
@@ -21,6 +24,33 @@ const NEW_TRANSACTION_RE = /\bnewTransaction\s*\(/g;
 const TEST_CTX_ARG_RE = /\b[A-Za-z_]\w*\s*\([^;]*\bTEST_CTX\b/;
 const TEST_CTX_OR_ASSERT_RE =
   /\bTEST_CTX\b|\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
+const GTEST_ASSERT_RE =
+  /\b(?:EXPECT|ASSERT)_[A-Z0-9_]+\s*\(|\b(?:FAIL|SUCCEED|ADD_FAILURE)\s*\(|\bstatic_assert\s*\(/;
+const GTEST_MACROS = ["TEST", "TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"];
+const GTEST_INCLUDE_RE = /#\s*include\s*[<"]gtest\/gtest\.h[>"]/;
+const DROGON_TEST_INCLUDE_RE = /#\s*include\s*[<"]drogon\/drogon_test\.h[>"]/;
+const DROGON_INCLUDE_RE = /#\s*include\s*[<"]drogon\/[^>"]+[>"]/;
+const GTEST_MACRO_RE = /\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(/;
+const CALL_RE = /\b([A-Za-z_]\w*)\s*\(/g;
+const CALL_SKIP = new Set([
+  "if",
+  "for",
+  "while",
+  "switch",
+  "return",
+  "sizeof",
+  "alignof",
+  "decltype",
+  "static_cast",
+  "dynamic_cast",
+  "reinterpret_cast",
+  "const_cast",
+  "TEST",
+  "TEST_F",
+  "TEST_P",
+  "TYPED_TEST",
+  "TYPED_TEST_P",
+]);
 const ASYNC_CALLEES = new Set([
   "sendRequest",
   "execSqlAsync",
@@ -482,6 +512,78 @@ function scanCoroRequires(rel, scanned, block, findings) {
   }
 }
 
+function hasHelperCall(body) {
+  CALL_RE.lastIndex = 0;
+  let match;
+  while ((match = CALL_RE.exec(body))) {
+    const name = match[1];
+    if (CALL_SKIP.has(name)) continue;
+    if (/^(?:EXPECT|ASSERT)_/.test(name)) continue;
+    return true;
+  }
+  return false;
+}
+
+function scanFrameworkBoundaries(rel, stripped, dirs, findings) {
+  const hasGtest = GTEST_INCLUDE_RE.test(stripped);
+  const hasDrogonTest = DROGON_TEST_INCLUDE_RE.test(stripped);
+  if (hasGtest && hasDrogonTest) {
+    push(
+      findings,
+      "FAIL",
+      "cpp/no-mixed-test-frameworks",
+      rel,
+      1,
+      "test file includes both gtest/gtest.h and drogon/drogon_test.h; keep GTest and DrogonTest in separate files",
+    );
+  }
+  if (pathUnderDirs(rel, dirs.unitTests) && DROGON_INCLUDE_RE.test(stripped)) {
+    push(
+      findings,
+      "FAIL",
+      "drogon/unit-test-no-drogon",
+      rel,
+      1,
+      "unit tests must not #include <drogon/...>; keep core/ tests off the Drogon event loop",
+    );
+  }
+}
+
+function scanGtestIntegrity(rel, source, scanned, findings) {
+  const { stripped, lineOf } = scanned;
+  const rawIf0 = /#\s*if\s+0\b[\s\S]*?\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(/;
+  if (rawIf0.test(source) && !GTEST_MACRO_RE.test(stripped)) {
+    push(
+      findings,
+      "FAIL",
+      "cpp/gtest-integrity",
+      rel,
+      1,
+      "GTest TEST/TEST_F/TEST_P is wrapped in #if 0; restore the test instead of compiling it out",
+    );
+  }
+
+  for (const macro of GTEST_MACROS) {
+    for (const block of extractMacroBlocks(source, scanned, macro)) {
+      const line = lineOf(block.start);
+      const body = block.strippedBody;
+      if (/^\{\s*return\s*;/.test(body)) {
+        push(findings, "FAIL", "cpp/gtest-integrity", rel, line, `${macro} returns immediately; the case never asserts`);
+      }
+      if (!GTEST_ASSERT_RE.test(body) && !hasHelperCall(body)) {
+        push(
+          findings,
+          "FAIL",
+          "cpp/gtest-integrity",
+          rel,
+          line,
+          `${macro} has 0 assertions; add EXPECT_*/ASSERT_*/SUCCEED/FAIL/ADD_FAILURE/static_assert or call a test helper`,
+        );
+      }
+    }
+  }
+}
+
 function scanTests(rel, source, scanned, findings) {
   const { stripped, lineOf } = scanned;
   const rawIf0 = /#\s*if\s+0\b[\s\S]*?\bDROGON_TEST\s*\(/;
@@ -505,23 +607,39 @@ function scanTests(rel, source, scanned, findings) {
   }
 }
 
-export function lintCppFile(rel, source) {
+export function lintCppFile(rel, source, options = {}) {
   const findings = [];
   const scanned = scanCpp(source);
+  const dirs = resolveCppDirs(options.dirs);
   for (const item of scanCppNolint(scanned)) {
     push(findings, item.severity, item.kind, rel, item.line, item.message);
   }
-  if (isCppTestPath(rel, source)) scanTests(rel, source, scanned, findings);
-  else scanSyncApis(rel, source, scanned, findings);
+  const isTest =
+    isCppTestPath(rel, source) || pathUnderDirs(rel, dirs.unitTests) || pathUnderDirs(rel, dirs.httpTests);
+  if (isTest) {
+    scanFrameworkBoundaries(rel, scanned.stripped, dirs, findings);
+    if (GTEST_INCLUDE_RE.test(scanned.stripped) || GTEST_MACRO_RE.test(scanned.stripped)) {
+      scanGtestIntegrity(rel, source, scanned, findings);
+    }
+    const hasGtest = GTEST_INCLUDE_RE.test(scanned.stripped) || GTEST_MACRO_RE.test(scanned.stripped);
+    const hasDrogonTest =
+      DROGON_TEST_INCLUDE_RE.test(scanned.stripped) ||
+      /\bDROGON_TEST\s*\(/.test(scanned.stripped) ||
+      /\bDROGON_TEST\s*\(/.test(source);
+    if (hasDrogonTest || !hasGtest) scanTests(rel, source, scanned, findings);
+  } else {
+    scanSyncApis(rel, source, scanned, findings);
+  }
   return findings;
 }
 
-export function runDrogonLint(root) {
+export function runDrogonLint(root, options = {}) {
   const start = Date.now();
   const findings = [];
+  const dirs = options.dirs ?? readConfigSync(root).config?.dirs;
   for (const file of walkCppFiles(root)) {
     const source = fs.readFileSync(file.abs, "utf8");
-    findings.push(...lintCppFile(file.rel, source));
+    findings.push(...lintCppFile(file.rel, source, { dirs }));
   }
   const fail = findings.filter((f) => f.severity === "FAIL").length;
   const warn = findings.filter((f) => f.severity === "WARN").length;

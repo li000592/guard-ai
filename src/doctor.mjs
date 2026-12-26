@@ -315,7 +315,7 @@ export async function runLint(root) {
   const explanatoryComments = Boolean(cfg.explanatoryComments);
 
   if (caps.cpp) {
-    const cppRes = runDrogonLint(root);
+    const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct });
     parts.push(cppRes.text);
     if (cppRes.exitCode !== 0) code = 1;
   }

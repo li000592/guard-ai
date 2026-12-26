@@ -14,6 +14,8 @@ import {
   verifyNpmPackages,
 } from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
+import { lintCppFile } from "../src/drogon-lint.mjs";
+import { runIntegrity } from "../src/integrity.mjs";
 import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
@@ -736,6 +738,74 @@ test("drogon init injects C++ rules once and adds the multi-product section only
   runInit(forcedOff, { dryRun: false, multiProduct: false });
   const offAgents = fs.readFileSync(path.join(forcedOff, "AGENTS.md"), "utf8");
   assert.equal(offAgents.includes("Multi-Product Hardware Isolation"), false, offAgents);
+});
+
+test("C++ test gates fail mixed frameworks, Drogon includes in unit tests, and empty or compiled-out GTest cases", () => {
+  const kinds = (findings) => findings.map((f) => `${f.severity}:${f.rule ?? f.kind}`);
+
+  const mixed = lintCppFile(
+    "tests/http/api_test.cc",
+    '#include <gtest/gtest.h>\n#include <drogon/drogon_test.h>\nDROGON_TEST(Api) { CHECK(true); }\n',
+  );
+  assert.ok(kinds(mixed).includes("FAIL:cpp/no-mixed-test-frameworks"), JSON.stringify(mixed));
+
+  const httpOk = lintCppFile(
+    "tests/http/api_test.cc",
+    '#include <drogon/drogon_test.h>\nDROGON_TEST(Api) { CHECK(true); }\n',
+  );
+  assert.equal(httpOk.some((f) => f.rule === "cpp/no-mixed-test-frameworks"), false, JSON.stringify(httpOk));
+
+  const unitDrogon = lintCppFile(
+    "tests/unit/state_test.cc",
+    '#include <gtest/gtest.h>\n#include <drogon/drogon.h>\nTEST(State, Ok) { EXPECT_TRUE(true); }\n',
+  );
+  assert.ok(kinds(unitDrogon).includes("FAIL:drogon/unit-test-no-drogon"), JSON.stringify(unitDrogon));
+
+  const unitOk = lintCppFile(
+    "tests/unit/state_test.cc",
+    '#include <gtest/gtest.h>\nTEST(State, Ok) { EXPECT_TRUE(true); }\n',
+  );
+  assert.equal(unitOk.some((f) => f.rule === "drogon/unit-test-no-drogon"), false, JSON.stringify(unitOk));
+
+  const mapped = lintCppFile(
+    "core_tests/state_test.cc",
+    '#include <gtest/gtest.h>\n#include <drogon/HttpAppFramework.h>\nTEST(State, Ok) { EXPECT_TRUE(true); }\n',
+    { dirs: { unitTests: ["core_tests"] } },
+  );
+  assert.ok(kinds(mapped).includes("FAIL:drogon/unit-test-no-drogon"), JSON.stringify(mapped));
+
+  const empty = lintCppFile("tests/unit/empty_test.cc", "#include <gtest/gtest.h>\nTEST(Empty, Case) {\n}\n");
+  assert.ok(empty.some((f) => f.rule === "cpp/gtest-integrity" && f.message.includes("0 assertions")), JSON.stringify(empty));
+
+  const helper = lintCppFile(
+    "tests/unit/empty_test.cc",
+    "#include <gtest/gtest.h>\nTEST(Helper, Case) {\n  expectValid(value);\n}\n",
+  );
+  assert.equal(helper.some((f) => f.message.includes("0 assertions")), false, JSON.stringify(helper));
+
+  const compiledOut = lintCppFile(
+    "tests/unit/hidden_test.cc",
+    "#include <gtest/gtest.h>\n#if 0\nTEST(Hidden, Case) { EXPECT_TRUE(true); }\n#endif\n",
+  );
+  assert.ok(compiledOut.some((f) => f.rule === "cpp/gtest-integrity" && f.message.includes("#if 0")), JSON.stringify(compiledOut));
+});
+
+test("integrity fails when a diff adds a DISABLED_ GTest name", () => {
+  const dir = makeTemp("ui-g-gtest-disabled-");
+  spawnSync("git", ["init"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "dev@example.com"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "dev"], { cwd: dir });
+  fs.writeFileSync(path.join(dir, "state_test.cc"), "#include <gtest/gtest.h>\nTEST(State, Works) { EXPECT_TRUE(true); }\n");
+  spawnSync("git", ["add", "state_test.cc"], { cwd: dir });
+  spawnSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+  const clean = runIntegrity(dir);
+  assert.equal(clean.exitCode, 0, clean.text);
+
+  fs.writeFileSync(path.join(dir, "state_test.cc"), "#include <gtest/gtest.h>\nTEST(State, DISABLED_Works) { EXPECT_TRUE(true); }\n");
+  const hidden = runIntegrity(dir);
+  assert.equal(hidden.exitCode, 1, hidden.text);
+  assert.ok(hidden.text.includes("DISABLED_"), hidden.text);
 });
 
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {

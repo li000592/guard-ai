@@ -12,6 +12,9 @@ const COVERAGE_FILE_RE =
 const SKIP_TEST_RE =
   /\b(?:(?:describe|it|test)\.(?:skip|only|todo|fixme)|xit|xdescribe|xtest|fit|fdescribe)\s*\(/;
 
+const GTEST_DISABLED_RE =
+  /\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*[^,\n]+,\s*DISABLED_[A-Za-z0-9_]+\s*\)/;
+
 const ASSERT_RE = /\b(?:expect\s*\(|assert(?:\.[a-zA-Z_]+|\s*\(|!))/;
 
 const SUPPRESSION_RE =
@@ -191,6 +194,15 @@ export function analyzeDiffIntegrity(diffText) {
           });
         }
       }
+    }
+
+    if (isAdd && isCppPath(currentFile) && GTEST_DISABLED_RE.test(body)) {
+      findings.push({
+        severity: "FAIL",
+        kind: "skipped-or-focused-test",
+        file: currentFile,
+        message: `${currentFile}: added DISABLED_ GTest name. Fix the underlying defect instead of disabling the test.`,
+      });
     }
 
     if (isCoverageFile(currentFile)) {

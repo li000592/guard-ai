@@ -28,7 +28,32 @@ export function isCppTestPath(file, content = "") {
   if (/(?:^|\/)(?:__tests__|tests?|e2e)\//.test(norm)) return true;
   if (/(?:^|\/)test_[^/]+\.(?:cc|cpp|cxx)$/i.test(norm)) return true;
   if (/(?:_test|Test)\.(?:cc|cpp|cxx)$/.test(norm)) return true;
-  return /#\s*include\s*[<"]drogon\/drogon_test\.h[>"]/.test(content);
+  return /#\s*include\s*[<"](?:drogon\/drogon_test\.h|gtest\/gtest\.h)[>"]/.test(content);
+}
+
+export const DEFAULT_CPP_DIRS = {
+  core: ["core"],
+  hal: ["hal"],
+  infra: ["infra"],
+  platforms: ["platforms", "src/platforms"],
+  unitTests: ["tests/unit"],
+  httpTests: ["tests/http", "tests/integration"],
+};
+
+export function resolveCppDirs(dirs = {}) {
+  const out = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_CPP_DIRS)) {
+    const value = dirs?.[key];
+    out[key] = Array.isArray(value) && value.length
+      ? value.map((item) => String(item).replace(/\\/g, "/").replace(/\/$/, ""))
+      : fallback;
+  }
+  return out;
+}
+
+export function pathUnderDirs(file, dirs) {
+  const norm = String(file).split("\\").join("/");
+  return dirs.some((dir) => norm === dir || norm.startsWith(dir + "/"));
 }
 
 function buildLineStarts(text) {
