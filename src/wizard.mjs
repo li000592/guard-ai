@@ -1,6 +1,7 @@
 import path from "node:path";
 import * as p from "@clack/prompts";
 import { detect } from "./detect.mjs";
+import { detectExistingTools } from "./init.mjs";
 
 export async function runInitWizard(initialDir = ".", version = "0.1.0") {
   const defaultRoot = path.resolve(initialDir);
@@ -34,9 +35,10 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
     return { cancelled: true };
   }
 
+  const detectedTools = detectExistingTools(root);
   const toolsSelected = await p.multiselect({
-    message: "Select AI tool adapters to generate",
-    initialValues: ["antigravity", "cursor", "claude", "copilot"],
+    message: "Select AI tool adapters to generate (space to toggle, enter to confirm)",
+    initialValues: detectedTools.length ? detectedTools : ["antigravity"],
     required: true,
     options: [
       { value: "antigravity", label: "Antigravity", hint: "AGENTS.md + .agents/skills" },

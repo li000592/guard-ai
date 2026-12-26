@@ -99,8 +99,8 @@ export function renderAgents(info, strictReact) {
     .replace(/\n{3,}/g, "\n\n");
 }
 
-function eslintConfigSource(info, strictReact) {
-  return renderEslintConfigSource(info, strictReact);
+function eslintConfigSource(info, strictReact, strict, explanatoryComments) {
+  return renderEslintConfigSource(info, strictReact, strict, explanatoryComments);
 }
 
 function isLegacyGuardrailsEslintConfig(source) {
@@ -190,11 +190,22 @@ ${setup}      - uses: actions/setup-node@v4
 `;
 }
 
+export function detectExistingTools(root) {
+  const found = [];
+  if (exists(path.join(root, ".agents"))) found.push("antigravity");
+  if (exists(path.join(root, ".cursor"))) found.push("cursor");
+  if (exists(path.join(root, ".claude")) || exists(path.join(root, "CLAUDE.md"))) found.push("claude");
+  if (exists(path.join(root, ".github", "prompts")) || exists(path.join(root, ".github", "copilot-instructions.md"))) {
+    found.push("copilot");
+  }
+  return found;
+}
+
 export function parseTools(value) {
   if (Array.isArray(value)) {
     return parseTools(value.join(","));
   }
-  const raw = (value ?? "antigravity,cursor,claude,copilot")
+  const raw = (value ?? "antigravity")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -430,7 +441,15 @@ export function buildPlan(root, options = {}) {
       : cfg.burnIn !== undefined
         ? Boolean(cfg.burnIn)
         : (manifest.burnIn ?? true);
-  const tools = parseTools(options.tools ?? cfg.tools ?? manifest.tools);
+  const explanatoryComments = Boolean(cfg.explanatoryComments);
+  const strict = Boolean(cfg.strict);
+  const detectedTools = detectExistingTools(root);
+  const tools = parseTools(
+    options.tools ??
+      cfg.tools ??
+      manifest.tools ??
+      (detectedTools.length ? detectedTools : ["antigravity"]),
+  );
   const force = Boolean(options.force);
   const plans = [];
 
@@ -441,6 +460,7 @@ export function buildPlan(root, options = {}) {
     tools,
     burnIn,
     strictReact,
+    explanatoryComments,
     devCmd,
   });
   if (!exists(path.join(root, configRel))) {
@@ -479,7 +499,7 @@ export function buildPlan(root, options = {}) {
     planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
     const eslintRel = "eslint.config.guardrails.mjs";
     const eslintAbs = path.join(root, eslintRel);
-    const eslintSource = eslintConfigSource(info, strictReact);
+    const eslintSource = eslintConfigSource(info, strictReact, strict, explanatoryComments);
     if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
       plans.push({
         rel: eslintRel,
@@ -581,8 +601,9 @@ export function formatPlan(plan, dryRun) {
   for (const item of plan.plans) {
     lines.push(item.action.padEnd(14) + " " + item.rel + (item.note ? "  (" + item.note + ")" : ""));
   }
+  const isCppStack = info.stack.kind === "drogon";
   const deps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
-  if (!deps["guard-ai"]) {
+  if (!isCppStack && !deps["guard-ai"]) {
     const installCmd =
       info.packageManager === "pnpm"
         ? "pnpm add -D guard-ai"
