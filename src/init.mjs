@@ -35,10 +35,20 @@ function runPrefix(pm) {
 function stackLabel(kind) {
   if (kind === "tauri") return "Tauri v2 / Web UI";
   if (kind === "electron") return "Electron UI";
+  if (kind === "drogon") return "Drogon C++20/23 Web Server";
   return "Web UI";
 }
 
 function stackRules(info) {
+  if (info.stack.kind === "drogon") {
+    return [
+      "- **Never block the Drogon event loop**: no `sleep()`, `sleep_for()`, sync disk I/O, or blocking HTTP/DB calls inside controller handlers — use coroutines (`drogon::Task<T>`) or async callbacks.",
+      "- **Memory & concurrency safety**: use `std::unique_ptr`, `std::scoped_lock`, and `std::jthread`; forbid raw `new`/`delete`, `malloc`/`free`, `system()`/`popen()`, `std::thread::detach()`, and C-style casts.",
+      "- **Structured logging**: use Drogon/Trantor `LOG_INFO` / `LOG_WARN` / `LOG_ERROR` instead of `std::cout` / `printf`.",
+      "- **Safe lookups**: prefer `.find()` / `.contains()` / `.at()` over `std::map::operator[]` on read paths.",
+      "- **Security & smoke checks**: enforce auth filters on mutating endpoints, never commit TLS keys/secrets, and verify handlers against the running binary with real HTTP requests.",
+    ].join("\n");
+  }
   if (info.stack.kind === "tauri") {
     return [
       "- Keep platform-specific Tauri APIs (`@tauri-apps/*`) behind a thin adapter so browser/SPA and mobile builds keep working.",
@@ -460,43 +470,52 @@ export function buildPlan(root, options = {}) {
     for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
   }
 
-  planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
-  const eslintRel = "eslint.config.guardrails.mjs";
-  const eslintAbs = path.join(root, eslintRel);
-  const eslintSource = eslintConfigSource(info, strictReact);
-  if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
-    plans.push({
-      rel: eslintRel,
-      action: "overwrite",
-      contents: eslintSource,
-      kind: "managed",
-      note: "upgraded generated config to load guard-ai/eslint-plugin",
-    });
+  const isCppStack = info.stack.kind === "drogon";
+  if (isCppStack) {
+    planWrite(plans, root, ".clang-tidy", template("templates/clang-tidy.yaml"), manifest, force);
+    planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
+    planWrite(plans, root, ".editorconfig", template("templates/editorconfig"), manifest, force);
   } else {
-    planWrite(plans, root, eslintRel, eslintSource, manifest, force);
+    planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
+    const eslintRel = "eslint.config.guardrails.mjs";
+    const eslintAbs = path.join(root, eslintRel);
+    const eslintSource = eslintConfigSource(info, strictReact);
+    if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
+      plans.push({
+        rel: eslintRel,
+        action: "overwrite",
+        contents: eslintSource,
+        kind: "managed",
+        note: "upgraded generated config to load guard-ai/eslint-plugin",
+      });
+    } else {
+      planWrite(plans, root, eslintRel, eslintSource, manifest, force);
+    }
+    planEslintIntegration(plans, root, info);
   }
-  planEslintIntegration(plans, root, info);
   planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
   planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
-  const workflowsDir = path.join(root, ".github", "workflows");
-  const existingCiRunsGuardrails =
-    exists(workflowsDir) &&
-    fs.readdirSync(workflowsDir).some((name) => {
-      if (name === "ui-guardrails.yml" || !/\.(ya?ml)$/.test(name)) return false;
-      const content = readText(path.join(workflowsDir, name));
-      return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
-    });
-  if (existingCiRunsGuardrails) {
-    plans.push({
-      rel: ".github/workflows/ui-guardrails.yml",
-      action: "skip-existing",
-      kind: "ci",
-      note: "another workflow already runs guardrails check",
-    });
-  } else {
-    planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
+  if (!isCppStack) {
+    const workflowsDir = path.join(root, ".github", "workflows");
+    const existingCiRunsGuardrails =
+      exists(workflowsDir) &&
+      fs.readdirSync(workflowsDir).some((name) => {
+        if (name === "ui-guardrails.yml" || !/\.(ya?ml)$/.test(name)) return false;
+        const content = readText(path.join(workflowsDir, name));
+        return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
+      });
+    if (existingCiRunsGuardrails) {
+      plans.push({
+        rel: ".github/workflows/ui-guardrails.yml",
+        action: "skip-existing",
+        kind: "ci",
+        note: "another workflow already runs guardrails check",
+      });
+    } else {
+      planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
+    }
+    planPackageScripts(plans, root, info.packageManager);
   }
-  planPackageScripts(plans, root, info.packageManager);
 
   const gitignore = path.join(root, ".gitignore");
   if (exists(gitignore)) {

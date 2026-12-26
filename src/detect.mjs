@@ -115,6 +115,20 @@ export function detectUiDirs(root, stackKind) {
   return { main: [], preload: [], renderer: srcDir, assumed: [] };
 }
 
+function hasDrogonManifest(root) {
+  for (const rel of ["CMakeLists.txt", "vcpkg.json", "conanfile.txt", "conanfile.py"]) {
+    const abs = path.join(root, rel);
+    if (!exists(abs)) continue;
+    try {
+      const text = fs.readFileSync(abs, "utf8");
+      if (/\bdrogon\b/i.test(text)) return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
 export function detectStack(root, pkg, overrideStack = null) {
   const deps = {
     ...(pkg?.dependencies ?? {}),
@@ -129,21 +143,25 @@ export function detectStack(root, pkg, overrideStack = null) {
   const hasElectron = Boolean(
     deps.electron || deps["electron-vite"] || deps["@electron-forge/cli"] || deps["electron-builder"],
   );
+  const hasDrogon = hasDrogonManifest(root);
   let kind = "web";
   if (overrideStack) {
-    if (!["tauri", "web", "electron"].includes(overrideStack)) {
-      throw new Error(`Invalid --stack '${overrideStack}'. Expected: tauri | web | electron.`);
+    if (!["tauri", "web", "electron", "drogon"].includes(overrideStack)) {
+      throw new Error(`Invalid --stack '${overrideStack}'. Expected: tauri | web | electron | drogon.`);
     }
     kind = overrideStack;
   } else if (hasTauri) {
     kind = "tauri";
   } else if (hasElectron) {
     kind = "electron";
+  } else if (hasDrogon) {
+    kind = "drogon";
   }
   return {
     kind,
     tauri: hasTauri,
     electron: hasElectron,
+    drogon: hasDrogon,
     react: Boolean(deps.react),
     typescript: Boolean(deps.typescript),
     vite: Boolean(deps.vite || deps["vite-plus"]),

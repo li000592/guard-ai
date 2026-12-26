@@ -26,6 +26,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
       { value: "tauri", label: "Tauri v2 / Web UI", hint: info.stack.kind === "tauri" ? "detected" : undefined },
       { value: "web", label: "Web UI (React / Vite)", hint: info.stack.kind === "web" ? "detected" : undefined },
       { value: "electron", label: "Electron UI", hint: info.stack.kind === "electron" ? "detected" : undefined },
+      { value: "drogon", label: "Drogon C++20/23 Web Server", hint: info.stack.kind === "drogon" ? "detected" : undefined },
     ],
   });
   if (p.isCancel(stack)) {

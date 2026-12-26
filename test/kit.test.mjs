@@ -594,6 +594,25 @@ test("baseline ratchet lets legacy debt pass, blocks new regressions, and report
   assert.ok(improved.text.includes("improved by -"), improved.text);
 });
 
+test("detects Drogon C++ stack and scaffolds .clang-tidy, .clang-format, and .editorconfig", () => {
+  const dir = makeTemp("ui-g-drogon-");
+  fs.writeFileSync(
+    path.join(dir, "CMakeLists.txt"),
+    "cmake_minimum_required(VERSION 3.20)\nproject(my_api)\nfind_package(Drogon REQUIRED)\n",
+  );
+  assert.equal(detect(dir).stack.kind, "drogon");
+
+  const res = runInit(dir, { dryRun: false });
+  assert.equal(res.plan.info.stack.kind, "drogon");
+  assert.ok(fs.existsSync(path.join(dir, ".clang-tidy")));
+  assert.ok(fs.existsSync(path.join(dir, ".clang-format")));
+  assert.ok(fs.existsSync(path.join(dir, ".editorconfig")));
+  assert.equal(fs.existsSync(path.join(dir, "eslint.config.guardrails.mjs")), false);
+  const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.ok(agents.includes("Drogon C++20/23 Web Server"));
+  assert.ok(agents.includes("LOG_INFO"));
+});
+
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
   const dir = makeTemp("ui-g-ci-bin-");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-bin" }, null, 2));

@@ -1,4 +1,4 @@
-export type GuardStack = "tauri" | "web" | "electron";
+export type GuardStack = "tauri" | "web" | "electron" | "drogon";
 export type GuardTool = "antigravity" | "cursor" | "claude" | "copilot";
 
 export interface GuardVerifyConfig {
