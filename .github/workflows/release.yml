@@ -44,7 +44,7 @@ jobs:
           if [ -n "${NPM_TOKEN}" ]; then
             NODE_AUTH_TOKEN="${NPM_TOKEN}" npm publish --provenance --access public
           else
-            npm publish --provenance --access public
+            env -u NODE_AUTH_TOKEN -u NPM_CONFIG_USERCONFIG npm publish --provenance --access public
           fi
 
       - name: Create GitHub Release
