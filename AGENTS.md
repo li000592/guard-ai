@@ -19,6 +19,8 @@ This repository is the **Vite+ style unified AI engineering guardrails CLI** (`g
 - `src/wizard.mjs` — `@clack/prompts` interactive setup wizard (bypassed with `--yes` or explicit flags)
 - `src/doctor.mjs` — installation health & stale doc path checker (`findStaleDocPaths`)
 - `src/telemetry.mjs` — burn-in mode JSONL logger & report (`.guardrails/log.jsonl`)
+- `CHANGELOG.md` & `RELEASING.md` — Keep a Changelog notes and the tag/npm/GitHub release ritual
+- `scripts/release-check.mjs` & `scripts/prepare-release.mjs` — version/tag/changelog gates and the local release bump
 
 ## Rules for Changing This Repo
 1. **Intent first**: For non-trivial changes, restate `Goal`, `Root Problem`, `Scope & Non-goals`, and `Verification Plan` before editing.
@@ -26,10 +28,12 @@ This repository is the **Vite+ style unified AI engineering guardrails CLI** (`g
 3. **Keep templates lean**: Keep `src/agents-template.md` concise; put long explanations and case studies in `src/background-template.md`.
 4. **Stay idempotent**: `init` must never overwrite user-edited managed files unless `--force` is passed.
 5. **Default to `vp lint`** when a target repo uses `vite-plus` / `oxlint`.
+6. **Release only through `RELEASING.md`**: keep `package.json` at the last published version during development; record notable changes under `CHANGELOG.md` `[Unreleased]`; bump, tag, and publish only with `npm run release:prepare`. Never tag a mismatched version, dump commit logs into a GitHub Release, or republish an existing npm version.
 
 ## Verification
 ```bash
 npm test
+npm run release:check
 node bin/guard-ai.mjs --help
 ```
 

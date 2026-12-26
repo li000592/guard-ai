@@ -22,10 +22,13 @@
     "bin",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "release:check": "node scripts/release-check.mjs",
+    "release:prepare": "node scripts/prepare-release.mjs"
   },
   "repository": {
     "type": "git",

@@ -139,8 +139,11 @@ flowchart LR
 
 ```bash
 npm test
+npm run release:check
 node bin/guard-ai.mjs --help
 ```
+
+User-facing changes belong in [`CHANGELOG.md`](CHANGELOG.md). Maintainers ship with [`RELEASING.md`](RELEASING.md).
 
 ## 📄 License
 

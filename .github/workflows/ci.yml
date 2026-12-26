@@ -29,6 +29,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Check release metadata
+        run: npm run release:check
+
       - name: Smoke-test CLI help & version
         run: |
           node bin/guard-ai.mjs --help >/dev/null
