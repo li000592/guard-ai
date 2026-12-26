@@ -237,6 +237,72 @@ test("burn-in auto telemetry captures bounded rule metadata, separates manual ca
   assert.ok(readLogs(dir).length >= 1);
 });
 
+test("doctor flags missing entry/assets and Tauri major version mismatch", () => {
+  const dir = makeTemp("ui-g-entry-tauri-");
+  fs.mkdirSync(path.join(dir, "src-tauri"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify(
+      {
+        name: "tauri-mismatch",
+        main: "dist/missing.js",
+        dependencies: { "@tauri-apps/api": "^1.6.0" },
+      },
+      null,
+      2,
+    ),
+  );
+  fs.writeFileSync(
+    path.join(dir, "src-tauri", "Cargo.toml"),
+    '[dependencies]\ntauri = { version = "2.1.0", features = [] }\n',
+  );
+  fs.writeFileSync(
+    path.join(dir, "src-tauri", "tauri.conf.json"),
+    JSON.stringify(
+      {
+        build: { frontendDist: "../dist" },
+        bundle: { icon: ["icons/missing.png"], resources: ["assets/missing.bin", "assets/*.json"] },
+      },
+      null,
+      2,
+    ),
+  );
+
+  const bad = runDoctor(dir);
+  assert.ok(bad.text.includes("FAIL  package.json main"), bad.text);
+  assert.ok(bad.text.includes("WARN  tauri frontendDist"), bad.text);
+  assert.ok(bad.text.includes("FAIL  tauri bundle.icon"), bad.text);
+  assert.ok(bad.text.includes("FAIL  tauri bundle.resources — missing: assets/missing.bin"), bad.text);
+  assert.ok(bad.text.includes("FAIL  tauri version match"), bad.text);
+
+  // Fix entry, assets, and align Tauri to v2
+  fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "dist", "missing.js"), "export {};\n");
+  fs.mkdirSync(path.join(dir, "src-tauri", "icons"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src-tauri", "icons", "missing.png"), "png");
+  fs.mkdirSync(path.join(dir, "src-tauri", "assets"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src-tauri", "assets", "missing.bin"), "bin");
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify(
+      {
+        name: "tauri-ok",
+        main: "dist/missing.js",
+        dependencies: { "@tauri-apps/api": "^2.1.0" },
+      },
+      null,
+      2,
+    ),
+  );
+
+  const good = runDoctor(dir);
+  assert.ok(good.text.includes("PASS  package.json main"), good.text);
+  assert.ok(good.text.includes("PASS  tauri frontendDist"), good.text);
+  assert.ok(good.text.includes("PASS  tauri bundle.icon"), good.text);
+  assert.ok(good.text.includes("PASS  tauri bundle.resources"), good.text);
+  assert.ok(good.text.includes("PASS  tauri version match — v2"), good.text);
+});
+
 test("findStaleDocPaths flags missing files and ignores valid refs", () => {
   const dir = makeTemp("ui-g-stale-");
   fs.mkdirSync(path.join(dir, "docs"), { recursive: true });

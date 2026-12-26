@@ -141,6 +141,86 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
   return stale;
 }
 
+function parseMajorVersion(spec) {
+  if (typeof spec !== "string") return null;
+  const match = spec.trim().match(/^(?:[\^~>=<\s]*)(\d+)(?:\.|\b)/);
+  return match ? Number(match[1]) : null;
+}
+
+function parseCargoTauriMajor(cargoText) {
+  if (typeof cargoText !== "string") return null;
+  const inline = cargoText.match(/^\s*tauri\s*=\s*\{[^}]*\bversion\s*=\s*"([^"]+)"/m);
+  if (inline) return parseMajorVersion(inline[1]);
+  const simple = cargoText.match(/^\s*tauri\s*=\s*"([^"]+)"/m);
+  return simple ? parseMajorVersion(simple[1]) : null;
+}
+
+function checkEntryAndTauriPaths(root, pkg, add) {
+  if (typeof pkg?.main === "string" && pkg.main.trim() && !pkg.main.startsWith("node:")) {
+    const mainPath = path.resolve(root, pkg.main);
+    if (!exists(mainPath)) {
+      add("FAIL", "package.json main", `missing entry file: ${pkg.main}`);
+    } else {
+      add("PASS", "package.json main", pkg.main);
+    }
+  }
+
+  const tauriConfCandidates = [
+    path.join(root, "src-tauri", "tauri.conf.json"),
+    path.join(root, "tauri.conf.json"),
+  ];
+  const tauriConfPath = tauriConfCandidates.find((p) => exists(p));
+  if (tauriConfPath) {
+    const tauriDir = path.dirname(tauriConfPath);
+    const conf = readJson(tauriConfPath);
+    const frontendDist = conf?.build?.frontendDist;
+    if (typeof frontendDist === "string" && frontendDist.trim() && !/^https?:\/\//.test(frontendDist)) {
+      const distPath = path.resolve(tauriDir, frontendDist);
+      if (!exists(distPath)) {
+        add("WARN", "tauri frontendDist", `${frontendDist} not built yet (relative to ${path.relative(root, tauriDir) || "."})`);
+      } else {
+        add("PASS", "tauri frontendDist", frontendDist);
+      }
+    }
+
+    const icons = Array.isArray(conf?.bundle?.icon) ? conf.bundle.icon : [];
+    const missingIcons = icons.filter((p) => typeof p === "string" && p.trim() && !exists(path.resolve(tauriDir, p)));
+    if (missingIcons.length) {
+      add("FAIL", "tauri bundle.icon", `missing: ${missingIcons.join(", ")}`);
+    } else if (icons.length) {
+      add("PASS", "tauri bundle.icon", `${icons.length} icon(s) exist`);
+    }
+
+    const resources = Array.isArray(conf?.bundle?.resources) ? conf.bundle.resources : [];
+    const missingRes = resources.filter(
+      (p) => typeof p === "string" && p.trim() && !/[*?]/.test(p) && !exists(path.resolve(tauriDir, p)),
+    );
+    if (missingRes.length) {
+      add("FAIL", "tauri bundle.resources", `missing: ${missingRes.join(", ")}`);
+    } else if (resources.length) {
+      add("PASS", "tauri bundle.resources", "all non-glob resources exist");
+    }
+  }
+
+  const tauriApiSpec = pkg?.dependencies?.["@tauri-apps/api"] ?? pkg?.devDependencies?.["@tauri-apps/api"];
+  const cargoPath = path.join(root, "src-tauri", "Cargo.toml");
+  if (tauriApiSpec && exists(cargoPath)) {
+    const jsMajor = parseMajorVersion(tauriApiSpec);
+    const rustMajor = parseCargoTauriMajor(fs.readFileSync(cargoPath, "utf8"));
+    if (jsMajor !== null && rustMajor !== null) {
+      if (jsMajor !== rustMajor) {
+        add(
+          "FAIL",
+          "tauri version match",
+          `@tauri-apps/api (${tauriApiSpec}, v${jsMajor}) mismatches src-tauri/Cargo.toml tauri (v${rustMajor}) — align both to the same major version`,
+        );
+      } else {
+        add("PASS", "tauri version match", `v${jsMajor} (@tauri-apps/api & Cargo.toml)`);
+      }
+    }
+  }
+}
+
 export function runDoctor(root, userConfig = undefined) {
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const cfgFile = findConfigFile(root);
@@ -258,6 +338,8 @@ export function runDoctor(root, userConfig = undefined) {
   } else {
     add("PASS", "doc path refs", "all referenced files exist");
   }
+
+  checkEntryAndTauriPaths(root, info.pkg, add);
 
   const burnOn = isBurnInEnabled(root, cfg);
   add(
