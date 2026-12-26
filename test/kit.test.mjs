@@ -790,6 +790,46 @@ test("C++ test gates fail mixed frameworks, Drogon includes in unit tests, and e
   assert.ok(compiledOut.some((f) => f.rule === "cpp/gtest-integrity" && f.message.includes("#if 0")), JSON.stringify(compiledOut));
 });
 
+test("multi-product gates fail shared platform includes and product ifdefs, and warn on auto-created hardware controllers", () => {
+  const kinds = (findings) => findings.map((f) => `${f.severity}:${f.rule ?? f.kind}`);
+  const on = { multiProduct: true };
+
+  const sharedInc = lintCppFile("core/state.cc", '#include "platforms/alpha/gpio.h"\nint n = 1;\n', on);
+  assert.ok(kinds(sharedInc).includes("FAIL:drogon/no-platform-include-in-shared"), JSON.stringify(sharedInc));
+
+  const sharedOk = lintCppFile("core/state.cc", '#include "hal/gpio.h"\nint n = 1;\n', on);
+  assert.equal(sharedOk.some((f) => f.rule === "drogon/no-platform-include-in-shared"), false, JSON.stringify(sharedOk));
+
+  const cross = lintCppFile("platforms/alpha/board.cc", '#include "platforms/beta/gpio.h"\nint n = 1;\n', on);
+  assert.ok(kinds(cross).includes("FAIL:drogon/no-platform-include-in-shared"), JSON.stringify(cross));
+
+  const same = lintCppFile("platforms/alpha/board.cc", '#include "platforms/alpha/gpio.h"\nint n = 1;\n', on);
+  assert.equal(same.some((f) => f.rule === "drogon/no-platform-include-in-shared"), false, JSON.stringify(same));
+
+  const ifdef = lintCppFile("hal/gpio.cc", "#ifdef PRODUCT_ALPHA\nint n = 1;\n#endif\n", on);
+  assert.ok(kinds(ifdef).includes("FAIL:drogon/no-product-ifdef-in-shared"), JSON.stringify(ifdef));
+
+  const ifdefOk = lintCppFile("hal/gpio.cc", "#ifdef ENABLE_LOG\nint n = 1;\n#endif\n", on);
+  assert.equal(ifdefOk.some((f) => f.rule === "drogon/no-product-ifdef-in-shared"), false, JSON.stringify(ifdefOk));
+
+  const autoCtrl = lintCppFile(
+    "controllers/Hw.cc",
+    '#include "hal/gpio.h"\nclass Hw : public drogon::HttpController<Hw> {};\n',
+    on,
+  );
+  assert.ok(kinds(autoCtrl).includes("WARN:drogon/no-auto-created-hw-controller"), JSON.stringify(autoCtrl));
+
+  const explicitCtrl = lintCppFile(
+    "controllers/Hw.cc",
+    '#include "hal/gpio.h"\nclass Hw : public drogon::HttpController<Hw, false> {};\n',
+    on,
+  );
+  assert.equal(explicitCtrl.some((f) => f.rule === "drogon/no-auto-created-hw-controller"), false, JSON.stringify(explicitCtrl));
+
+  const off = lintCppFile("core/state.cc", '#include "platforms/alpha/gpio.h"\nint n = 1;\n');
+  assert.equal(off.some((f) => f.rule === "drogon/no-platform-include-in-shared"), false, JSON.stringify(off));
+});
+
 test("integrity fails when a diff adds a DISABLED_ GTest name", () => {
   const dir = makeTemp("ui-g-gtest-disabled-");
   spawnSync("git", ["init"], { cwd: dir });

@@ -12,6 +12,7 @@ import {
   scopeStartingAt,
 } from "./cpp-scan.mjs";
 import { readConfigSync } from "./config.mjs";
+import { detectMultiProduct } from "./detect.mjs";
 
 const ASSERT_RE =
   /\b(?:CHECK|REQUIRE|CO_REQUIRE|MANDATE|STATIC_REQUIRE|STATIC_CHECK|SUCCESS|FAULT)(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(|\bstatic_assert\s*\(/;
@@ -32,6 +33,9 @@ const DROGON_TEST_INCLUDE_RE = /#\s*include\s*[<"]drogon\/drogon_test\.h[>"]/;
 const DROGON_INCLUDE_RE = /#\s*include\s*[<"]drogon\/[^>"]+[>"]/;
 const GTEST_MACRO_RE = /\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(/;
 const CALL_RE = /\b([A-Za-z_]\w*)\s*\(/g;
+const INCLUDE_RE = /#\s*include\s*[<"]([^>"]+)[>"]/g;
+const PRODUCT_MACRO_RE = /\b(?:PRODUCT_|BOARD_|SKU_|HW_REV_)/;
+const HTTP_CONTROLLER_RE = /\bHttpController\s*<([^>]+)>/g;
 const CALL_SKIP = new Set([
   "if",
   "for",
@@ -584,6 +588,108 @@ function scanGtestIntegrity(rel, source, scanned, findings) {
   }
 }
 
+function includeHitsDir(includePath, dir) {
+  const norm = String(includePath).split("\\").join("/");
+  return norm === dir || norm.startsWith(dir + "/") || norm.includes("/" + dir + "/");
+}
+
+function platformId(rel, dirs) {
+  const norm = String(rel).split("\\").join("/");
+  for (const dir of dirs) {
+    if (norm === dir || !norm.startsWith(dir + "/")) continue;
+    const id = norm.slice(dir.length + 1).split("/")[0];
+    if (id) return id;
+  }
+  return null;
+}
+
+function eachInclude(source, stripped, onInclude) {
+  INCLUDE_RE.lastIndex = 0;
+  let match;
+  while ((match = INCLUDE_RE.exec(source))) {
+    if (stripped[match.index] !== "#") continue;
+    onInclude(match[1], match.index);
+  }
+}
+
+function fileIncludesDir(source, stripped, dirs) {
+  let hit = false;
+  eachInclude(source, stripped, (inc) => {
+    if (dirs.some((dir) => includeHitsDir(inc, dir))) hit = true;
+  });
+  return hit;
+}
+
+function scanMultiProduct(rel, scanned, dirs, findings) {
+  const { source, stripped, lineOf } = scanned;
+  const shared = pathUnderDirs(rel, dirs.core) || pathUnderDirs(rel, dirs.hal);
+  const selfPlatform = platformId(rel, dirs.platforms);
+
+  eachInclude(source, stripped, (inc, index) => {
+    const hitsPlatform = dirs.platforms.some((dir) => includeHitsDir(inc, dir));
+    if (shared && hitsPlatform) {
+      push(
+        findings,
+        "FAIL",
+        "drogon/no-platform-include-in-shared",
+        rel,
+        lineOf(index),
+        "core/ and hal/ must not #include platforms/; depend on hal/ interfaces instead",
+      );
+      return;
+    }
+    if (!selfPlatform || !hitsPlatform) return;
+    for (const dir of dirs.platforms) {
+      const other = String(inc).split("\\").join("/");
+      const marker = other.includes("/" + dir + "/") ? other.slice(other.indexOf("/" + dir + "/") + dir.length + 2) : other.startsWith(dir + "/") ? other.slice(dir.length + 1) : "";
+      const otherId = marker.split("/")[0];
+      if (otherId && otherId !== selfPlatform) {
+        push(
+          findings,
+          "FAIL",
+          "drogon/no-platform-include-in-shared",
+          rel,
+          lineOf(index),
+          `platforms/${selfPlatform}/ must not #include platforms/${otherId}/`,
+        );
+        return;
+      }
+    }
+  });
+
+  if (shared) {
+    const lines = stripped.split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^\s*#\s*(?:if|ifdef|ifndef)\b/.test(lines[i]) && PRODUCT_MACRO_RE.test(lines[i])) {
+        push(
+          findings,
+          "FAIL",
+          "drogon/no-product-ifdef-in-shared",
+          rel,
+          i + 1,
+          "core/ and hal/ must not branch on PRODUCT_/BOARD_/SKU_/HW_REV_ macros",
+        );
+      }
+    }
+  }
+
+  HTTP_CONTROLLER_RE.lastIndex = 0;
+  let ctrl;
+  const touchesHw = fileIncludesDir(source, stripped, dirs.hal) || /\bgetPlugin\s*</.test(stripped);
+  if (!touchesHw) return;
+  while ((ctrl = HTTP_CONTROLLER_RE.exec(stripped))) {
+    if (/,\s*false\s*$/.test(ctrl[1].trim())) continue;
+    push(
+      findings,
+      "WARN",
+      "drogon/no-auto-created-hw-controller",
+      rel,
+      lineOf(ctrl.index),
+      "hardware-dependent controllers should use HttpController<T, false> and register explicitly",
+    );
+  }
+}
+
 function scanTests(rel, source, scanned, findings) {
   const { stripped, lineOf } = scanned;
   const rawIf0 = /#\s*if\s+0\b[\s\S]*?\bDROGON_TEST\s*\(/;
@@ -630,16 +736,29 @@ export function lintCppFile(rel, source, options = {}) {
   } else {
     scanSyncApis(rel, source, scanned, findings);
   }
+  if (options.multiProduct) scanMultiProduct(rel, scanned, dirs, findings);
   return findings;
+}
+
+function resolveLintOptions(root, options = {}) {
+  const cfg = readConfigSync(root).config ?? {};
+  const dirs = options.dirs ?? cfg.dirs;
+  const multiProduct =
+    options.multiProduct !== undefined
+      ? Boolean(options.multiProduct)
+      : cfg.multiProduct !== undefined
+        ? Boolean(cfg.multiProduct)
+        : detectMultiProduct(root, dirs);
+  return { dirs, multiProduct };
 }
 
 export function runDrogonLint(root, options = {}) {
   const start = Date.now();
   const findings = [];
-  const dirs = options.dirs ?? readConfigSync(root).config?.dirs;
+  const lintOpts = resolveLintOptions(root, options);
   for (const file of walkCppFiles(root)) {
     const source = fs.readFileSync(file.abs, "utf8");
-    findings.push(...lintCppFile(file.rel, source, { dirs }));
+    findings.push(...lintCppFile(file.rel, source, lintOpts));
   }
   const fail = findings.filter((f) => f.severity === "FAIL").length;
   const warn = findings.filter((f) => f.severity === "WARN").length;
