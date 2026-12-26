@@ -195,6 +195,20 @@ test("guard.config.mjs drives init/doctor, respects CLI flag overrides, and sync
   assert.equal(runDoctor(dir).exitCode, 0);
 });
 
+test("init skips creating ui-guardrails.yml when another workflow already runs guardrails check", () => {
+  const dir = makeTemp("ui-g-ci-");
+  fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-demo" }, null, 2));
+  fs.writeFileSync(
+    path.join(dir, ".github", "workflows", "ci.yml"),
+    "name: CI\njobs:\n  test:\n    steps:\n      - run: pnpm guardrails:check\n",
+  );
+  const res = runInit(dir, { dryRun: false, stack: "web" });
+  assert.equal(fs.existsSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml")), false);
+  const ciPlan = res.plan.plans.find((p) => p.rel === ".github/workflows/ui-guardrails.yml");
+  assert.equal(ciPlan?.action, "skip-existing");
+});
+
 test("analyzeDiffIntegrity catches skipped tests, lowered coverage, bare suppressions, and weakened assertions", () => {
   const badDiff = `diff --git a/src/auth.test.ts b/src/auth.test.ts
 --- a/src/auth.test.ts

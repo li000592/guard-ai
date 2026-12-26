@@ -481,7 +481,24 @@ export function buildPlan(root, options = {}) {
   planEslintIntegration(plans, root, info);
   planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
   planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
-  planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
+  const workflowsDir = path.join(root, ".github", "workflows");
+  const existingCiRunsGuardrails =
+    exists(workflowsDir) &&
+    fs.readdirSync(workflowsDir).some((name) => {
+      if (name === "ui-guardrails.yml" || !/\.(ya?ml)$/.test(name)) return false;
+      const content = readText(path.join(workflowsDir, name));
+      return /\b(?:guardrails:check|gai\s+check|guard-ai\s+check)\b/.test(content);
+    });
+  if (existingCiRunsGuardrails) {
+    plans.push({
+      rel: ".github/workflows/ui-guardrails.yml",
+      action: "skip-existing",
+      kind: "ci",
+      note: "another workflow already runs guardrails check",
+    });
+  } else {
+    planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
+  }
   planPackageScripts(plans, root, info.packageManager);
 
   const gitignore = path.join(root, ".gitignore");
