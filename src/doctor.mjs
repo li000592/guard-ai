@@ -314,18 +314,28 @@ export async function runLint(root) {
   const strict = Boolean(cfg.strict);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
 
+  const rules = [];
   if (caps.cpp) {
     const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct });
     parts.push(cppRes.text);
+    if (Array.isArray(cppRes.findings)) {
+      for (const f of cppRes.findings) {
+        rules.push({
+          ruleId: f.rule,
+          severity: f.severity === "FAIL" ? "error" : "warn",
+          file: f.file,
+        });
+      }
+    }
     if (cppRes.exitCode !== 0) code = 1;
   }
 
   if (!caps.js) {
     if (!caps.cpp) {
       parts.push("FAIL  no JS/TS or C++ lint surface detected");
-      return { text: parts.join("\n"), exitCode: 1 };
+      return { text: parts.join("\n"), exitCode: 1, rules };
     }
-    return { text: parts.join("\n"), exitCode: code };
+    return { text: parts.join("\n"), exitCode: code, rules };
   }
 
   if (!exists(lintConfig)) {
@@ -358,6 +368,15 @@ export async function runLint(root) {
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
   const results = await eslint.lintFiles(["."]);
+  for (const r of results) {
+    for (const m of r.messages ?? []) {
+      rules.push({
+        ruleId: m.ruleId ?? (m.fatal ? "parse-error" : "eslint"),
+        severity: m.severity === 2 || m.fatal ? "error" : "warn",
+        file: r.filePath,
+      });
+    }
+  }
   const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
 
   if (baseline) {
@@ -386,7 +405,7 @@ export async function runLint(root) {
     if (failedRaw) code = 1;
   }
 
-  return { text: parts.join("\n"), exitCode: code };
+  return { text: parts.join("\n"), exitCode: code, rules };
 }
 
 export async function runBaseline(root, { strict = true, json = false } = {}) {
@@ -434,6 +453,17 @@ export async function runCheck(root) {
   parts.push(integrityRes.text);
   if (integrityRes.exitCode !== 0) code = 1;
 
+  const rules = [
+    ...(Array.isArray(lintRes.rules) ? lintRes.rules : []),
+    ...(Array.isArray(integrityRes.findings)
+      ? integrityRes.findings.map((f) => ({
+          ruleId: f.kind ?? "integrity",
+          severity: f.severity === "FAIL" ? "error" : "warn",
+          file: f.file,
+        }))
+      : []),
+  ];
+
   const stale = findStaleDocPaths(root);
   if (stale.length) {
     parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
@@ -469,5 +499,5 @@ export async function runCheck(root) {
   }
 
   parts.push(`check: ${code ? "FAIL" : "PASS"} (${Date.now() - start}ms)`);
-  return { text: parts.join("\n"), exitCode: code };
+  return { text: parts.join("\n"), exitCode: code, rules };
 }

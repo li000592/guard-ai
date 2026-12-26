@@ -8,7 +8,14 @@ import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import { runInitWizard } from "../src/wizard.mjs";
-import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, setBurnIn } from "../src/telemetry.mjs";
+import {
+  appendAutoLog,
+  appendLog,
+  formatBurnInHint,
+  formatReport,
+  isBurnInEnabled,
+  setBurnIn,
+} from "../src/telemetry.mjs";
 import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -176,20 +183,41 @@ async function main() {
   } else if (opts.cmd === "lint") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
+    const burnOn = isBurnInEnabled(root, userConfig);
     const res = await runLint(root);
     console.log(formatStatusOutput(res.text, styler));
-    appendAutoLog(root, { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs }, isBurnInEnabled(root, userConfig));
+    const rec = appendAutoLog(
+      root,
+      { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
+      burnOn,
+    );
+    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
+    if (hint) console.log(hint);
     process.exit(res.exitCode);
   } else if (opts.cmd === "integrity") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
+    const burnOn = isBurnInEnabled(root, userConfig);
     const res = runIntegrity(root);
     console.log(formatStatusOutput(res.text, styler));
-    appendAutoLog(
+    const rec = appendAutoLog(
       root,
-      { cmd: "integrity", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
-      isBurnInEnabled(root, userConfig),
+      {
+        cmd: "integrity",
+        exitCode: res.exitCode,
+        durationMs: Date.now() - startMs,
+        fail: res.fail,
+        warn: res.warn,
+        rules: (res.findings ?? []).map((f) => ({
+          ruleId: f.kind ?? "integrity",
+          severity: f.severity === "FAIL" ? "error" : "warn",
+          file: f.file,
+        })),
+      },
+      burnOn,
     );
+    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
+    if (hint) console.log(hint);
     process.exit(res.exitCode);
   } else if (opts.cmd === "verify-deps") {
     console.log(BANNER);
@@ -216,13 +244,16 @@ async function main() {
   } else if (opts.cmd === "check") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
+    const burnOn = isBurnInEnabled(root, userConfig);
     const res = await runCheck(root);
     console.log(formatStatusOutput(res.text, styler));
-    appendAutoLog(
+    const rec = appendAutoLog(
       root,
-      { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs },
-      isBurnInEnabled(root, userConfig),
+      { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
+      burnOn,
     );
+    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
+    if (hint) console.log(hint);
     process.exit(res.exitCode);
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "on" || opts.mode === "off") {

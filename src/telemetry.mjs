@@ -5,6 +5,9 @@ import { readConfigSync, updateConfigBurnIn } from "./config.mjs";
 const MANIFEST_REL = path.join(".guardrails", "manifest.json");
 const LOG_REL = path.join(".guardrails", "log.jsonl");
 
+export const MAX_RULES_PER_RUN = 200;
+export const MAX_LOG_BYTES = 512 * 1024;
+
 export function logFilePath(root) {
   return path.join(root, LOG_REL);
 }
@@ -43,15 +46,79 @@ export function setBurnIn(root, enabled) {
   return manifest.burnIn;
 }
 
+function normalizeRelFile(root, file) {
+  if (!file || typeof file !== "string") return "";
+  const normalized = path.isAbsolute(file) ? path.relative(root, file) : file;
+  return normalized.split(path.sep).join("/").replace(/^\.\//, "");
+}
+
+function normalizeSeverity(sev) {
+  const s = String(sev ?? "").toLowerCase();
+  if (s === "fail" || s === "error" || s === "2") return "error";
+  return "warn";
+}
+
+export function summarizeRuleHits(root, items, cap = MAX_RULES_PER_RUN) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { rules: [], truncated: 0 };
+  }
+  const agg = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const ruleId = String(item.ruleId ?? item.rule ?? item.kind ?? "unknown");
+    const severity = normalizeSeverity(item.severity);
+    const file = normalizeRelFile(root, item.file);
+    const count = Number.isFinite(item.count) && item.count > 0 ? Math.floor(item.count) : 1;
+    const key = `${ruleId}\0${severity}\0${file}`;
+    const prev = agg.get(key);
+    if (prev) {
+      prev.count += count;
+    } else {
+      agg.set(key, { ruleId, severity, count, file });
+    }
+  }
+  const all = [...agg.values()].sort(
+    (a, b) => b.count - a.count || a.ruleId.localeCompare(b.ruleId) || a.file.localeCompare(b.file),
+  );
+  if (all.length <= cap) {
+    return { rules: all, truncated: 0 };
+  }
+  return { rules: all.slice(0, cap), truncated: all.length - cap };
+}
+
+function rotateLogIfNeeded(file, maxBytes = MAX_LOG_BYTES) {
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size <= maxBytes) return;
+    const targetBytes = Math.floor(maxBytes * 0.75);
+    const content = fs.readFileSync(file, "utf8");
+    const lines = content.split(/\r?\n/).filter(Boolean);
+    const kept = [];
+    let bytes = 0;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const lineBytes = Buffer.byteLength(lines[i], "utf8") + 1;
+      if (kept.length > 0 && bytes + lineBytes > targetBytes) break;
+      kept.push(lines[i]);
+      bytes += lineBytes;
+    }
+    kept.reverse();
+    fs.writeFileSync(file, kept.length ? kept.join("\n") + "\n" : "");
+  } catch {
+    return;
+  }
+}
+
 export function appendLog(root, entry) {
   try {
     const file = logFilePath(root);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const record = {
       ts: new Date().toISOString(),
+      source: entry.source ?? "manual",
       ...entry,
     };
     fs.appendFileSync(file, JSON.stringify(record) + "\n");
+    rotateLogIfNeeded(file);
     return record;
   } catch {
     return null;
@@ -61,7 +128,13 @@ export function appendLog(root, entry) {
 export function appendAutoLog(root, entry, explicitEnabled = undefined) {
   const enabled = explicitEnabled !== undefined ? Boolean(explicitEnabled) : isBurnInEnabled(root);
   if (!enabled) return null;
-  return appendLog(root, entry);
+  const payload = { ...entry, source: "auto" };
+  if (Array.isArray(entry.rules)) {
+    const { rules, truncated } = summarizeRuleHits(root, entry.rules);
+    payload.rules = rules;
+    if (truncated > 0) payload.rulesTruncated = truncated;
+  }
+  return appendLog(root, payload);
 }
 
 export function readLogs(root) {
@@ -81,56 +154,164 @@ export function readLogs(root) {
     .filter(Boolean);
 }
 
+export function formatBurnInHint(root, enabled = undefined, rules = []) {
+  const on = enabled !== undefined ? Boolean(enabled) : isBurnInEnabled(root);
+  if (!on) return "";
+  const entries = readLogs(root);
+  const runs = entries.filter((e) => Boolean(e.cmd)).length;
+  const runLabel = `burn-in: ${runs} run${runs === 1 ? "" : "s"} logged`;
+  if (!Array.isArray(rules) || rules.length === 0) {
+    return `${runLabel} · run 'gai report' to review rules`;
+  }
+  const byRule = new Map();
+  for (const r of rules) {
+    if (!r || !r.ruleId) continue;
+    const count = Number.isFinite(r.count) && r.count > 0 ? Math.floor(r.count) : 1;
+    byRule.set(r.ruleId, (byRule.get(r.ruleId) ?? 0) + count);
+  }
+  if (byRule.size === 0) {
+    return `${runLabel} · run 'gai report' to review rules`;
+  }
+  const sorted = [...byRule.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = sorted.slice(0, 5).map(([id, n]) => `${id} (${n})`);
+  const more = sorted.length > 5 ? `, +${sorted.length - 5} more` : "";
+  return `${runLabel} · hit: ${shown.join(", ")}${more}\nfeedback: gai log --event false-positive|catch --target <rule>`;
+}
+
 export function formatReport(root) {
   const enabled = isBurnInEnabled(root);
   const entries = readLogs(root);
   if (!entries.length) {
-    return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog events with: gai log --event catch --target <rule> --msg "<what happened>"`;
+    return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog escaped bugs or manual outcomes with: gai log --event catch --target <name> --msg "<what happened>"`;
   }
 
-  const byEvent = new Map();
-  const byTarget = new Map();
   let runs = 0;
   let failedRuns = 0;
+  let autoCount = 0;
+  let manualCount = 0;
+
+  const manualByEvent = new Map();
+  const fpByTarget = new Map();
+  const ovrByTarget = new Map();
+  const ruleStats = new Map();
+  const ruleRuns = [];
 
   for (const e of entries) {
-    const ev = e.event ?? e.cmd ?? "unknown";
-    byEvent.set(ev, (byEvent.get(ev) ?? 0) + 1);
-    if (e.target) {
-      const key = `${ev}:${e.target}`;
-      byTarget.set(key, (byTarget.get(key) ?? 0) + 1);
+    const isManual = e.source === "manual" || (!e.cmd && Boolean(e.event));
+    if (isManual) {
+      manualCount += 1;
+      const ev = e.event ?? "note";
+      manualByEvent.set(ev, (manualByEvent.get(ev) ?? 0) + 1);
+      if (e.target) {
+        if (ev === "false-positive") {
+          fpByTarget.set(e.target, (fpByTarget.get(e.target) ?? 0) + 1);
+        } else if (ev === "override") {
+          ovrByTarget.set(e.target, (ovrByTarget.get(e.target) ?? 0) + 1);
+        }
+      }
+      continue;
     }
+
+    autoCount += 1;
     if (e.cmd) {
       runs += 1;
       if (e.exitCode && e.exitCode !== 0) failedRuns += 1;
     }
+
+    if (Array.isArray(e.rules)) {
+      const firedInRun = new Set();
+      for (const r of e.rules) {
+        if (!r || !r.ruleId) continue;
+        const id = String(r.ruleId);
+        const count = Number.isFinite(r.count) && r.count > 0 ? Math.floor(r.count) : 1;
+        let st = ruleStats.get(id);
+        if (!st) {
+          st = { ruleId: id, hits: 0, runs: 0, cleanStreak: 0, severity: r.severity ?? "warn", lastTs: "" };
+          ruleStats.set(id, st);
+        }
+        st.hits += count;
+        if (r.severity === "error") st.severity = "error";
+        if (e.ts && e.ts > st.lastTs) st.lastTs = e.ts;
+        firedInRun.add(id);
+      }
+      for (const id of firedInRun) {
+        ruleStats.get(id).runs += 1;
+      }
+      ruleRuns.push(firedInRun);
+    }
+  }
+
+  for (const target of new Set([...fpByTarget.keys(), ...ovrByTarget.keys()])) {
+    if (!ruleStats.has(target)) {
+      ruleStats.set(target, { ruleId: target, hits: 0, runs: 0, cleanStreak: 0, severity: "warn", lastTs: "" });
+    }
+  }
+
+  for (const st of ruleStats.values()) {
+    let streak = 0;
+    for (let i = ruleRuns.length - 1; i >= 0; i -= 1) {
+      if (ruleRuns[i].has(st.ruleId)) break;
+      streak += 1;
+    }
+    st.cleanStreak = streak;
   }
 
   const lines = [
     `guard-ai burn-in report [mode=${enabled ? "ON" : "OFF"}] (${entries.length} records, ${LOG_REL})`,
-    `CLI runs: ${runs} (${failedRuns} failed)`,
-    "",
-    "Event counts:",
-    ...[...byEvent.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `  ${k.padEnd(18)} ${v}`),
+    `CLI runs: ${runs} (${failedRuns} failed) · auto-telemetry: ${autoCount} · manual logs: ${manualCount}`,
   ];
 
-  if (byTarget.size) {
-    lines.push("", "By target:");
-    for (const [k, v] of [...byTarget.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`  ${k.padEnd(32)} ${v}`);
+  const sortedRules = [...ruleStats.values()].sort(
+    (a, b) => b.hits - a.hits || (fpByTarget.get(b.ruleId) ?? 0) - (fpByTarget.get(a.ruleId) ?? 0) || a.ruleId.localeCompare(b.ruleId),
+  );
+
+  lines.push("", "Rule telemetry (auto):");
+  if (sortedRules.length === 0) {
+    lines.push("  (no rule hits recorded yet — runs with rules[] will appear here automatically)");
+  } else {
+    const colW = Math.max(24, ...sortedRules.map((r) => r.ruleId.length));
+    lines.push(`  ${"rule".padEnd(colW)}  hits  runs  clean  fp  ovr  last`);
+    for (const r of sortedRules) {
+      const fp = fpByTarget.get(r.ruleId) ?? 0;
+      const ovr = ovrByTarget.get(r.ruleId) ?? 0;
+      const last = r.lastTs ? r.lastTs.slice(0, 10) : "-";
+      lines.push(
+        `  ${r.ruleId.padEnd(colW)}  ${String(r.hits).padStart(4)}  ${String(r.runs).padStart(4)}  ${String(r.cleanStreak).padStart(5)}  ${String(fp).padStart(2)}  ${String(ovr).padStart(3)}  ${last}`,
+      );
     }
   }
 
-  const falsePositives = byEvent.get("false-positive") ?? 0;
-  const overrides = byEvent.get("override") ?? 0;
-  const catches = byEvent.get("catch") ?? 0;
+  lines.push("", "Manual outcomes (escaped bugs / overrides / skills):");
+  if (manualByEvent.size === 0) {
+    lines.push("  (none yet — record linter-missed bugs via `gai log --event catch --target <name> --msg \"...\"`)");
+  } else {
+    for (const [ev, count] of [...manualByEvent.entries()].sort((a, b) => b[1] - a[1])) {
+      lines.push(`  ${ev.padEnd(18)} ${count}`);
+    }
+  }
+
+  const falsePositives = manualByEvent.get("false-positive") ?? 0;
+  const overrides = manualByEvent.get("override") ?? 0;
+  const catches = manualByEvent.get("catch") ?? 0;
+  const gradReady = sortedRules.filter((r) => r.hits > 0 && r.cleanStreak >= 5);
 
   lines.push("", "Improvement hints:");
-  if (catches > 0) lines.push(`  - ${catches} real catch(es): keep or promote those checks higher (types/lint).`);
-  if (falsePositives > 0) lines.push(`  - ${falsePositives} false positive(s): tighten or remove noisy rules.`);
-  if (overrides > 0) lines.push(`  - ${overrides} override(s): investigate why the rule was bypassed.`);
-  if (catches === 0 && falsePositives === 0 && overrides === 0) {
-    lines.push("  - Record real outcomes with `log --event catch|false-positive|override|skill` to evaluate value.");
+  if (gradReady.length > 0) {
+    lines.push(
+      `  - ${gradReady.length} rule(s) clean for >=5 consecutive runs: ${gradReady.map((r) => r.ruleId).join(", ")}`,
+    );
+  }
+  if (falsePositives > 0) {
+    lines.push(`  - ${falsePositives} false positive(s): tighten or remove noisy rules.`);
+  }
+  if (overrides > 0) {
+    lines.push(`  - ${overrides} override(s): investigate why the rule was bypassed.`);
+  }
+  if (catches > 0) {
+    lines.push(`  - ${catches} manual catch(es) outside linter coverage: consider shifting left into types/lint/tests.`);
+  }
+  if (gradReady.length === 0 && falsePositives === 0 && overrides === 0 && catches === 0) {
+    lines.push("  - Keep running `gai lint` / `gai check`; log escaped bugs with `gai log --event catch`.");
   }
 
   return lines.join("\n");

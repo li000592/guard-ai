@@ -18,7 +18,18 @@ import { lintCppFile } from "../src/drogon-lint.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
-import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
+import {
+  MAX_RULES_PER_RUN,
+  appendAutoLog,
+  appendLog,
+  formatBurnInHint,
+  formatReport,
+  isBurnInEnabled,
+  logFilePath,
+  readLogs,
+  setBurnIn,
+  summarizeRuleHits,
+} from "../src/telemetry.mjs";
 import { createStyler, formatBanner, formatStatusOutput } from "../src/ui.mjs";
 
 function makeTemp(prefix) {
@@ -140,6 +151,73 @@ test("burn-in telemetry logs events, respects on/off switch, and summarizes repo
   assert.equal(setBurnIn(dir, true), true);
   assert.ok(appendAutoLog(dir, { cmd: "doctor", exitCode: 0, durationMs: 4 }));
   assert.equal(readLogs(dir).length, 4);
+});
+
+test("burn-in auto telemetry captures bounded rule metadata, separates manual catches, and formats dashboard", () => {
+  const dir = makeTemp("ui-g-telemetry-dashboard-");
+  const absFile = path.join(dir, "src", "foo.cpp");
+  appendAutoLog(dir, {
+    cmd: "lint",
+    exitCode: 1,
+    durationMs: 12,
+    rules: [
+      { ruleId: "drogon/no-sync-db-and-orm", severity: "FAIL", file: absFile, message: "should be stripped" },
+      { ruleId: "drogon/no-sync-db-and-orm", severity: "FAIL", file: absFile, snippet: "secret()" },
+    ],
+  });
+  // Five subsequent clean runs -> clean streak = 5 (ready hint)
+  for (let i = 0; i < 5; i += 1) {
+    appendAutoLog(dir, { cmd: "lint", exitCode: 0, durationMs: 10, rules: [] });
+  }
+  appendLog(dir, { event: "catch", target: "mqtt", msg: "mosquitto_connect_async ENOTCONN" });
+  appendLog(dir, { event: "false-positive", target: "drogon/no-sync-db-and-orm", msg: "migration tool" });
+
+  const logs = readLogs(dir);
+  const firstRule = logs[0].rules[0];
+  assert.deepEqual(firstRule, {
+    ruleId: "drogon/no-sync-db-and-orm",
+    severity: "error",
+    count: 2,
+    file: "src/foo.cpp",
+  });
+  assert.equal(JSON.stringify(logs[0]).includes("secret()"), false);
+  assert.equal(JSON.stringify(logs[0]).includes("should be stripped"), false);
+
+  // Per-run cap works
+  const many = Array.from({ length: MAX_RULES_PER_RUN + 25 }, (_, i) => ({
+    ruleId: `rule-${i}`,
+    severity: "warn",
+    file: "src/a.ts",
+  }));
+  const capped = summarizeRuleHits(dir, many);
+  assert.equal(capped.rules.length, MAX_RULES_PER_RUN);
+  assert.equal(capped.truncated, 25);
+
+  const report = formatReport(dir);
+  assert.ok(report.includes("Rule telemetry (auto):"), report);
+  assert.ok(report.includes("drogon/no-sync-db-and-orm"), report);
+  assert.ok(report.includes("clean for >=5 consecutive runs"), report);
+  assert.ok(report.includes("Manual outcomes (escaped bugs / overrides / skills):"), report);
+  assert.ok(report.includes("manual catch(es) outside linter coverage"), report);
+
+  assert.equal(formatBurnInHint(dir, true), "burn-in: 6 runs logged · run 'gai report' to review rules");
+  assert.equal(
+    formatBurnInHint(dir, true, [
+      { ruleId: "drogon/no-sync-db-and-orm", count: 2 },
+      { ruleId: "cpp/no-bare-nolint", count: 1 },
+    ]),
+    "burn-in: 6 runs logged · hit: drogon/no-sync-db-and-orm (2), cpp/no-bare-nolint (1)\nfeedback: gai log --event false-positive|catch --target <rule>",
+  );
+  assert.equal(formatBurnInHint(dir, false), "");
+
+  // File size rotation keeps valid JSONL lines
+  const bigMsg = "x".repeat(120 * 1024);
+  for (let i = 0; i < 6; i += 1) {
+    appendLog(dir, { event: "note", msg: bigMsg });
+  }
+  const rotatedSize = fs.statSync(logFilePath(dir)).size;
+  assert.ok(rotatedSize <= 512 * 1024, `expected <= 512KB, got ${rotatedSize}`);
+  assert.ok(readLogs(dir).length >= 1);
 });
 
 test("findStaleDocPaths flags missing files and ignores valid refs", () => {
