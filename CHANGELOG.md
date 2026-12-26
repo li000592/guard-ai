@@ -8,8 +8,13 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 
+- Automatic rule-level burn-in telemetry (`{ ruleId, severity, count, file }`, relative POSIX paths only, capped at 200 rules per run with 512KB log rotation) in `gai lint`, `gai integrity`, and `gai check`.
+- Upgraded `gai report` rule dashboard separating auto-telemetry (`hits`, `runs`, clean streak, `fp`, `ovr`) from manual `gai log` outcomes (escaped bugs outside linter coverage).
+- Compact 1-line (0 findings) or 2-line (hits + feedback command) burn-in summary hint when `burnIn: true`.
 - Documented release flow, `CHANGELOG.md`, and CI checks that keep `package.json`, git tags, npm, and GitHub Releases aligned.
 
 ## [0.2.5] - 2026-12-26
