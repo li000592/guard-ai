@@ -12,7 +12,7 @@ import {
   verifyNpmPackages,
 } from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
-import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runDoctor, runLint } from "../src/doctor.mjs";
+import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { appendAutoLog, appendLog, formatReport, isBurnInEnabled, readLogs, setBurnIn } from "../src/telemetry.mjs";
 
@@ -390,7 +390,7 @@ test("runLint enforces custom rules in both plain and vite-plus repos", () => {
   assert.ok(vpRes.text.includes("no-explanatory-comments"), vpRes.text);
 });
 
-test("doctor flags placeholder feature-map and missing real evidence as WARN", () => {
+test("doctor and check flag placeholder feature-map, reject fake evidence, and pass with valid PNG evidence", () => {
   const dir = makeTemp("ui-g-doc-ready-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "index.ts"), "export const ok = 1;\n");
@@ -404,13 +404,61 @@ test("doctor flags placeholder feature-map and missing real evidence as WARN", (
   assert.ok(firstDoc.text.includes("template placeholders remain"), firstDoc.text);
   assert.ok(firstDoc.text.includes("none recorded yet"), firstDoc.text);
 
+  const firstCheck = runCheck(dir);
+  assert.equal(firstCheck.exitCode, 1, firstCheck.text);
+  assert.ok(firstCheck.text.includes("FAIL  docs/feature-map.md"), firstCheck.text);
+  assert.ok(firstCheck.text.includes("FAIL  verification evidence"), firstCheck.text);
+
   fs.writeFileSync(path.join(dir, "docs", "feature-map.md"), "# Feature Map\n\n## Home\nReal populated map.\n");
   fs.mkdirSync(path.join(dir, ".guardrails", "evidence"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".guardrails", "evidence", "01-home.png"), "fake-png-bytes");
+  assert.equal(hasRealEvidence(dir), false);
+
+  const validPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(300, 1),
+  ]);
+  fs.writeFileSync(path.join(dir, ".guardrails", "evidence", "01-home.png"), validPng);
 
   assert.equal(isFeatureMapPlaceholder(dir), false);
   assert.equal(hasRealEvidence(dir), true);
   const secondDoc = runDoctor(dir);
   assert.equal(secondDoc.fail, 0, secondDoc.text);
   assert.equal(secondDoc.warn, 0, secondDoc.text);
+});
+
+test("init upgrades legacy guardrails scripts without clobbering custom scripts", () => {
+  const legacyDir = makeTemp("ui-g-upgrade-");
+  fs.writeFileSync(
+    path.join(legacyDir, "package.json"),
+    JSON.stringify({
+      name: "legacy-vp",
+      devDependencies: { "vite-plus": "1.0.0" },
+      scripts: {
+        "guardrails:lint": "vp lint",
+        "guardrails:check": "npm run guardrails:lint && npm run verify:doctor",
+        "verify:doctor": "node scripts/verify.mjs --doctor",
+      },
+    }, null, 2),
+  );
+  runInit(legacyDir, { dryRun: false, stack: "web" });
+  const upgradedPkg = JSON.parse(fs.readFileSync(path.join(legacyDir, "package.json"), "utf8"));
+  assert.equal(upgradedPkg.scripts["guardrails:lint"], "gai lint");
+  assert.equal(upgradedPkg.scripts["guardrails:check"], "gai check");
+
+  const customDir = makeTemp("ui-g-custom-");
+  fs.writeFileSync(
+    path.join(customDir, "package.json"),
+    JSON.stringify({
+      name: "custom-scripts",
+      scripts: {
+        "guardrails:lint": "echo my-custom-lint",
+        "guardrails:check": "echo my-custom-check",
+      },
+    }, null, 2),
+  );
+  runInit(customDir, { dryRun: false, stack: "web" });
+  const customPkg = JSON.parse(fs.readFileSync(path.join(customDir, "package.json"), "utf8"));
+  assert.equal(customPkg.scripts["guardrails:lint"], "echo my-custom-lint");
+  assert.equal(customPkg.scripts["guardrails:check"], "echo my-custom-check");
 });

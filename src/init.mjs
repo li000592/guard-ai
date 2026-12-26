@@ -367,6 +367,12 @@ function planEslintIntegration(plans, root, info) {
   else plans.push({ rel: flat, action: "merge", contents: result.source, kind: "integration" });
 }
 
+const LEGACY_GUARDRAILS_LINT_SCRIPTS = new Set([
+  "vp lint",
+  "vp lint && gai lint",
+  "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
+]);
+
 function planPackageScripts(plans, root, pm) {
   const rel = "package.json";
   const abs = path.join(root, rel);
@@ -378,35 +384,47 @@ function planPackageScripts(plans, root, pm) {
   const pkg = JSON.parse(raw);
   const scripts = { ...(pkg.scripts ?? {}) };
   const rp = runPrefix(pm);
-  const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-  const useVp = Boolean(deps["vite-plus"] || scripts.lint === "vp lint");
   const wanted = {
     "verify:doctor": "node scripts/verify.mjs --doctor",
-    "guardrails:lint": useVp
-      ? "vp lint && gai lint"
-      : "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
-    "guardrails:check": `${rp} guardrails:lint && ${rp} verify:doctor`,
+    "guardrails:lint": "gai lint",
+    "guardrails:check": "gai check",
   };
+  const legacyCheckScript = `${rp} guardrails:lint && ${rp} verify:doctor`;
   const added = [];
+  const upgraded = [];
   const kept = [];
   for (const [k, v] of Object.entries(wanted)) {
     if (scripts[k] == null) {
       scripts[k] = v;
       added.push(k);
-    } else if (scripts[k] !== v) kept.push(k);
+    } else if (scripts[k] === v) {
+      continue;
+    } else if (
+      (k === "guardrails:lint" && LEGACY_GUARDRAILS_LINT_SCRIPTS.has(scripts[k])) ||
+      (k === "guardrails:check" && scripts[k] === legacyCheckScript)
+    ) {
+      scripts[k] = v;
+      upgraded.push(k);
+    } else {
+      kept.push(k);
+    }
   }
-  if (!added.length) {
+  if (!added.length && !upgraded.length) {
     plans.push({ rel, action: "unchanged", kind: "scripts" });
     return;
   }
   pkg.scripts = scripts;
   const indent = raw.match(/\n([ \t]+)"/)?.[1] ?? "  ";
+  const notes = [];
+  if (added.length) notes.push("added " + added.join(", "));
+  if (upgraded.length) notes.push("upgraded " + upgraded.join(", "));
+  if (kept.length) notes.push("kept " + kept.join(", "));
   plans.push({
     rel,
     action: "merge",
     contents: JSON.stringify(pkg, null, indent) + "\n",
     kind: "scripts",
-    note: "added " + added.join(", ") + (kept.length ? "; kept " + kept.join(", ") : ""),
+    note: notes.join("; "),
   });
 }
 

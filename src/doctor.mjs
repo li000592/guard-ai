@@ -31,6 +31,56 @@ export function isFeatureMapPlaceholder(root) {
   return /_\(fill in|_\(\.\.\.\)_/.test(text);
 }
 
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+
+function isValidEvidenceFile(abs, name, size) {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".png")) {
+    if (size < 256) return false;
+    const buf = Buffer.alloc(8);
+    const fd = fs.openSync(abs, "r");
+    try {
+      fs.readSync(fd, buf, 0, 8, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.equals(PNG_MAGIC);
+  }
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+    if (size < 256) return false;
+    const buf = Buffer.alloc(3);
+    const fd = fs.openSync(abs, "r");
+    try {
+      fs.readSync(fd, buf, 0, 3, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.equals(JPEG_MAGIC);
+  }
+  if (lower.endsWith(".webp")) {
+    if (size < 256) return false;
+    const buf = Buffer.alloc(12);
+    const fd = fs.openSync(abs, "r");
+    try {
+      fs.readSync(fd, buf, 0, 12, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  if (lower.endsWith(".webm") || lower.endsWith(".mp4")) {
+    return size >= 1024;
+  }
+  if (lower.endsWith(".txt") || lower.endsWith(".log") || lower.endsWith(".json")) {
+    if (size < 64) return false;
+    const text = fs.readFileSync(abs, "utf8");
+    if (text.includes("replace with real Playwright screenshot")) return false;
+    return true;
+  }
+  return false;
+}
+
 export function hasRealEvidence(root) {
   const dir = path.join(root, ".guardrails", "evidence");
   if (!exists(dir)) return false;
@@ -40,12 +90,8 @@ export function hasRealEvidence(root) {
     const abs = path.join(dir, name);
     try {
       const stat = fs.statSync(abs);
-      if (!stat.isFile() || stat.size === 0) return false;
-      if (name.endsWith(".txt")) {
-        const text = fs.readFileSync(abs, "utf8");
-        if (text.includes("replace with real Playwright screenshot")) return false;
-      }
-      return true;
+      if (!stat.isFile()) return false;
+      return isValidEvidenceFile(abs, name, stat.size);
     } catch {
       return false;
     }
@@ -268,6 +314,20 @@ export function runCheck(root) {
     parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
   } else {
     parts.push("PASS  doc path refs — all referenced files exist");
+  }
+
+  if (isFeatureMapPlaceholder(root)) {
+    parts.push("FAIL  docs/feature-map.md — template placeholders remain (populate via create-verification-skill)");
+    code = 1;
+  } else {
+    parts.push("PASS  docs/feature-map.md — populated");
+  }
+
+  if (hasRealEvidence(root)) {
+    parts.push("PASS  verification evidence — real artifact found in .guardrails/evidence/");
+  } else {
+    parts.push("FAIL  verification evidence — no valid artifact recorded in .guardrails/evidence/ (run scripts/verify.mjs or E2E)");
+    code = 1;
   }
 
   const verify = path.join(root, "scripts", "verify.mjs");
