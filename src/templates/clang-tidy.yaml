@@ -1,26 +1,24 @@
 # High-ROI clang-tidy baseline for AI-assisted C++20/23 services (OpenWrt / Drogon).
 # Pair with compiler flags: -Wall -Wextra -Werror -Werror=old-style-cast -Wunused-result
 #
-# What each check prevents:
-# - cert-env33-c: bans system() / popen() (use fork/execvp or posix_spawn wrapper instead)
-# - cppcoreguidelines-owning-memory: bans raw new/delete and malloc/free (use std::unique_ptr / containers)
-# - cppcoreguidelines-pro-type-cstyle-cast: bans (T)x C-style casts (use static_cast / std::bit_cast)
-# - cppcoreguidelines-pro-type-reinterpret-cast: bans reinterpret_cast in business code
-# - cppcoreguidelines-pro-type-const-cast: bans const_cast in business code
-# - concurrency-*: flags unsafe concurrent patterns and lock misuse
-# - bugprone-not-null-terminated-result: catches unsafe C string functions (strcpy/sprintf/strcat)
+# Do not enable:
+# - cppcoreguidelines-owning-memory: false-positives app().getPlugin<T>() and trantor::EventLoop*
+# - cppcoreguidelines-avoid-capturing-lambda-coroutines: false-positives drogon::async_func([...]->Task<>)
+#   Drogon capturing-lambda checks belong to gai lint (drogon/no-capturing-asynctask-lambda, Phase 2).
 #
-# Note: Prefer .find() / .contains() / .at() over std::map::operator[] on read paths.
+# Phase 2 AST parsing, if added, should prefer web-tree-sitter (WASM) over native N-API bindings.
 
 Checks: >-
   -*,
   cert-env33-c,
-  cppcoreguidelines-owning-memory,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  concurrency-*,
+  performance-*,
   cppcoreguidelines-pro-type-cstyle-cast,
   cppcoreguidelines-pro-type-reinterpret-cast,
   cppcoreguidelines-pro-type-const-cast,
-  concurrency-*,
-  bugprone-not-null-terminated-result
+  -cppcoreguidelines-avoid-capturing-lambda-coroutines
 
-WarningsAsErrors: '*'
-HeaderFilterRegex: '^(src|include)/'
+WarningsAsErrors: 'bugprone-use-after-move,clang-analyzer-core.*'
+HeaderFilterRegex: '^(?!.*/(models|views|build|third_party)/).*$'

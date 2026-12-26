@@ -697,6 +697,10 @@ test("detects Drogon C++ stack and scaffolds .clang-tidy, .clang-format, and .ed
   assert.ok(fs.existsSync(path.join(dir, ".clang-tidy")));
   assert.ok(fs.existsSync(path.join(dir, ".clang-format")));
   assert.ok(fs.existsSync(path.join(dir, ".editorconfig")));
+  const tidy = fs.readFileSync(path.join(dir, ".clang-tidy"), "utf8");
+  assert.ok(tidy.includes("bugprone-*"), tidy);
+  assert.equal(/^\s*cppcoreguidelines-owning-memory,/m.test(tidy), false, tidy);
+  assert.ok(tidy.includes("bugprone-use-after-move"), tidy);
   assert.equal(fs.existsSync(path.join(dir, "eslint.config.guardrails.mjs")), false);
   const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
   assert.ok(agents.includes("Drogon C++20/23 Web Server"));
