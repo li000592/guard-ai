@@ -266,7 +266,8 @@ async function main() {
     }
   } else if (opts.cmd === "log") {
     if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");
-    if (!isBurnInEnabled(root)) {
+    const { config: userConfig } = await loadUserConfig(root);
+    if (!isBurnInEnabled(root, userConfig)) {
       console.log("Skipped: burn-in mode is OFF. Enable with: gai burn-in on");
       return;
     }

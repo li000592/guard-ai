@@ -8,6 +8,11 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+
+- `gai integrity` now ignores commented-out assertions (JS/TS/C++/Rust/Go and Python `#` comments) when counting added assertions, catching commented-out `expect(...)` / `assert` lines as `weakened-assertions`.
+- `gai log` now loads `guard.config.mjs` via `loadUserConfig` before checking burn-in mode, matching the other CLI commands.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

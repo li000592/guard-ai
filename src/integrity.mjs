@@ -16,6 +16,7 @@ const GTEST_DISABLED_RE =
   /\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*[^,\n]+,\s*DISABLED_[A-Za-z0-9_]+\s*\)/;
 
 const ASSERT_RE = /\b(?:expect\s*\(|assert(?:\.[a-zA-Z_]+|\s*\(|!))/;
+const PY_ASSERT_RE = /(?:^\s*|[;:]\s*)assert\s+(?!=)\S|\bpytest\.raises\s*\(/;
 
 const SUPPRESSION_RE =
   /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
@@ -149,6 +150,7 @@ export function analyzeDiffIntegrity(diffText) {
 
   let currentFile = null;
   let scan = createScanState();
+  let delScan = createScanState();
   const assertStats = new Map();
   const removedCoverage = new Map();
   const addedCoverage = new Map();
@@ -158,11 +160,13 @@ export function analyzeDiffIntegrity(diffText) {
       const target = rawLine.slice(4).trim();
       currentFile = target === "/dev/null" ? null : target.replace(/^b\//, "");
       scan = createScanState();
+      delScan = createScanState();
       continue;
     }
     if (!currentFile) continue;
     if (rawLine.startsWith("@@")) {
       scan = createScanState();
+      delScan = createScanState();
       continue;
     }
     if (rawLine.startsWith("---") || rawLine.startsWith("diff --git")) {
@@ -176,14 +180,17 @@ export function analyzeDiffIntegrity(diffText) {
 
     if (isTestFile(currentFile)) {
       const stat = assertStats.get(currentFile) ?? { added: 0, removed: 0 };
-      if (ASSERT_RE.test(body)) {
+      const code = isAdd ? takeCodeFromLine(body, scan) : takeCodeFromLine(body, delScan);
+      const isPy = currentFile.endsWith(".py");
+      const assertCode = isPy ? code.replace(/#.*$/, "") : code;
+      if (ASSERT_RE.test(assertCode) || (isPy && PY_ASSERT_RE.test(assertCode))) {
         if (isAdd) stat.added += 1;
         else stat.removed += 1;
       }
       assertStats.set(currentFile, stat);
 
       if (isAdd) {
-        const skipM = takeCodeFromLine(body, scan).match(SKIP_TEST_RE);
+        const skipM = code.match(SKIP_TEST_RE);
         if (skipM) {
           const token = skipM[0].replace(/\s*\($/, "");
           findings.push({

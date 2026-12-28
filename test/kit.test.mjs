@@ -462,6 +462,42 @@ test("analyzeDiffIntegrity ignores it.skip inside strings and comments, but stil
   );
 });
 
+test("analyzeDiffIntegrity flags commented-out assertions as weakened-assertions", () => {
+  const jsCommented = `diff --git a/src/auth.test.ts b/src/auth.test.ts
+--- a/src/auth.test.ts
++++ b/src/auth.test.ts
+@@ -4,1 +4,1 @@
+-  expect(result).toBe(42);
++  // expect(result).toBe(42);
+`;
+  assert.ok(
+    analyzeDiffIntegrity(jsCommented).some((f) => f.severity === "WARN" && f.kind === "weakened-assertions"),
+  );
+
+  const pyCommented = `diff --git a/tests/test_auth.py b/tests/test_auth.py
+--- a/tests/test_auth.py
++++ b/tests/test_auth.py
+@@ -4,1 +4,1 @@
+-    assert result == 42
++    # assert result == 42
+`;
+  assert.ok(
+    analyzeDiffIntegrity(pyCommented).some((f) => f.severity === "WARN" && f.kind === "weakened-assertions"),
+  );
+
+  const validReplace = `diff --git a/src/auth.test.ts b/src/auth.test.ts
+--- a/src/auth.test.ts
++++ b/src/auth.test.ts
+@@ -4,1 +4,1 @@
+-  expect(result).toBe(42);
++  expect(result).toStrictEqual(42);
+`;
+  assert.equal(
+    analyzeDiffIntegrity(validReplace).some((f) => f.kind === "weakened-assertions"),
+    false,
+  );
+});
+
 test("verifyNpmPackages flags hallucinated 404, deprecated, and <7d-old packages", async () => {
   const pkgDiff = `--- a/package.json
 +++ b/package.json
