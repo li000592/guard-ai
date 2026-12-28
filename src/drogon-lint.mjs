@@ -21,8 +21,15 @@ const REQUIRE_RE = /\bREQUIRE(?:_THROWS_AS|_THROWS|_NOTHROW)?\s*\(/g;
 const FAST_DB_RE = /\bgetFastDbClient\s*\(/;
 const FAST_REDIS_RE = /\bgetFastRedisClient\s*\(/;
 const SYNC_NAME_RE = /\b(execSqlSync|execCommandSync|sync_wait)\b/g;
-const ASYNC_FUTURE_GET_RE = /\bexecSqlAsyncFuture\s*\([\s\S]*?\)\s*\.get\s*\(/g;
+const ASYNC_FUTURE_GET_RE = /\bexecSqlAsyncFuture\s*\([\s\S]*?\)\s*\.\s*(?:get|wait|wait_for|wait_until)\s*\(/g;
 const NEW_TRANSACTION_RE = /\bnewTransaction\s*\(/g;
+const SLEEP_NAME_RE = /\b(sleep_for|sleep_until|sleep|usleep|nanosleep)\b/g;
+const SHELL_NAME_RE = /\b(system|popen|_popen)\b/g;
+const THREAD_HINT_RE = /#\s*include\s*<thread>|\bstd::thread\b/;
+const DETACH_RE = /(?:\.|->)\s*detach\s*\(\s*\)/g;
+const FUTURE_METHOD_RE = /\b(get|wait|wait_for|wait_until)\s*\(/g;
+const FUTURE_RHS_RE = /\b(?:execSqlAsyncFuture|std::async)\s*\(/;
+const STDOUT_LOG_RE = /\bstd::(?:cout|cerr)\s*<</g;
 const TEST_CTX_ARG_RE = /\b[A-Za-z_]\w*\s*\([^;]*\bTEST_CTX\b/;
 const TEST_CTX_OR_ASSERT_RE = new RegExp(`\\bTEST_CTX\\b|${ASSERT_RE.source}`);
 const GTEST_ASSERT_RE =
@@ -343,6 +350,154 @@ function scanSyncApis(rel, source, scanned, findings) {
       push(findings, "FAIL", "drogon/no-sync-db-and-orm", rel, lineOf(index), "sync newTransaction on FastDbClient can deadlock; use the async/coro transaction API");
     }
   });
+
+  if (!testFile) {
+    scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings);
+  }
+}
+
+function isNonMemberCallSite(stripped, nameIndex, openParen, allowAnyNamespace = false) {
+  const close = findMatchingParen(stripped, openParen);
+  if (close < 0) return false;
+  const after = skipDeclSuffix(stripped, close + 1);
+  if (stripped[after] === "{") return false;
+
+  const prev = prevToken(stripped, nameIndex);
+  if (prev.token === "." || prev.token === "->") return false;
+  if (prev.token === "::") {
+    if (allowAnyNamespace) return true;
+    const owner = prevToken(stripped, prev.start);
+    if (!owner.token || owner.token === "std" || CALL_PREFIX.has(owner.token) || "=,;{}()[]?:!".includes(owner.token)) {
+      return true;
+    }
+    return false;
+  }
+  if (CALL_PREFIX.has(prev.token)) return true;
+  if (!prev.token) return true;
+  return "=,;{}()[]?:!".includes(prev.token);
+}
+
+function hasFutureDeclInScope(stripped, scope, name, beforeIndex) {
+  const from = scope.parent ? scope.start + 1 : 0;
+  const to = Math.min(beforeIndex, scope.parent ? scope.end : stripped.length);
+  const re = new RegExp(`\\bstd::(?:shared_)?future\\s*<[^;{}]*>\\s*${name}\\b`);
+  let depth = 0;
+  let chunkStart = from;
+  for (let i = from; i <= to; i += 1) {
+    const c = i < to ? stripped[i] : "{";
+    if (c === "{" || c === "}") {
+      if (depth === 0 && i > chunkStart) {
+        if (re.test(stripped.slice(chunkStart, i))) return true;
+      }
+      if (c === "{") depth += 1;
+      else depth = Math.max(0, depth - 1);
+      if (depth === 0) chunkStart = i + 1;
+    }
+  }
+  return false;
+}
+
+function nameIsFuture(stripped, scopes, index, name) {
+  let scope = enclosingScope(scopes, index);
+  while (scope) {
+    const assigned = lastLocalAssignment(stripped, scope, name, index);
+    if (assigned) {
+      if (FUTURE_RHS_RE.test(assigned.rhs)) return true;
+      if (hasFutureDeclInScope(stripped, scope, name, assigned.index + name.length)) {
+        const before = stripped.slice(Math.max(0, assigned.index - 64), assigned.index);
+        if (/\bfuture\s*<[^>]*>\s*$/.test(before)) return true;
+      }
+      return false;
+    }
+    if (hasFutureDeclInScope(stripped, scope, name, index)) return true;
+    scope = scope.parent;
+  }
+  return false;
+}
+
+function scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings) {
+  if (!mainFile) {
+    SLEEP_NAME_RE.lastIndex = 0;
+    let match;
+    while ((match = SLEEP_NAME_RE.exec(stripped))) {
+      const name = match[1];
+      const open = skipWs(stripped, match.index + name.length);
+      if (stripped[open] !== "(") continue;
+      const allowNs = name === "sleep_for" || name === "sleep_until";
+      if (!isNonMemberCallSite(stripped, match.index, open, allowNs)) continue;
+      push(
+        findings,
+        "FAIL",
+        "drogon/no-blocking-sleep",
+        rel,
+        lineOf(match.index),
+        `${name}() blocks the Drogon event loop; use loop->runAfter() or async timers instead`,
+      );
+    }
+  }
+
+  SHELL_NAME_RE.lastIndex = 0;
+  let shellMatch;
+  while ((shellMatch = SHELL_NAME_RE.exec(stripped))) {
+    const name = shellMatch[1];
+    const open = skipWs(stripped, shellMatch.index + name.length);
+    if (stripped[open] !== "(") continue;
+    if (!isNonMemberCallSite(stripped, shellMatch.index, open, false)) continue;
+    push(
+      findings,
+      "FAIL",
+      "cpp/no-shell-exec",
+      rel,
+      lineOf(shellMatch.index),
+      `${name}() spawns a shell command and risks injection/blocking; use execve/posix_spawn with explicit argv`,
+    );
+  }
+
+  if (THREAD_HINT_RE.test(stripped)) {
+    DETACH_RE.lastIndex = 0;
+    let detachMatch;
+    while ((detachMatch = DETACH_RE.exec(stripped))) {
+      push(
+        findings,
+        "FAIL",
+        "cpp/no-detached-thread",
+        rel,
+        lineOf(detachMatch.index),
+        "std::thread::detach() drops lifetime ownership; use std::jthread or join before shutdown",
+      );
+    }
+  }
+
+  if (!mainFile) {
+    FUTURE_METHOD_RE.lastIndex = 0;
+    let futMatch;
+    while ((futMatch = FUTURE_METHOD_RE.exec(stripped))) {
+      const name = receiverName(stripped, futMatch.index);
+      if (!name) continue;
+      if (!nameIsFuture(stripped, scopes, futMatch.index, name)) continue;
+      push(
+        findings,
+        "FAIL",
+        "drogon/no-sync-future-wait",
+        rel,
+        lineOf(futMatch.index),
+        `${name}.${futMatch[1]}() blocks the event loop thread; use co_await or async callbacks`,
+      );
+    }
+
+    STDOUT_LOG_RE.lastIndex = 0;
+    let logMatch;
+    while ((logMatch = STDOUT_LOG_RE.exec(stripped))) {
+      push(
+        findings,
+        "WARN",
+        "drogon/no-stdout-logging",
+        rel,
+        lineOf(logMatch.index),
+        "prefer Drogon/Trantor LOG_INFO / LOG_WARN / LOG_ERROR over std::cout / std::cerr",
+      );
+    }
+  }
 }
 
 function extractMacroBlocks(source, scanned, macro) {

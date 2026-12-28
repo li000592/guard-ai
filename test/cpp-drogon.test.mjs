@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { detect } from "../src/detect.mjs";
 import { runInit } from "../src/init.mjs";
-import { runLint } from "../src/doctor.mjs";
+import { findCompileCommandsDir, runCheck, runClangTidyCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { isCppTestPath } from "../src/cpp-scan.mjs";
 import { lintCppFile, runDrogonLint } from "../src/drogon-lint.mjs";
 
@@ -255,4 +256,178 @@ test("pure Drogon and mixed JS+Drogon init stay idempotent across a second run",
   assert.equal(mixedCaps.js, true);
   assert.equal(mixedCaps.cpp, true);
   assert.equal(mixedSecond.plan.plans.some((p) => ["create", "overwrite", "merge"].includes(p.action)), false);
+});
+
+test("detects nested Drogon CMakeLists and ignores target/ during detection and lint", () => {
+  const dir = makeTemp("ui-g-nested-drogon-");
+  fs.mkdirSync(path.join(dir, "services", "drogon-server"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "services", "drogon-server", "CMakeLists.txt"),
+    "find_package(Drogon REQUIRED)\n",
+  );
+  fs.mkdirSync(path.join(dir, "services", "drogon-server", "controllers"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "services", "drogon-server", "controllers", "ok.cc"),
+    "int ok() { return 1; }\n",
+  );
+  fs.mkdirSync(path.join(dir, "target", "generated"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "target", "generated", "ignored.cc"), "int bad() { return 1; } // NOLINT\n");
+
+  const info = detect(dir);
+  assert.equal(info.stack.kind, "drogon");
+  assert.equal(info.capabilities.js, false);
+  assert.equal(info.capabilities.cpp, true);
+
+  const lint = runDrogonLint(dir);
+  assert.equal(lint.exitCode, 0, lint.text);
+  assert.ok(lint.text.includes("1 C++ files"), lint.text);
+});
+
+test("pure Drogon doctor and check pass without package.json, feature-map, or UI screenshot", async () => {
+  const dir = makeTemp("ui-g-drogon-check-");
+  fs.writeFileSync(path.join(dir, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  fs.mkdirSync(path.join(dir, "controllers"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "controllers", "Health.cc"), "int health() { return 200; }\n");
+  runInit(dir, { dryRun: false });
+
+  const doc = runDoctor(dir);
+  assert.equal(doc.fail, 0, doc.text);
+  assert.ok(doc.text.includes("kind=cpp"), doc.text);
+  assert.ok(doc.text.includes("PASS  clang-tidy config"), doc.text);
+  assert.ok(doc.text.includes("PASS  clang-format config"), doc.text);
+  assert.ok(doc.text.includes("PASS  Drogon C++ rules"), doc.text);
+  assert.ok(!doc.text.includes("guard-ai dependency"), doc.text);
+  assert.ok(!doc.text.includes("docs/feature-map.md"), doc.text);
+
+  const check = await runCheck(dir);
+  assert.equal(check.exitCode, 0, check.text);
+  assert.ok(check.text.includes("drogon lint"), check.text);
+  assert.ok(check.text.includes("integrity"), check.text);
+  assert.ok(check.text.includes("clang-tidy"), check.text);
+  assert.ok(check.text.includes("PASS  doc path refs"), check.text);
+  assert.ok(!check.text.includes("docs/feature-map.md"), check.text);
+  assert.ok(!check.text.includes("verification evidence"), check.text);
+});
+
+test("runClangTidyCheck finds nested compile_commands.json, skips cleanly when missing, and reports errors", () => {
+  const dir = makeTemp("ui-g-tidy-");
+  spawnSync("git", ["init"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "dev@example.com"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "dev"], { cwd: dir });
+  const srcDir = path.join(dir, "services", "api", "src");
+  const buildDir = path.join(dir, "services", "api", "build");
+  fs.mkdirSync(srcDir, { recursive: true });
+  const srcFile = path.join(srcDir, "main.cpp");
+  fs.writeFileSync(srcFile, "int main() { return 0; }\n");
+
+  const missingDb = runClangTidyCheck(dir);
+  assert.equal(missingDb.status, "WARN");
+  assert.equal(missingDb.exitCode, 0);
+
+  fs.mkdirSync(buildDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(buildDir, "compile_commands.json"),
+    JSON.stringify([{ directory: buildDir, file: srcFile, command: `c++ -c ${srcFile}` }]),
+  );
+  assert.equal(findCompileCommandsDir(dir), buildDir);
+
+  const missingBin = runClangTidyCheck(dir, { clangTidyBin: "/nonexistent/clang-tidy" });
+  assert.equal(missingBin.status, "WARN");
+  assert.equal(missingBin.exitCode, 0);
+
+  const mockBin = path.join(dir, "mock-clang-tidy.sh");
+  fs.writeFileSync(
+    mockBin,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "mock clang-tidy 18.0"; exit 0; fi
+if [ "$MOCK_MODE" = "fail" ]; then
+  echo "${srcFile}:1:1: error: use after move [bugprone-use-after-move]"
+  exit 1
+fi
+exit 0
+`,
+  );
+  fs.chmodSync(mockBin, 0o755);
+
+  const prevMode = process.env.MOCK_MODE;
+  try {
+    process.env.MOCK_MODE = "fail";
+    const failRes = runClangTidyCheck(dir, { clangTidyBin: mockBin });
+    assert.equal(failRes.status, "FAIL", failRes.text);
+    assert.equal(failRes.exitCode, 1, failRes.text);
+    assert.ok(failRes.findings.some((f) => f.ruleId === "clang-tidy/bugprone-use-after-move"), JSON.stringify(failRes.findings));
+
+    process.env.MOCK_MODE = "pass";
+    const passRes = runClangTidyCheck(dir, { clangTidyBin: mockBin });
+    assert.equal(passRes.status, "PASS", passRes.text);
+    assert.equal(passRes.exitCode, 0, passRes.text);
+  } finally {
+    if (prevMode === undefined) delete process.env.MOCK_MODE;
+    else process.env.MOCK_MODE = prevMode;
+  }
+});
+
+test("Drogon runtime safety rules catch sleep, shell exec, detach, future waits, and stdout logging without false positives", () => {
+  const sleepBad = lintCppFile(
+    "controllers/Job.cc",
+    "void run() {\n  std::this_thread::sleep_for(std::chrono::seconds(1));\n  ::sleep(2);\n}\n",
+  );
+  assert.equal(sleepBad.filter((f) => f.rule === "drogon/no-blocking-sleep").length, 2, JSON.stringify(sleepBad));
+
+  const sleepOk = lintCppFile(
+    "controllers/Job.cc",
+    "void run(Worker *w) { w->sleep(1); }\nvoid main_unused() {}\n",
+  );
+  assert.equal(sleepOk.some((f) => f.rule === "drogon/no-blocking-sleep"), false, JSON.stringify(sleepOk));
+
+  const shellBad = lintCppFile(
+    "controllers/Cmd.cc",
+    'void run() {\n  std::system("ls");\n  popen("uname", "r");\n}\n',
+  );
+  assert.equal(shellBad.filter((f) => f.rule === "cpp/no-shell-exec").length, 2, JSON.stringify(shellBad));
+
+  const shellOk = lintCppFile(
+    "controllers/Cmd.cc",
+    "void run(Audio *a) { a->system(); }\nint system(const char *cmd);\n",
+  );
+  assert.equal(shellOk.some((f) => f.rule === "cpp/no-shell-exec"), false, JSON.stringify(shellOk));
+
+  const detachBad = lintCppFile(
+    "controllers/Bg.cc",
+    "#include <thread>\nvoid run() { std::thread t([]{}); t.detach(); }\n",
+  );
+  assert.ok(kinds(detachBad).includes("FAIL:cpp/no-detached-thread"), JSON.stringify(detachBad));
+
+  const detachOk = lintCppFile(
+    "controllers/Bg.cc",
+    "void run(Session *s) { s->detach(); }\n",
+  );
+  assert.equal(detachOk.some((f) => f.rule === "cpp/no-detached-thread"), false, JSON.stringify(detachOk));
+
+  const futureBad = lintCppFile(
+    "controllers/Db.cc",
+    'void run() {\n  auto f = db->execSqlAsyncFuture("select 1");\n  f.get();\n  auto g = std::async([]{ return 1; });\n  g.wait();\n  db->execSqlAsyncFuture("select 2").wait_for(std::chrono::seconds(1));\n}\n',
+  );
+  assert.equal(futureBad.filter((f) => f.rule === "drogon/no-sync-future-wait").length, 2, JSON.stringify(futureBad));
+  assert.ok(kinds(futureBad).includes("FAIL:drogon/no-sync-db-and-orm"), JSON.stringify(futureBad));
+
+  const smartPtrOk = lintCppFile(
+    "controllers/Db.cc",
+    "void run() { auto ptr = std::make_unique<int>(1); auto *raw = ptr.get(); }\n",
+  );
+  assert.equal(smartPtrOk.some((f) => f.rule === "drogon/no-sync-future-wait"), false, JSON.stringify(smartPtrOk));
+
+  const coutWarn = lintCppFile(
+    "controllers/Db.cc",
+    'void run() { std::cout << "hi" << std::endl; }\n',
+  );
+  assert.ok(kinds(coutWarn).includes("WARN:drogon/no-stdout-logging"), JSON.stringify(coutWarn));
+  assert.equal(coutWarn.some((f) => f.severity === "FAIL"), false, JSON.stringify(coutWarn));
+
+  const mainOk = lintCppFile(
+    "src/main.cc",
+    '#include <iostream>\nint main() { std::cout << "boot"; std::this_thread::sleep_for(std::chrono::milliseconds(1)); }\n',
+  );
+  assert.equal(mainOk.some((f) => f.rule === "drogon/no-stdout-logging"), false, JSON.stringify(mainOk));
+  assert.equal(mainOk.some((f) => f.rule === "drogon/no-blocking-sleep"), false, JSON.stringify(mainOk));
 });

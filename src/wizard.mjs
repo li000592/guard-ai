@@ -1,6 +1,6 @@
 import path from "node:path";
 import * as p from "@clack/prompts";
-import { detect } from "./detect.mjs";
+import { detect, detectMultiProduct } from "./detect.mjs";
 import { detectExistingTools } from "./init.mjs";
 
 export async function runInitWizard(initialDir = ".", version = "0.1.0") {
@@ -21,7 +21,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
   const info = detect(root);
 
   const stack = await p.select({
-    message: "Select UI stack",
+    message: "Select project stack",
     initialValue: info.stack.kind,
     options: [
       { value: "tauri", label: "Tauri v2 / Web UI", hint: info.stack.kind === "tauri" ? "detected" : undefined },
@@ -52,13 +52,29 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
     return { cancelled: true };
   }
 
-  const strictReact = await p.confirm({
-    message: "Ban useEffect in UI product code? (--strict-react)",
-    initialValue: false,
-  });
-  if (p.isCancel(strictReact)) {
-    p.cancel("Setup cancelled.");
-    return { cancelled: true };
+  const isPureCpp = stack === "drogon" && !info.capabilities.js;
+  let strictReact = false;
+  let multiProduct = undefined;
+  if (isPureCpp) {
+    const mp = await p.confirm({
+      message: "Enable Drogon multi-product hardware isolation rules? (--multi-product)",
+      initialValue: detectMultiProduct(root),
+    });
+    if (p.isCancel(mp)) {
+      p.cancel("Setup cancelled.");
+      return { cancelled: true };
+    }
+    multiProduct = mp;
+  } else {
+    const sr = await p.confirm({
+      message: "Ban useEffect in UI product code? (--strict-react)",
+      initialValue: false,
+    });
+    if (p.isCancel(sr)) {
+      p.cancel("Setup cancelled.");
+      return { cancelled: true };
+    }
+    strictReact = sr;
   }
 
   const burnIn = await p.confirm({
@@ -70,8 +86,9 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
     return { cancelled: true };
   }
 
+  const flagSummary = isPureCpp ? `multi-product=${multiProduct}` : `strict-react=${strictReact}`;
   const ok = await p.confirm({
-    message: `Install into ${root} (${stack}, ${toolsSelected.join(", ")}, strict-react=${strictReact}, burn-in=${burnIn})?`,
+    message: `Install into ${root} (${stack}, ${toolsSelected.join(", ")}, ${flagSummary}, burn-in=${burnIn})?`,
     initialValue: true,
   });
   if (p.isCancel(ok) || !ok) {
@@ -85,6 +102,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0") {
     stack,
     tools: toolsSelected.join(","),
     strictReact,
+    multiProduct,
     burnIn,
   };
 }

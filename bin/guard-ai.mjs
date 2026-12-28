@@ -142,6 +142,7 @@ async function main() {
     let stack = opts.stack;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
+    let multiProduct = opts.multiProduct;
     let burnIn = opts.burnIn;
     if (!opts.yes && !opts.explicitFlags && process.stdin.isTTY) {
       const wiz = await runInitWizard(opts.dir, VERSION);
@@ -153,13 +154,14 @@ async function main() {
       stack = wiz.stack;
       toolsRaw = wiz.tools;
       strictReact = wiz.strictReact;
+      multiProduct = wiz.multiProduct;
       burnIn = wiz.burnIn;
     }
     const { config: userConfig } = await loadUserConfig(root);
     const { text, plan } = runInit(root, {
       dryRun: opts.dryRun,
       strictReact,
-      multiProduct: opts.multiProduct,
+      multiProduct,
       burnIn,
       force: opts.force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,

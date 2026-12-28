@@ -87,10 +87,23 @@ function hasJsSources(root) {
   return ["src", "app", "frontend", "web", "ui", "client"].some((rel) => dirHasCode(path.join(root, rel)));
 }
 
-function hasCppSources(root) {
-  return dirHasMatch(root, /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i, (name) =>
-    ["build", "models", "views", "third_party", "node_modules"].includes(name),
+function isSkippedScanDir(name) {
+  return (
+    name === "build" ||
+    name === "models" ||
+    name === "views" ||
+    name === "third_party" ||
+    name === "node_modules" ||
+    name === "target" ||
+    name === "dist" ||
+    name === "vendor" ||
+    name === "src-tauri" ||
+    name.startsWith("cmake-build-")
   );
+}
+
+function hasCppSources(root) {
+  return dirHasMatch(root, /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i, isSkippedScanDir);
 }
 
 function childDirCount(dir) {
@@ -115,6 +128,22 @@ export function detectCapabilities(root, pkg, stack) {
     exists(path.join(root, "eslint.config.guardrails.mjs"));
   const cpp = Boolean(stack.drogon || stack.kind === "drogon" || hasCppSources(root));
   return { js, cpp };
+}
+
+export function resolveCapabilities(info, cfg = {}) {
+  if (cfg?.kind === "ui") return { js: true, cpp: false };
+  if (cfg?.kind === "cpp") return { js: false, cpp: true };
+  if (cfg?.kind === "fullstack") return { js: true, cpp: true };
+  return info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
+}
+
+export function resolveKind(caps, cfg = {}) {
+  if (cfg?.kind === "ui" || cfg?.kind === "cpp" || cfg?.kind === "fullstack") {
+    return cfg.kind;
+  }
+  if (caps?.js && caps?.cpp) return "fullstack";
+  if (!caps?.js && caps?.cpp) return "cpp";
+  return "ui";
 }
 
 const ELECTRON_CANDIDATES = {
@@ -156,15 +185,32 @@ export function detectUiDirs(root, stackKind) {
   return { main: [], preload: [], renderer: srcDir, assumed: [] };
 }
 
+const DROGON_MANIFEST_NAMES = ["CMakeLists.txt", "vcpkg.json", "conanfile.txt", "conanfile.py"];
+
 function hasDrogonManifest(root) {
-  for (const rel of ["CMakeLists.txt", "vcpkg.json", "conanfile.txt", "conanfile.py"]) {
-    const abs = path.join(root, rel);
-    if (!exists(abs)) continue;
+  const queue = [{ dir: root, depth: 0 }];
+  while (queue.length) {
+    const { dir, depth } = queue.shift();
+    for (const rel of DROGON_MANIFEST_NAMES) {
+      const abs = path.join(dir, rel);
+      if (!exists(abs)) continue;
+      try {
+        const text = fs.readFileSync(abs, "utf8");
+        if (/\bdrogon\b/i.test(text)) return true;
+      } catch {
+        continue;
+      }
+    }
+    if (depth >= 2) continue;
+    let entries = [];
     try {
-      const text = fs.readFileSync(abs, "utf8");
-      if (/\bdrogon\b/i.test(text)) return true;
+      entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
       continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith(".") || isSkippedScanDir(ent.name)) continue;
+      queue.push({ dir: path.join(dir, ent.name), depth: depth + 1 });
     }
   }
   return false;

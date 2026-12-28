@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { detect } from "../src/detect.mjs";
 import {
@@ -11,12 +12,23 @@ import {
   defineConfig,
   extractAddedDepsFromDiff,
   loadUserConfig,
+  readConfigSync,
   verifyNpmPackages,
 } from "../src/index.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { lintCppFile } from "../src/drogon-lint.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
-import { findStaleDocPaths, hasRealEvidence, isFeatureMapPlaceholder, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import {
+  findChangedUiFiles,
+  findStaleDocPaths,
+  hasRealEvidence,
+  inspectEvidence,
+  isFeatureMapPlaceholder,
+  runBaseline,
+  runCheck,
+  runDoctor,
+  runLint,
+} from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import {
   MAX_RULES_PER_RUN,
@@ -1260,4 +1272,207 @@ test("lint parses TypeScript when the target repo exposes TypeScript 7", async (
   assert.equal(missing.status, 1, missingOut);
   assert.ok(missingOut.includes("typescript parser"), missingOut);
   assert.ok(!missingOut.includes("Parsing error"), missingOut);
+});
+
+test("guard.config.mjs separates ui, cpp, and fullstack config types and honors kind overrides", async () => {
+  const uiDir = makeTemp("ui-g-kind-ui-");
+  fs.mkdirSync(path.join(uiDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(uiDir, "src", "App.tsx"), "export const App = () => null;\n");
+  fs.writeFileSync(path.join(uiDir, "package.json"), JSON.stringify({ name: "ui-only", dependencies: { react: "19.0.0" } }));
+  runInit(uiDir, { dryRun: false });
+  const uiText = fs.readFileSync(path.join(uiDir, "guard.config.mjs"), "utf8");
+  assert.ok(uiText.includes("UiGuardConfig"), uiText);
+  assert.ok(uiText.includes('kind: "ui"'), uiText);
+  assert.ok(uiText.includes("screenshot: true"), uiText);
+  assert.ok(!uiText.includes("multiProduct"), uiText);
+  assert.ok(!uiText.includes("clangTidy"), uiText);
+  assert.equal((await loadUserConfig(uiDir)).config.kind, "ui");
+  assert.equal(readConfigSync(uiDir).config.verify.screenshot, true);
+
+  const cppDir = makeTemp("ui-g-kind-cpp-");
+  fs.writeFileSync(path.join(cppDir, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  fs.mkdirSync(path.join(cppDir, "controllers"), { recursive: true });
+  fs.writeFileSync(path.join(cppDir, "controllers", "ok.cc"), "int ok() { return 1; }\n");
+  runInit(cppDir, { dryRun: false });
+  const cppText = fs.readFileSync(path.join(cppDir, "guard.config.mjs"), "utf8");
+  assert.ok(cppText.includes("DrogonGuardConfig"), cppText);
+  assert.ok(cppText.includes('kind: "cpp"'), cppText);
+  assert.ok(cppText.includes("clangTidy: true"), cppText);
+  assert.ok(!cppText.includes("strictReact"), cppText);
+  assert.ok(!cppText.includes("explanatoryComments"), cppText);
+  assert.ok(!cppText.includes("screenshot"), cppText);
+  assert.ok(!cppText.includes("http://127.0.0.1"), cppText);
+  assert.equal(fs.existsSync(path.join(cppDir, "scripts", "verify.mjs")), false);
+  assert.equal(fs.existsSync(path.join(cppDir, "docs", "feature-map.md")), false);
+  const cppAgents = fs.readFileSync(path.join(cppDir, "AGENTS.md"), "utf8");
+  assert.ok(!cppAgents.includes("## 5b. React Rules"), cppAgents);
+  assert.equal((await loadUserConfig(cppDir)).config.kind, "cpp");
+  assert.equal(readConfigSync(cppDir).config.verify.clangTidy, true);
+
+  const fullDir = makeTemp("ui-g-kind-full-");
+  fs.writeFileSync(path.join(fullDir, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
+  fs.writeFileSync(path.join(fullDir, "package.json"), JSON.stringify({ name: "full", dependencies: { react: "19.0.0" } }));
+  fs.mkdirSync(path.join(fullDir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(fullDir, "src", "App.tsx"), "export const App = () => null;\n");
+  runInit(fullDir, { dryRun: false });
+  const fullText = fs.readFileSync(path.join(fullDir, "guard.config.mjs"), "utf8");
+  assert.ok(fullText.includes("FullstackGuardConfig"), fullText);
+  assert.ok(fullText.includes('kind: "fullstack"'), fullText);
+  assert.ok(fullText.includes("screenshot: true"), fullText);
+  assert.ok(fullText.includes("clangTidy: true"), fullText);
+  const fullLoaded = await loadUserConfig(fullDir);
+  assert.equal(fullLoaded.config.kind, "fullstack");
+  assert.equal(fullLoaded.config.verify.screenshot, true);
+  assert.equal(fullLoaded.config.verify.clangTidy, true);
+
+  // Explicit kind: "cpp" override forces C++ config and skips ESLint even when package.json exists
+  fs.writeFileSync(
+    path.join(fullDir, "guard.config.mjs"),
+    'export default { kind: "cpp", stack: "drogon", verify: { clangTidy: false, buildDir: "out/build", testCmd: "ctest" } };\n',
+  );
+  const overrideSync = readConfigSync(fullDir).config;
+  assert.equal(overrideSync.kind, "cpp");
+  assert.equal(overrideSync.verify.clangTidy, false);
+  assert.equal(overrideSync.verify.buildDir, "out/build");
+  assert.equal(overrideSync.verify.testCmd, "ctest");
+  const overrideCheck = await runCheck(fullDir);
+  assert.ok(!overrideCheck.text.includes("guardrails eslint"), overrideCheck.text);
+  assert.ok(overrideCheck.text.includes("disabled in config"), overrideCheck.text);
+});
+
+test("UI screenshot freshness gate blocks stale PNG and text-only evidence, passes with fresh PNG or opt-out", async () => {
+  const dir = makeTemp("ui-g-fresh-");
+  spawnSync("git", ["init"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "dev@example.com"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "dev"], { cwd: dir });
+  fs.mkdirSync(path.join(dir, "src", "pages"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src", "pages", "LogsPage.tsx"), "export function LogsPage() { return null; }\n");
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fresh-demo", devDependencies: { "guard-ai": "0.3.0" } }, null, 2));
+  runInit(dir, { dryRun: false, stack: "web" });
+  fs.writeFileSync(path.join(dir, "docs", "feature-map.md"), "# Feature Map\n\n## Logs\nRoute `#/logs`.\n");
+  spawnSync("git", ["add", "."], { cwd: dir });
+  spawnSync("git", ["commit", "-m", "init"], { cwd: dir });
+
+  const uiFile = path.join(dir, "src", "pages", "LogsPage.tsx");
+  const evDir = path.join(dir, ".guardrails", "evidence");
+  fs.mkdirSync(evDir, { recursive: true });
+
+  // Modify UI file after creating a valid PNG with older mtime
+  const validPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(300, 1),
+  ]);
+  const shotPath = path.join(evDir, "logs.png");
+  fs.writeFileSync(shotPath, validPng);
+  const oldTime = new Date("2025-01-01T00:00:00Z");
+  const newTime = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(shotPath, oldTime, oldTime);
+  fs.writeFileSync(uiFile, "export function LogsPage() { return 'updated'; }\n");
+  fs.utimesSync(uiFile, newTime, newTime);
+
+  assert.equal(findChangedUiFiles(dir).length, 1);
+  assert.equal(inspectEvidence(dir).status, "stale");
+  const staleDoc = runDoctor(dir);
+  assert.ok(staleDoc.text.includes("stale screenshot"), staleDoc.text);
+  const staleCheck = await runCheck(dir);
+  assert.equal(staleCheck.exitCode, 1, staleCheck.text);
+  assert.ok(staleCheck.text.includes("stale screenshot"), staleCheck.text);
+
+  // Text-only evidence does not satisfy a modified UI file
+  fs.rmSync(shotPath);
+  const txtPath = path.join(evDir, "run.txt");
+  fs.writeFileSync(txtPath, "log output ".repeat(20));
+  fs.utimesSync(txtPath, new Date("2026-02-01T00:00:00Z"), new Date("2026-02-01T00:00:00Z"));
+  assert.equal(inspectEvidence(dir).status, "missing-image");
+  const txtCheck = await runCheck(dir);
+  assert.equal(txtCheck.exitCode, 1, txtCheck.text);
+  assert.ok(txtCheck.text.includes("no image screenshot found"), txtCheck.text);
+
+  // Fresh PNG newer than UI edit passes both check and doctor
+  fs.writeFileSync(shotPath, validPng);
+  const fresher = new Date("2026-03-01T00:00:00Z");
+  fs.utimesSync(shotPath, fresher, fresher);
+  assert.equal(inspectEvidence(dir).status, "fresh");
+  const freshDoc = runDoctor(dir);
+  assert.equal(freshDoc.fail, 0, freshDoc.text);
+  assert.equal(freshDoc.warn, 0, freshDoc.text);
+  const freshCheck = await runCheck(dir);
+  assert.equal(freshCheck.exitCode, 0, freshCheck.text);
+  assert.ok(freshCheck.text.includes("fresh screenshot"), freshCheck.text);
+
+  // Opt-out via verify.screenshot = false skips freshness check
+  fs.utimesSync(shotPath, oldTime, oldTime);
+  fs.writeFileSync(
+    path.join(dir, "guard.config.mjs"),
+    'export default { kind: "ui", stack: "web", verify: { screenshot: false } };\n',
+  );
+  const optOutCheck = await runCheck(dir);
+  assert.equal(optOutCheck.exitCode, 0, optOutCheck.text);
+});
+
+test("scripts/verify.mjs --screenshot captures PNG or fails with actionable Unverified error", async () => {
+  const dir = makeTemp("ui-g-shot-");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "shot-demo" }));
+  runInit(dir, { dryRun: false, stack: "web" });
+
+  // Missing-browser path must fail with actionable guidance
+  const emptyBin = makeTemp("ui-g-empty-bin-");
+  const noBrowser = spawnSync(
+    process.execPath,
+    [path.join(dir, "scripts", "verify.mjs"), "--screenshot", "http://127.0.0.1:9", "--out", "fail.png", "--no-launch"],
+    {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, CHROME_BIN: "/nonexistent/chrome", PATH: emptyBin },
+    },
+  );
+  assert.equal(noBrowser.status, 1, noBrowser.stdout + noBrowser.stderr);
+  assert.ok((noBrowser.stderr + noBrowser.stdout).includes("Unverified"), noBrowser.stdout + noBrowser.stderr);
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><h1>Guard AI Logs</h1></body></html>");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const capture = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          path.join(dir, "scripts", "verify.mjs"),
+          "--screenshot",
+          `http://127.0.0.1:${port}/#/logs`,
+          "--out",
+          "logs.png",
+          "--wait",
+          "50",
+          "--no-launch",
+        ],
+        { cwd: dir, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+    const out = capture.stdout + capture.stderr;
+    if (out.includes("neither Playwright nor Chrome/Chromium")) {
+      assert.equal(capture.status, 1);
+      return;
+    }
+    assert.equal(capture.status, 0, out);
+    assert.ok(out.includes("PASS  screenshot"), out);
+    assert.equal(fs.existsSync(path.join(dir, ".guardrails", "evidence", "logs.png")), true);
+    assert.equal(hasRealEvidence(dir), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

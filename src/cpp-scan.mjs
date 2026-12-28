@@ -12,7 +12,7 @@
  */
 
 const CPP_EXT_RE = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|inl)$/i;
-const IGNORE_DIR_RE = /(?:^|\/)(?:build|models|views|third_party|node_modules|\.git|cmake-build-[^/]+)(?:\/|$)/;
+const IGNORE_DIR_RE = /(?:^|\/)(?:build|target|vendor|models|views|third_party|node_modules|\.git|cmake-build-[^/]+)(?:\/|$)/;
 const NOLINT_RE = /\bNOLINT(BEGIN|END|NEXTLINE)?\b(?:\(([^)]*)\))?/g;
 
 export function isCppPath(file) {

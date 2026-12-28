@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { detect, detectMultiProduct, exists, readJson } from "./detect.mjs";
+import { detect, detectMultiProduct, exists, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
@@ -72,14 +72,31 @@ function stackRules(info) {
   ].join("\n");
 }
 
-function extraMatrixRows(info, strictReact) {
+function buildMatrixRows(info, strictReact, caps) {
   const rows = [];
   const rp = runPrefix(info.packageManager);
-  if (info.stack.kind === "electron") {
-    rows.push(`| Main / preload / renderer isolation | \`ui-guardrails/electron-boundary\` (\`${rp} guardrails:lint\`) |`);
+  if (caps.js) {
+    rows.push("| No explanatory comments without URL (opt-in) | `ui-guardrails/no-explanatory-comments` via `strict`, `strictReact`, or `explanatoryComments` |");
+    rows.push(`| No lint/type suppression without \`https://\` URL | \`ui-guardrails/no-suppression-comments\` (\`${rp} guardrails:lint\`) |`);
+    rows.push(`| Pure \`components/ui/\` layer (no store/page imports) | \`ui-guardrails/ui-layer-boundary\` (\`${rp} guardrails:lint\`) |`);
+    rows.push(`| No silent empty \`catch {}\` or \`eval\` | \`no-empty\`, \`no-eval\`, \`no-implied-eval\` (\`${rp} guardrails:lint\`) |`);
+    if (info.stack.kind === "electron") {
+      rows.push(`| Main / preload / renderer isolation | \`ui-guardrails/electron-boundary\` (\`${rp} guardrails:lint\`) |`);
+    }
+    if (strictReact) {
+      rows.push(`| No \`useEffect\` in UI product code | \`ui-guardrails/no-product-use-effect\` (\`${rp} guardrails:lint\`) |`);
+    }
+    rows.push("| No hallucinated (404) or suspicious npm packages | `gai verify-deps` |");
   }
-  if (strictReact) {
-    rows.push(`| No \`useEffect\` in UI product code | \`ui-guardrails/no-product-use-effect\` (\`${rp} guardrails:lint\`) |`);
+  if (caps.cpp) {
+    rows.push("| No sync DB/Redis/HTTP or future waits on IO threads | `drogon/no-sync-*`, `drogon/no-sync-future-wait`, `drogon/no-blocking-sleep` (`gai lint`) |");
+    rows.push("| No shell execution, detached threads, or bare `NOLINT` | `cpp/no-shell-exec`, `cpp/no-detached-thread`, `cpp/no-bare-nolint` (`gai lint`) |");
+    rows.push("| DrogonTest / GTest isolation & integrity | `cpp/no-mixed-test-frameworks`, `drogon/test-integrity`, `cpp/gtest-integrity` (`gai lint`) |");
+    rows.push("| Static analysis via `clang-tidy` (when `compile_commands.json` exists) | `gai check` |");
+  }
+  rows.push("| No test tampering (`.skip`/`.only`, `DISABLED_`, lowered coverage, bare diff suppressions) | `gai integrity` (included in `gai check`) |");
+  if (caps.js) {
+    rows.push(`| Fresh UI screenshots & feature map | \`${rp} verify:doctor\` / \`scripts/verify.mjs --screenshot\` (enforced by \`gai check\`) |`);
   }
   return rows.join("\n");
 }
@@ -92,20 +109,25 @@ export function renderDrogonRules(multiProduct) {
     .replace("{{GATE_SECTION}}", multiProduct ? "5" : "4");
 }
 
-export function renderAgents(info, strictReact, multiProduct = false) {
+export function renderAgents(info, strictReact, multiProduct = false, caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" }) {
   const rp = runPrefix(info.packageManager);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
     : "- `useEffect` ban is off by default. Enable `strictReact: true` in `guard.config.mjs` (or run `gai init --strict-react`) to enforce it in UI product code.";
+  const reactSection = caps.js ? `## 5b. React Rules\n${reactRule}` : "";
+  const docsPathsCheck = caps.js
+    ? "`AGENTS.md` / `docs/feature-map.md` (`./node_modules/.bin/gai doctor`)"
+    : "`AGENTS.md` (`gai doctor`)";
 
   const base = template("agents-template.md")
     .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
     .replaceAll("{{RUN_PREFIX}}", rp)
-    .replaceAll("{{EXTRA_MATRIX_ROWS}}", extraMatrixRows(info, strictReact))
+    .replaceAll("{{MATRIX_ROWS}}", buildMatrixRows(info, strictReact, caps))
     .replaceAll("{{STACK_RULES}}", stackRules(info))
-    .replaceAll("{{REACT_RULE}}", reactRule)
+    .replaceAll("{{REACT_SECTION}}", reactSection)
+    .replaceAll("{{DOCS_PATHS_CHECK}}", docsPathsCheck)
     .replace(/\n{3,}/g, "\n\n");
-  if (info.stack.kind !== "drogon") return base;
+  if (!caps.cpp && info.stack.kind !== "drogon") return base;
   return base.trimEnd() + "\n\n" + renderDrogonRules(multiProduct).trimEnd() + "\n";
 }
 
@@ -453,12 +475,14 @@ export function buildPlan(root, options = {}) {
         : (manifest.burnIn ?? true);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const strict = Boolean(cfg.strict);
+  const caps = resolveCapabilities(info, cfg);
+  const kind = resolveKind(caps, cfg);
   const multiProduct =
     options.multiProduct !== undefined
       ? Boolean(options.multiProduct)
       : cfg.multiProduct !== undefined
         ? Boolean(cfg.multiProduct)
-        : info.stack.kind === "drogon" && detectMultiProduct(root, cfg.dirs);
+        : caps.cpp && detectMultiProduct(root, cfg.dirs);
   const detectedTools = detectExistingTools(root);
   const tools = parseTools(
     options.tools ??
@@ -472,24 +496,25 @@ export function buildPlan(root, options = {}) {
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
   const configRel = loaded.file ?? "guard.config.mjs";
   const renderedConfig = renderConfigSource({
+    kind,
     stack: info.stack.kind,
     tools,
     burnIn,
     strictReact,
     explanatoryComments,
     multiProduct,
-    dirs:
-      info.stack.kind === "drogon"
-        ? {
-            core: ["core"],
-            hal: ["hal"],
-            infra: ["infra"],
-            platforms: ["platforms", "src/platforms"],
-            unitTests: ["tests/unit"],
-            ...(cfg.dirs ?? {}),
-          }
-        : cfg.dirs,
+    dirs: caps.cpp
+      ? {
+          core: ["core"],
+          hal: ["hal"],
+          infra: ["infra"],
+          platforms: ["platforms", "src/platforms"],
+          unitTests: ["tests/unit"],
+          ...(cfg.dirs ?? {}),
+        }
+      : cfg.dirs,
     devCmd,
+    verify: cfg.verify,
   });
   if (!exists(path.join(root, configRel))) {
     plans.push({ rel: configRel, action: "create", contents: renderedConfig, kind: "config" });
@@ -499,7 +524,7 @@ export function buildPlan(root, options = {}) {
     plans.push({ rel: configRel, action: "unchanged", contents: readText(path.join(root, configRel)), kind: "config" });
   }
 
-  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact, multiProduct), manifest, force);
+  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact, multiProduct, caps), manifest, force);
   planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
   if (tools.includes("antigravity")) {
@@ -518,7 +543,6 @@ export function buildPlan(root, options = {}) {
     for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
   }
 
-  const caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
   if (caps.cpp) {
     planWrite(plans, root, ".clang-tidy", template("templates/clang-tidy.yaml"), manifest, force);
     planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
@@ -541,10 +565,8 @@ export function buildPlan(root, options = {}) {
       planWrite(plans, root, eslintRel, eslintSource, manifest, force);
     }
     planEslintIntegration(plans, root, info);
-  }
-  planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
-  planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
-  if (caps.js) {
+    planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
+    planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
     const workflowsDir = path.join(root, ".github", "workflows");
     const existingCiRunsGuardrails =
       exists(workflowsDir) &&
@@ -585,12 +607,13 @@ export function buildPlan(root, options = {}) {
     }
   }
 
-  return { info, plans, strictReact, burnIn, tools, manifest, multiProduct };
+  return { info, caps, kind, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
 
 function applyPlan(root, plan, strictReact, tools) {
   const manifest = {
     version: 1,
+    kind: plan.kind,
     stack: plan.info.stack.kind,
     strictReact,
     burnIn: plan.burnIn,
@@ -617,20 +640,22 @@ function applyPlan(root, plan, strictReact, tools) {
 
 export function formatPlan(plan, dryRun) {
   const { info } = plan;
+  const caps = plan.caps ?? info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
   const lines = [
     (dryRun ? "dry-run: " : "") + "gai init",
+    "kind: " + (plan.kind ?? (caps.js && caps.cpp ? "fullstack" : caps.cpp ? "cpp" : "ui")),
     "stack: " + info.stack.kind + " (react=" + info.stack.react + " ts=" + info.stack.typescript + " vite=" + info.stack.vite + ")",
     "package manager: " + info.packageManager,
     "linter: " + (info.linter.kinds.join(", ") || "none detected"),
     "tools: " + plan.tools.join(","),
-    "strict-react: " + plan.strictReact,
+    ...(caps.js ? ["strict-react: " + plan.strictReact] : []),
+    ...(caps.cpp ? ["multi-product: " + plan.multiProduct] : []),
     "burn-in: " + plan.burnIn + (plan.burnIn ? " (default recommended — logs to .guardrails/log.jsonl)" : ""),
     "",
   ];
   for (const item of plan.plans) {
     lines.push(item.action.padEnd(14) + " " + item.rel + (item.note ? "  (" + item.note + ")" : ""));
   }
-  const caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
   const deps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
   if (caps.js && !deps["guard-ai"]) {
     const installCmd =

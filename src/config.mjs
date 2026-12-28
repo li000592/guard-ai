@@ -16,9 +16,14 @@ export function findConfigFile(root) {
   return null;
 }
 
+const VALID_KINDS = new Set(["ui", "cpp", "fullstack"]);
+
 function normalizeLoadedConfig(raw) {
   if (!raw || typeof raw !== "object") return {};
   const cfg = {};
+  if (typeof raw.kind === "string" && VALID_KINDS.has(raw.kind.toLowerCase())) {
+    cfg.kind = raw.kind.toLowerCase();
+  }
   if (typeof raw.stack === "string") cfg.stack = raw.stack;
   if (Array.isArray(raw.tools)) cfg.tools = raw.tools.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
   else if (typeof raw.tools === "string") {
@@ -31,9 +36,14 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
   if (raw.verify && typeof raw.verify === "object") {
-    cfg.verify = {};
-    if (typeof raw.verify.cmd === "string") cfg.verify.cmd = raw.verify.cmd;
-    if (typeof raw.verify.url === "string") cfg.verify.url = raw.verify.url;
+    const v = {};
+    if (typeof raw.verify.cmd === "string") v.cmd = raw.verify.cmd;
+    if (typeof raw.verify.url === "string") v.url = raw.verify.url;
+    if (typeof raw.verify.screenshot === "boolean") v.screenshot = raw.verify.screenshot;
+    if (typeof raw.verify.buildDir === "string") v.buildDir = raw.verify.buildDir;
+    if (typeof raw.verify.clangTidy === "boolean") v.clangTidy = raw.verify.clangTidy;
+    if (typeof raw.verify.testCmd === "string") v.testCmd = raw.verify.testCmd;
+    if (Object.keys(v).length) cfg.verify = v;
   }
   return cfg;
 }
@@ -53,6 +63,9 @@ export function readConfigSync(root) {
   if (!rel) return { file: null, config: {} };
   const text = fs.readFileSync(path.join(root, rel), "utf8");
   const cfg = {};
+
+  const kindM = text.match(/["']?kind["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
+  if (kindM && VALID_KINDS.has(kindM[1].toLowerCase())) cfg.kind = kindM[1].toLowerCase();
 
   const stackM = text.match(/["']?stack["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
   if (stackM) cfg.stack = stackM[1].toLowerCase();
@@ -88,36 +101,119 @@ export function readConfigSync(root) {
 
   const verifyBlock = text.match(/["']?verify["']?\s*:\s*\{([\s\S]*?)\}/);
   if (verifyBlock) {
+    const v = {};
     const cmdM = verifyBlock[1].match(/["']?cmd["']?\s*:\s*["']([^"']+)["']/);
     const urlM = verifyBlock[1].match(/["']?url["']?\s*:\s*["']([^"']+)["']/);
-    if (cmdM || urlM) {
-      cfg.verify = {};
-      if (cmdM) cfg.verify.cmd = cmdM[1];
-      if (urlM) cfg.verify.url = urlM[1];
-    }
+    const shotM = verifyBlock[1].match(/["']?screenshot["']?\s*:\s*(true|false)\b/);
+    const buildM = verifyBlock[1].match(/["']?buildDir["']?\s*:\s*["']([^"']+)["']/);
+    const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
+    const testM = verifyBlock[1].match(/["']?testCmd["']?\s*:\s*["']([^"']+)["']/);
+    if (cmdM) v.cmd = cmdM[1];
+    if (urlM) v.url = urlM[1];
+    if (shotM) v.screenshot = shotM[1] === "true";
+    if (buildM) v.buildDir = buildM[1];
+    if (tidyM) v.clangTidy = tidyM[1] === "true";
+    if (testM) v.testCmd = testM[1];
+    if (Object.keys(v).length) cfg.verify = v;
   }
 
   return { file: rel, config: cfg };
 }
 
-export function renderConfigSource({ stack, tools, burnIn, strictReact, explanatoryComments, multiProduct, dirs, devCmd }) {
+function formatDirsLines(dirs) {
+  const entries = Object.entries(dirs).filter(([, value]) => Array.isArray(value) && value.length);
+  if (!entries.length) return "";
+  return [
+    "  dirs: {",
+    ...entries.map(([key, value]) => `    ${key}: ${JSON.stringify(value)},`),
+    "  },",
+  ].join("\n");
+}
+
+function formatVerifyLines(verifyEntries) {
+  return [
+    "  verify: {",
+    ...verifyEntries.map(([key, value]) => `    ${key}: ${JSON.stringify(value)},`),
+    "  },",
+  ].join("\n");
+}
+
+export function renderConfigSource({
+  kind,
+  stack,
+  tools,
+  burnIn,
+  strictReact,
+  explanatoryComments,
+  multiProduct,
+  dirs,
+  devCmd,
+  verify,
+}) {
+  const resolvedKind =
+    typeof kind === "string" && VALID_KINDS.has(kind)
+      ? kind
+      : stack === "drogon" && strictReact === undefined
+        ? "cpp"
+        : "ui";
   const toolsJson = JSON.stringify(tools);
-  const extra = [];
-  if (stack === "drogon") extra.push(`  multiProduct: ${Boolean(multiProduct)},`);
-  if (dirs && typeof dirs === "object" && Object.keys(dirs).length) {
-    extra.push(`  dirs: ${JSON.stringify(dirs)},`);
-  }
-  return `/** @type {import("guard-ai").GuardConfig} */
+
+  if (resolvedKind === "cpp") {
+    const verifyEntries = [["clangTidy", verify?.clangTidy ?? true]];
+    if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
+    if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
+    const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
+    return `/** @type {import("guard-ai").DrogonGuardConfig} */
 export default {
+  kind: "cpp",
+  stack: ${JSON.stringify(stack)},
+  tools: ${toolsJson},
+  burnIn: ${Boolean(burnIn)},
+  multiProduct: ${Boolean(multiProduct)},
+${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+};
+`;
+  }
+
+  if (resolvedKind === "fullstack") {
+    const verifyEntries = [
+      ["cmd", verify?.cmd || devCmd || "pnpm dev"],
+      ["url", verify?.url || "http://127.0.0.1:5173"],
+      ["screenshot", verify?.screenshot ?? true],
+      ["clangTidy", verify?.clangTidy ?? true],
+    ];
+    if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
+    if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
+    const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
+    return `/** @type {import("guard-ai").FullstackGuardConfig} */
+export default {
+  kind: "fullstack",
   stack: ${JSON.stringify(stack)},
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
-${extra.length ? extra.join("\n") + "\n" : ""}  verify: {
-    cmd: ${JSON.stringify(devCmd || "pnpm dev")},
-    url: "http://127.0.0.1:5173",
-  },
+  multiProduct: ${Boolean(multiProduct)},
+${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+};
+`;
+  }
+
+  const verifyEntries = [
+    ["cmd", verify?.cmd || devCmd || "pnpm dev"],
+    ["url", verify?.url || "http://127.0.0.1:5173"],
+    ["screenshot", verify?.screenshot ?? true],
+  ];
+  const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
+  return `/** @type {import("guard-ai").UiGuardConfig} */
+export default {
+  kind: "ui",
+  stack: ${JSON.stringify(stack)},
+  tools: ${toolsJson},
+  burnIn: ${Boolean(burnIn)},
+  strictReact: ${Boolean(strictReact)},
+  explanatoryComments: ${Boolean(explanatoryComments)},
+${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
 };
 `;
 }

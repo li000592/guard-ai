@@ -1,17 +1,34 @@
-export type GuardStack = "tauri" | "web" | "electron" | "drogon";
+export type UiStack = "tauri" | "web" | "electron";
+export type CppStack = "drogon";
+export type GuardStack = UiStack | CppStack;
+export type GuardKind = "ui" | "cpp" | "fullstack";
 export type GuardTool = "antigravity" | "cursor" | "claude" | "copilot";
 
-export interface GuardVerifyConfig {
+export interface UiVerifyConfig {
   /** Command used by `scripts/verify.mjs --launch` (e.g. `"pnpm dev"`). */
   cmd?: string;
   /** Target URL checked during UI verification (e.g. `"http://127.0.0.1:5173"`). */
   url?: string;
+  /** Require fresh image evidence when UI files are modified (default: `true`). */
+  screenshot?: boolean;
 }
 
-export interface GuardDirsConfig {
+export interface CppVerifyConfig {
+  /** CMake build directory containing `compile_commands.json` (auto-detected if omitted). */
+  buildDir?: string;
+  /** Run `clang-tidy` during `gai check` when `compile_commands.json` is available (default: `true`). */
+  clangTidy?: boolean;
+  /** Optional C++ test command (e.g. `"ctest --test-dir build --output-on-failure"`). */
+  testCmd?: string;
+}
+
+export interface UiDirsConfig {
   main?: string[];
   preload?: string[];
   renderer?: string[];
+}
+
+export interface CppDirsConfig {
   core?: string[];
   hal?: string[];
   infra?: string[];
@@ -20,13 +37,49 @@ export interface GuardDirsConfig {
   httpTests?: string[];
 }
 
-export interface GuardConfig {
-  /** Target stack preset (auto-detected if omitted). */
-  stack?: GuardStack;
-  /** AI coding tool adapters to scaffold (defaults to `["cursor", "claude", "copilot"]`). */
+export type GuardDirsConfig = UiDirsConfig & CppDirsConfig;
+
+export interface GuardBaseConfig {
+  /** Explicit project kind overriding auto-detected JS/C++ capabilities. */
+  kind?: GuardKind;
+  /** AI coding tool adapters to scaffold (defaults to detected tools, or `["antigravity"]`). */
   tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */
   burnIn?: boolean;
+}
+
+export interface UiGuardConfig extends GuardBaseConfig {
+  kind?: "ui";
+  /** Target UI stack preset (auto-detected if omitted). */
+  stack?: UiStack;
+  /** Ban `useEffect`/`useLayoutEffect` in UI product code outside `hooks/use*.ts` and tests (default: `false`). */
+  strictReact?: boolean;
+  /** Enable the full strict API banlist preset (use with `gai baseline` on existing repos). */
+  strict?: boolean;
+  /** Enforce `no-explanatory-comments` (default: `false`; also enabled by `strict` or `strictReact`). */
+  explanatoryComments?: boolean;
+  /** Optional custom directory layout overrides (Electron `main` / `preload` / `renderer`). */
+  dirs?: UiDirsConfig;
+  /** UI verification harness settings consumed by `scripts/verify.mjs`. */
+  verify?: UiVerifyConfig;
+}
+
+export interface DrogonGuardConfig extends GuardBaseConfig {
+  kind?: "cpp";
+  /** Target C++ stack preset. */
+  stack?: CppStack;
+  /** Enable Drogon multi-product isolation rules (auto-detected from `platforms/` when omitted). */
+  multiProduct?: boolean;
+  /** Optional custom directory layout overrides (`core` / `hal` / `infra` / `platforms` / `unitTests` / `httpTests`). */
+  dirs?: CppDirsConfig;
+  /** C++ verification settings consumed by `gai doctor` and `gai check`. */
+  verify?: CppVerifyConfig;
+}
+
+export interface FullstackGuardConfig extends GuardBaseConfig {
+  kind?: "fullstack";
+  /** Target stack preset (auto-detected if omitted). */
+  stack?: GuardStack;
   /** Ban `useEffect`/`useLayoutEffect` in UI product code outside `hooks/use*.ts` and tests (default: `false`). */
   strictReact?: boolean;
   /** Enable the full strict API banlist preset (use with `gai baseline` on existing repos). */
@@ -35,13 +88,15 @@ export interface GuardConfig {
   explanatoryComments?: boolean;
   /** Enable Drogon multi-product isolation rules (auto-detected from `platforms/` when omitted). */
   multiProduct?: boolean;
-  /** Optional custom directory layout overrides (Electron roles or Drogon `core` / `hal` / `platforms` / `unitTests`). */
+  /** Optional custom directory layout overrides for UI and C++ layers. */
   dirs?: GuardDirsConfig;
-  /** Verification harness settings consumed by `scripts/verify.mjs`. */
-  verify?: GuardVerifyConfig;
+  /** Combined UI and C++ verification settings. */
+  verify?: UiVerifyConfig & CppVerifyConfig;
 }
+
+export type GuardConfig = UiGuardConfig | DrogonGuardConfig | FullstackGuardConfig;
 
 /** Alias kept for backward compatibility. */
 export type GuardrailsConfig = GuardConfig;
 
-export declare function defineConfig(config: GuardConfig): GuardConfig;
+export declare function defineConfig<T extends GuardConfig>(config: T): T;

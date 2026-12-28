@@ -8,8 +8,23 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+
+- Separated `guard.config.mjs` and TypeScript types into `UiGuardConfig` (`kind: "ui"`), `DrogonGuardConfig` (`kind: "cpp"`), and `FullstackGuardConfig` (`kind: "fullstack"`) with dedicated `verify` (`cmd`/`url`/`screenshot` vs `buildDir`/`clangTidy`/`testCmd`) and `dirs` shapes.
+- Out-of-the-box `scripts/verify.mjs --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch]` supporting Playwright (`waitUntil: "load"`) and system Chrome/Chromium headless fallback.
+- UI screenshot freshness gate in `gai check` and `gai doctor`: modified UI files (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`) require a valid image screenshot newer than the latest UI edit (opt out via `verify: { screenshot: false }`).
+- Automatic `clang-tidy` integration in `gai check` when `compile_commands.json` and `clang-tidy` are available (plus `findCompileCommandsDir` and `runClangTidyCheck`).
+- New `gai lint` rules for Drogon/C++: `drogon/no-blocking-sleep`, `cpp/no-shell-exec`, `cpp/no-detached-thread`, `drogon/no-sync-future-wait`, and `drogon/no-stdout-logging` (warning), plus extended `execSqlAsyncFuture(...).wait*()` detection.
+
+### Changed
+
+- Pure C++ Drogon repos (`kind: "cpp"`) no longer scaffold or require `scripts/verify.mjs`, `docs/feature-map.md`, `package.json`, or UI screenshot evidence during `gai init`, `gai doctor`, and `gai check`.
+- Interactive setup wizard asks for `multiProduct` instead of `strictReact` on pure Drogon repos.
+- `hasDrogonManifest` scans nested subdirectories up to depth 2 (e.g. `services/drogon-server/CMakeLists.txt`) while ignoring `target/`, `vendor/`, `dist/`, and `cmake-build-*`.
+
 ### Fixed
 
+- `gai doctor` now prints `missing` instead of `present` when `scripts/verify.mjs` does not exist.
 - `gai integrity` now ignores commented-out assertions (JS/TS/C++/Rust/Go and Python `#` comments) when counting added assertions, catching commented-out `expect(...)` / `assert` lines as `weakened-assertions`.
 - `gai log` now loads `guard.config.mjs` via `loadUserConfig` before checking burn-in mode, matching the other CLI commands.
 

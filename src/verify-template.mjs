@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 const ROOT = process.cwd();
 const STATE_DIR = path.join(ROOT, ".guardrails");
 const STATE_FILE = path.join(STATE_DIR, "verify-state.json");
 const EVIDENCE_DIR = path.join(STATE_DIR, "evidence");
 const LOG_FILE = path.join(STATE_DIR, "verify-launch.log");
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const args = process.argv.slice(2);
 const cmd = args[0] ?? "--doctor";
@@ -34,12 +36,85 @@ function hasFile(rel) {
   return fs.existsSync(path.join(ROOT, rel));
 }
 
+function isValidPng(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 256) return false;
+    const buf = Buffer.alloc(8);
+    const fd = fs.openSync(filePath, "r");
+    try {
+      fs.readSync(fd, buf, 0, 8, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.equals(PNG_MAGIC);
+  } catch {
+    return false;
+  }
+}
+
+function resolvePlaywright() {
+  const pkgPath = path.join(ROOT, "package.json");
+  const req = createRequire(fs.existsSync(pkgPath) ? pkgPath : import.meta.url);
+  for (const name of ["playwright", "@playwright/test", "playwright-core"]) {
+    try {
+      const mod = req(name);
+      if (mod?.chromium?.launch) return { name, chromium: mod.chromium };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function isExecutable(p) {
+  try {
+    fs.accessSync(p, process.platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK);
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findBrowserBinary() {
+  if (process.env.CHROME_BIN) {
+    return isExecutable(process.env.CHROME_BIN) ? process.env.CHROME_BIN : null;
+  }
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  const names = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "msedge"];
+  const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const name of names) {
+      for (const ext of exts) {
+        const candidate = path.join(dir, name + ext);
+        if (isExecutable(candidate)) return candidate;
+      }
+    }
+  }
+  if (process.platform === "darwin") {
+    const macCandidates = [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ];
+    for (const candidate of macCandidates) {
+      if (isExecutable(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 function doctor() {
   const pkgPath = path.join(ROOT, "package.json");
   const pkg = hasFile("package.json") ? JSON.parse(fs.readFileSync(pkgPath, "utf8")) : {};
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const rows = [];
-  rows.push([hasFile("package.json") ? "PASS" : "FAIL", "package.json", pkg.name ?? "missing"]);
+  if (hasFile("package.json")) {
+    rows.push(["PASS", "package.json", pkg.name ?? "present"]);
+  } else if (hasFile("CMakeLists.txt")) {
+    rows.push(["PASS", "CMakeLists.txt", "C++ project manifest"]);
+  } else {
+    rows.push(["FAIL", "package.json", "missing"]);
+  }
   if (!hasFile("docs/feature-map.md")) {
     rows.push(["WARN", "docs/feature-map.md", "missing"]);
   } else {
@@ -48,11 +123,17 @@ function doctor() {
     rows.push([isStub ? "WARN" : "PASS", "docs/feature-map.md", isStub ? "template placeholders remain" : "populated"]);
   }
   rows.push([hasFile(".guardrails/BACKGROUND.md") ? "PASS" : "WARN", ".guardrails/BACKGROUND.md", "background context"]);
-  if (deps.playwright || deps["@playwright/test"]) {
-    rows.push(["PASS", "playwright", "available for real-user browser verification"]);
+
+  const pw = resolvePlaywright();
+  const browserBin = pw ? null : findBrowserBinary();
+  if (pw) {
+    rows.push(["PASS", "screenshot engine", `${pw.name} (Playwright)`]);
+  } else if (browserBin) {
+    rows.push(["PASS", "screenshot engine", `headless browser (${path.basename(browserBin)})`]);
   } else {
-    rows.push(["WARN", "playwright", "not installed (install if running automated UI verification)"]);
+    rows.push(["WARN", "screenshot engine", "neither Playwright nor Chrome/Chromium found (install playwright or set CHROME_BIN)"]);
   }
+
   const state = readState();
   if (state?.pid) {
     rows.push([pidAlive(state.pid) ? "PASS" : "WARN", "managed process", `pid=${state.pid} url=${state.url ?? "n/a"}`]);
@@ -94,6 +175,192 @@ function launch() {
   console.log(`Log: ${LOG_FILE}`);
 }
 
+function stopPid(pid) {
+  if (!pid || !pidAlive(pid)) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      void 0;
+    }
+  }
+}
+
+async function isReachable(url) {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function readLogTail(lines = 20) {
+  try {
+    const content = fs.readFileSync(LOG_FILE, "utf8");
+    return content.split(/\r?\n/).slice(-lines).join("\n").trim();
+  } catch {
+    return "";
+  }
+}
+
+function parseScreenshotArgs(rest) {
+  const opts = { url: null, out: null, waitMs: 800, timeoutMs: 25000, fullPage: true, noLaunch: false };
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i];
+    if (a === "--out" && i + 1 < rest.length) opts.out = rest[++i];
+    else if (a.startsWith("--out=")) opts.out = a.slice("--out=".length);
+    else if (a === "--wait" && i + 1 < rest.length) opts.waitMs = Number(rest[++i]);
+    else if (a.startsWith("--wait=")) opts.waitMs = Number(a.slice("--wait=".length));
+    else if (a === "--timeout" && i + 1 < rest.length) opts.timeoutMs = Number(rest[++i]);
+    else if (a.startsWith("--timeout=")) opts.timeoutMs = Number(a.slice("--timeout=".length));
+    else if (a === "--no-full-page") opts.fullPage = false;
+    else if (a === "--no-launch") opts.noLaunch = true;
+    else if (!a.startsWith("-") && !opts.url) opts.url = a;
+    else throw new Error(`Unknown --screenshot option: ${a}`);
+  }
+  if (!Number.isFinite(opts.waitMs) || opts.waitMs < 0) opts.waitMs = 800;
+  if (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs <= 0) opts.timeoutMs = 25000;
+  return opts;
+}
+
+function resolveOutputPng(outArg) {
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const rawName = outArg ? path.basename(String(outArg)).replace(/[^a-zA-Z0-9._-]/g, "-") : `ui-${stamp}.png`;
+  const fileName = rawName.toLowerCase().endsWith(".png") ? rawName : `${rawName}.png`;
+  return path.join(EVIDENCE_DIR, fileName);
+}
+
+async function captureWithPlaywright(pw, url, outFile, { waitMs, timeoutMs, fullPage }) {
+  const browser = await pw.chromium.launch({ headless: true });
+  const pageErrors = [];
+  const consoleErrors = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    page.on("pageerror", (err) => pageErrors.push(err?.message ?? String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
+    if (waitMs > 0) await page.waitForTimeout(waitMs);
+    await page.screenshot({ path: outFile, fullPage });
+    const title = await page.title();
+    return { title, pageErrors, consoleErrors };
+  } finally {
+    await browser.close();
+  }
+}
+
+function captureWithChrome(bin, url, outFile, { waitMs, timeoutMs }) {
+  const flags = ["--headless=new", "--headless"];
+  let lastErr = "";
+  for (const headlessFlag of flags) {
+    fs.rmSync(outFile, { force: true });
+    const res = spawnSync(
+      bin,
+      [
+        headlessFlag,
+        "--disable-gpu",
+        "--no-sandbox",
+        "--window-size=1440,900",
+        `--virtual-time-budget=${Math.max(Math.round(waitMs), 500)}`,
+        `--screenshot=${outFile}`,
+        url,
+      ],
+      { encoding: "utf8", timeout: timeoutMs },
+    );
+    if (isValidPng(outFile)) {
+      return { ok: true, flag: headlessFlag };
+    }
+    lastErr = ((res.stderr ?? "") + (res.stdout ?? "")).trim() || (res.error ? res.error.message : `exit ${res.status}`);
+  }
+  return { ok: false, error: lastErr };
+}
+
+async function screenshot(rest) {
+  const opts = parseScreenshotArgs(rest);
+  const cfg = readVerifyConfig();
+  const state = readState();
+  const url = opts.url || process.env.VERIFY_URL || state?.url || cfg.url || "http://127.0.0.1:5173";
+  const devCmd = process.env.VERIFY_CMD || cfg.cmd || "";
+  const outFile = resolveOutputPng(opts.out);
+
+  const pw = resolvePlaywright();
+  const browserBin = pw ? null : findBrowserBinary();
+  if (!pw && !browserBin) {
+    console.error("FAIL  screenshot — neither Playwright nor Chrome/Chromium is available.");
+    console.error("      Install Playwright (`npm i -D playwright && npx playwright install chromium`) or set CHROME_BIN.");
+    console.error("      Until captured, mark UI changes as Unverified in your completion Evidence.");
+    process.exit(1);
+  }
+
+  let spawnedChild = null;
+  try {
+    let reachable = await isReachable(url);
+    if (!reachable && devCmd && !opts.noLaunch) {
+      fs.mkdirSync(STATE_DIR, { recursive: true });
+      const logFd = fs.openSync(LOG_FILE, "a");
+      spawnedChild = spawn(devCmd, {
+        cwd: ROOT,
+        shell: true,
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+      });
+      spawnedChild.unref();
+      const deadline = Date.now() + opts.timeoutMs;
+      while (Date.now() < deadline) {
+        if (await isReachable(url)) {
+          reachable = true;
+          break;
+        }
+        await sleep(300);
+      }
+      if (!reachable) {
+        const tail = readLogTail();
+        console.error(`FAIL  screenshot — timed out waiting for ${url} after launching '${devCmd}'`);
+        if (tail) console.error(tail);
+        process.exit(1);
+      }
+    } else if (!reachable) {
+      console.error(`FAIL  screenshot — ${url} is not reachable (start the server or omit --no-launch).`);
+      console.error("      Until captured, mark UI changes as Unverified in your completion Evidence.");
+      process.exit(1);
+    }
+
+    if (pw) {
+      const info = await captureWithPlaywright(pw, url, outFile, opts);
+      if (!isValidPng(outFile)) {
+        console.error(`FAIL  screenshot — Playwright did not produce a valid PNG at ${outFile}`);
+        process.exit(1);
+      }
+      const rel = path.relative(ROOT, outFile).split(path.sep).join("/");
+      console.log(`PASS  screenshot — ${rel} (engine=${pw.name}, title=${JSON.stringify(info.title)})`);
+      if (info.pageErrors.length) console.log(`WARN  pageerror — ${info.pageErrors.join(" | ")}`);
+      if (info.consoleErrors.length) console.log(`WARN  console.error — ${info.consoleErrors.join(" | ")}`);
+      return;
+    }
+
+    const res = captureWithChrome(browserBin, url, outFile, opts);
+    if (!res.ok) {
+      console.error(`FAIL  screenshot — headless browser failed (${path.basename(browserBin)}): ${res.error}`);
+      console.error("      Until captured, mark UI changes as Unverified in your completion Evidence.");
+      process.exit(1);
+    }
+    const rel = path.relative(ROOT, outFile).split(path.sep).join("/");
+    console.log(`PASS  screenshot — ${rel} (engine=${path.basename(browserBin)} ${res.flag})`);
+  } finally {
+    if (spawnedChild?.pid) stopPid(spawnedChild.pid);
+  }
+}
+
 function evidence() {
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -116,15 +383,7 @@ function cleanup() {
     return;
   }
   if (pidAlive(state.pid)) {
-    try {
-      process.kill(-state.pid, "SIGTERM");
-    } catch {
-      try {
-        process.kill(state.pid, "SIGTERM");
-      } catch {
-        void 0;
-      }
-    }
+    stopPid(state.pid);
     console.log(`Stopped managed verify process group pid=${state.pid}`);
   } else {
     console.log(`Managed pid=${state.pid} was not running.`);
@@ -134,9 +393,14 @@ function cleanup() {
 
 if (cmd === "--doctor") doctor();
 else if (cmd === "--launch") launch();
-else if (cmd === "--evidence") evidence();
+else if (cmd === "--screenshot") {
+  screenshot(args.slice(1)).catch((err) => {
+    console.error("FAIL  screenshot —", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+} else if (cmd === "--evidence") evidence();
 else if (cmd === "--cleanup") cleanup();
 else {
-  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --evidence | --cleanup]");
+  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch] | --evidence | --cleanup]");
   process.exit(2);
 }

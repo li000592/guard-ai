@@ -21,5 +21,5 @@ Directory names below are defaults. Override them in `guard.config.mjs` `dirs` (
 
 ## {{GATE_SECTION}}. Suppression & Verification Gate
 - Never use bare `NOLINT`, `NOLINTNEXTLINE`, or wildcards. Name the exact check; `NOLINTBEGIN(check)` needs a matching `NOLINTEND(check)`.
-- Before finishing a change, `gai lint` and `gai integrity` must exit with 0 failures.
+- Before finishing a change, `gai check` (runs `gai lint`, `gai integrity`, `clang-tidy` when `compile_commands.json` is present, and doc path checks) must exit with 0 failures.
 <!-- guard-ai:drogon-cpp-rules:end -->
