@@ -15,6 +15,7 @@ import {
 } from "./baseline.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
+import { runOpenWrtLint } from "./openwrt-lint.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 
 const require = createRequire(import.meta.url);
@@ -410,6 +411,21 @@ export async function runLint(root) {
       }
     }
     if (cppRes.exitCode !== 0) code = 1;
+  }
+
+  if (caps.cpp && cfg.openwrt !== false) {
+    const owRes = runOpenWrtLint(root, { uciWriter: cfg.dirs?.uciWriter });
+    if (!owRes.skipped) {
+      parts.push(owRes.text);
+      for (const f of owRes.findings) {
+        rules.push({
+          ruleId: f.rule,
+          severity: f.severity === "FAIL" ? "error" : "warn",
+          file: f.file,
+        });
+      }
+      if (owRes.exitCode !== 0) code = 1;
+    }
   }
 
   if (!caps.js) {

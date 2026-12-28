@@ -25,7 +25,7 @@ Most "AI rules" are giant markdown files that drift out of date and get ignored.
 | **Tauri v2** | ✅ Ready | Auto-detected; defaults to `vp lint` (`oxlint`) when `vite-plus` is present |
 | **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) and `explanatoryComments` |
 | **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
-| **OpenWrt C++ Apps** | 🔜 Next | CMake/C++20/23, `.clang-tidy` baseline included (`src/templates/clang-tidy.yaml`), `-Werror`, UCI single-writer |
+| **OpenWrt C++ Apps** | ✅ Ready | CMake `-Werror` check, `.clang-tidy` baseline (`src/templates/clang-tidy.yaml`), `system()`/`popen()` ban, UCI single-writer & `retained=false` enforcement |
 | **Drogon Web Server** | ✅ Phase 1.5 | Lexical `gai lint` for NOLINT, DrogonTest/GTest integrity, FastDbClient/sync API checks, and optional multi-product boundaries |
 | **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
 
