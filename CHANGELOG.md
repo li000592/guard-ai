@@ -8,6 +8,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+
+- `gai init` records `cliVersion` in `.guardrails/manifest.json` and runs the repo's local formatter (`vp fmt --write` or configured `prettier --write`) solely on files it created or modified (skipped in `--dry-run`), tracking `formattedHash` to keep `init` idempotent and preserve user-edit detection.
+- `gai doctor` emits a non-failing `WARN` when `.guardrails/manifest.json` is from an older/unknown `guard-ai` version (suggesting `gai init . --yes`) or when legacy `.clang-tidy`/`.clang-format` files linger in a non-C/C++ repo.
+
+### Fixed
+
+- `ui-guardrails/electron-boundary` now skips pure TypeScript type-only imports/exports (including inline `import { type Foo }`, `export type`, and `export type *`) while keeping runtime imports strict, and skips test files by default (`allowTests: true`).
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

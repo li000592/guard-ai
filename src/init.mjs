@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { detect, detectMultiProduct, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
@@ -8,6 +9,7 @@ import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const CLI_VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version ?? "0.0.0";
 const START = "<!-- ui-guardrails:start -->";
 const END = "<!-- ui-guardrails:end -->";
 const JS_START = "// ui-guardrails:start https://github.com/li000592/guard-ai";
@@ -270,6 +272,12 @@ function managedRecord(manifest, rel) {
   return manifest.files?.[rel] ?? null;
 }
 
+function matchesRecordHash(rec, text) {
+  if (!rec) return false;
+  const h = sha(text);
+  return h === rec.hash || (Boolean(rec.formattedHash) && h === rec.formattedHash);
+}
+
 function planWrite(plans, root, rel, contents, manifest, force, kind = "managed") {
   const abs = path.join(root, rel);
   if (!exists(abs)) {
@@ -282,7 +290,11 @@ function planWrite(plans, root, rel, contents, manifest, force, kind = "managed"
     return;
   }
   const rec = managedRecord(manifest, rel);
-  const userEdited = rec ? sha(current) !== rec.hash : true;
+  if (rec && rec.formattedHash && sha(current) === rec.formattedHash && sha(contents) === rec.hash) {
+    plans.push({ rel, action: "unchanged", contents, kind });
+    return;
+  }
+  const userEdited = rec ? !matchesRecordHash(rec, current) : true;
   if (!force && userEdited && rec) {
     plans.push({ rel, action: "skip-modified", contents, kind, note: "managed file was edited; use --force to overwrite" });
     return;
@@ -312,7 +324,11 @@ function planBlock(plans, root, rel, block, manifest, force) {
       return;
     }
     const rec = managedRecord(manifest, rel);
-    const userEdited = rec ? sha(existingBlock) !== rec.hash : false;
+    if (rec && rec.formattedHash && sha(existingBlock) === rec.formattedHash && sha(nextBlock) === rec.hash) {
+      plans.push({ rel, action: "unchanged", contents: current, kind: "block" });
+      return;
+    }
+    const userEdited = rec ? !matchesRecordHash(rec, existingBlock) : false;
     if (!force && userEdited) {
       plans.push({ rel, action: "skip-modified", contents: current, kind: "block", note: "managed block was edited; use --force to overwrite" });
       return;
@@ -657,9 +673,64 @@ export function buildPlan(root, options = {}) {
   return { info, caps, kind, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
 
+const PRETTIER_CONFIG_FILES = [
+  ".prettierrc",
+  ".prettierrc.json",
+  ".prettierrc.yml",
+  ".prettierrc.yaml",
+  ".prettierrc.json5",
+  ".prettierrc.js",
+  ".prettierrc.cjs",
+  ".prettierrc.mjs",
+  ".prettierrc.toml",
+  "prettier.config.js",
+  "prettier.config.cjs",
+  "prettier.config.mjs",
+];
+
+const FORMATTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?|json|md|ya?ml)$/i;
+
+export function detectLocalFormatter(root, pkg = null) {
+  const binExt = process.platform === "win32" ? ".cmd" : "";
+  const vpBin = path.join(root, "node_modules", ".bin", "vp" + binExt);
+  if (exists(vpBin)) {
+    return { bin: vpBin, args: ["fmt", "--write", "--no-error-on-unmatched-pattern"], label: "vp fmt" };
+  }
+  const prettierBin = path.join(root, "node_modules", ".bin", "prettier" + binExt);
+  const hasPrettierConfig = Boolean(pkg?.prettier) || PRETTIER_CONFIG_FILES.some((f) => exists(path.join(root, f)));
+  if (exists(prettierBin) && hasPrettierConfig) {
+    return { bin: prettierBin, args: ["--write", "--ignore-unknown"], label: "prettier" };
+  }
+  return null;
+}
+
+function formatGeneratedFiles(root, writtenItems, pkg) {
+  const formatter = detectLocalFormatter(root, pkg);
+  if (!formatter) return null;
+  const targets = writtenItems.filter(
+    (item) =>
+      !["scripts", "gitignore", "integration"].includes(item.kind) &&
+      FORMATTABLE_EXT_RE.test(item.rel),
+  );
+  if (!targets.length) return null;
+  const rels = targets.map((t) => t.rel);
+  const res = spawnSync(formatter.bin, [...formatter.args, ...rels], {
+    cwd: root,
+    encoding: "utf8",
+    shell: process.platform === "win32",
+  });
+  return {
+    label: formatter.label,
+    count: rels.length,
+    ok: res.status === 0,
+    targets,
+  };
+}
+
 function applyPlan(root, plan, strictReact, tools) {
   const manifest = {
     version: 1,
+    cliVersion: CLI_VERSION,
     kind: plan.kind,
     stack: plan.info.stack.kind,
     strictReact,
@@ -667,11 +738,13 @@ function applyPlan(root, plan, strictReact, tools) {
     tools,
     files: { ...(plan.manifest.files ?? {}) },
   };
+  const writtenItems = [];
   for (const item of plan.plans) {
     if (!["create", "overwrite", "merge"].includes(item.action)) continue;
     const abs = path.join(root, item.rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, item.contents);
+    writtenItems.push(item);
     if (item.kind === "block") {
       const start = item.contents.indexOf(START);
       const end = item.contents.indexOf(END);
@@ -681,8 +754,34 @@ function applyPlan(root, plan, strictReact, tools) {
       manifest.files[item.rel] = { hash: sha(item.contents), kind: item.kind ?? "managed" };
     }
   }
+  const formatted = formatGeneratedFiles(root, writtenItems, plan.info.pkg);
+  if (formatted?.ok) {
+    for (const item of formatted.targets) {
+      const rec = manifest.files[item.rel];
+      if (!rec) continue;
+      const abs = path.join(root, item.rel);
+      if (!exists(abs)) continue;
+      const disk = readText(abs);
+      if (item.kind === "block") {
+        const start = disk.indexOf(START);
+        const end = disk.indexOf(END);
+        if (start >= 0 && end > start) {
+          const nextHash = sha(disk.slice(start, end + END.length));
+          if (nextHash !== rec.hash) rec.formattedHash = nextHash;
+        }
+      } else {
+        const nextHash = sha(disk);
+        if (nextHash !== rec.hash) rec.formattedHash = nextHash;
+      }
+    }
+  }
   fs.mkdirSync(path.join(root, ".guardrails"), { recursive: true });
   fs.writeFileSync(path.join(root, ".guardrails", "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  if (formatted) {
+    const manifestFmt = formatGeneratedFiles(root, [{ rel: ".guardrails/manifest.json", kind: "manifest" }], plan.info.pkg);
+    if (manifestFmt?.ok) formatted.count += manifestFmt.count;
+  }
+  return { formatted };
 }
 
 export function formatPlan(plan, dryRun) {
@@ -720,7 +819,12 @@ export function formatPlan(plan, dryRun) {
 
 export function runInit(root, options) {
   const plan = buildPlan(root, options);
-  const text = formatPlan(plan, options.dryRun);
-  if (!options.dryRun) applyPlan(root, plan, plan.strictReact, plan.tools);
+  let text = formatPlan(plan, options.dryRun);
+  if (!options.dryRun) {
+    const applied = applyPlan(root, plan, plan.strictReact, plan.tools);
+    if (applied.formatted) {
+      text += `\nformat         ${applied.formatted.label} (${applied.formatted.count} file(s), ${applied.formatted.ok ? "ok" : "skipped on error"})`;
+    }
+  }
   return { plan, text };
 }

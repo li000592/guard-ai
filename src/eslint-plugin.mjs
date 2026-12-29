@@ -111,12 +111,36 @@ function targetRole(fromFile, spec, layout) {
   return null;
 }
 
-function collectModuleSpecs(node, out) {
+function isTypeOnlyImportOrExport(node) {
+  if (node.type === "ImportDeclaration") {
+    if (node.importKind === "type") return true;
+    return (
+      Array.isArray(node.specifiers) &&
+      node.specifiers.length > 0 &&
+      node.specifiers.every((s) => s.importKind === "type")
+    );
+  }
+  if (node.type === "ExportNamedDeclaration") {
+    if (node.exportKind === "type") return true;
+    return (
+      Array.isArray(node.specifiers) &&
+      node.specifiers.length > 0 &&
+      node.specifiers.every((s) => s.exportKind === "type")
+    );
+  }
+  if (node.type === "ExportAllDeclaration") {
+    return node.exportKind === "type";
+  }
+  return false;
+}
+
+function collectModuleSpecs(node, out, opts = {}) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
-    for (const n of node) collectModuleSpecs(n, out);
+    for (const n of node) collectModuleSpecs(n, out, opts);
     return;
   }
+  if (opts.skipTypeOnly && isTypeOnlyImportOrExport(node)) return;
   if (node.type === "ImportDeclaration" && node.source) out.push({ spec: node.source.value, node: node.source });
   if ((node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") && node.source) {
     out.push({ spec: node.source.value, node: node.source });
@@ -131,7 +155,7 @@ function collectModuleSpecs(node, out) {
   for (const key of Object.keys(node)) {
     if (key === "parent" || key === "loc" || key === "range" || key === "tokens" || key === "comments") continue;
     const v = node[key];
-    if (v && typeof v === "object") collectModuleSpecs(v, out);
+    if (v && typeof v === "object") collectModuleSpecs(v, out, opts);
   }
 }
 
@@ -141,6 +165,7 @@ const layoutSchema = {
     main: { type: "array", items: { type: "string" } },
     preload: { type: "array", items: { type: "string" } },
     renderer: { type: "array", items: { type: "string" } },
+    allowTests: { type: "boolean" },
   },
   additionalProperties: false,
 };
@@ -225,13 +250,15 @@ const electronBoundary = {
       preload: context.options[0]?.preload ?? ["src/preload"],
       renderer: context.options[0]?.renderer ?? ["src/renderer"],
     };
+    const allowTests = context.options[0]?.allowTests ?? true;
     const filename = context.filename ?? context.getFilename();
+    if (allowTests && isTestFile(filename)) return {};
     const role = roleOfFile(filename, layout);
     return {
       Program(program) {
         if (!role) return;
         const specs = [];
-        collectModuleSpecs(program, specs);
+        collectModuleSpecs(program, specs, { skipTypeOnly: true });
         for (const { spec, node } of specs) {
           if (typeof spec !== "string") continue;
           const target = targetRole(filename, spec, layout);
