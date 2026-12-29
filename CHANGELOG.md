@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
 ### Changed
 - **Orthogonal `extends` presets**: added `cpp` and `openwrt` presets, `PRESET_NAMES` (`react`, `electron`, `tauri`, `web`, `cpp`, `drogon`, `openwrt`), `LEGACY_KIND_ALIASES` (`ui`, `cpp`, `fullstack`), and `resolvePreset(name)`; `extends` now accepts string names with helpful warnings for unknown presets and combines UI + C++ into internal `kind: "fullstack"`. Updated `gai init` wizard from single-select `ui/cpp/fullstack` to multi-select orthogonal presets.
 
