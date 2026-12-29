@@ -167,7 +167,7 @@ Promote recurring catches from `gai log --event catch --target <rule> --msg "<fi
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
 | `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`, `no-implied-eval`) |
 | `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (respects `.gitignore`, `.worktrees/`, `dist-*/`) |
-| `.clang-tidy` / `.clang-format` | High-ROI C++20/23 baseline (only scaffolded when C/C++ sources are detected) |
+| `.clang-tidy` / `.clang-format` / `.editorconfig` | High-ROI C++20/23 baseline and formatting defaults (only scaffolded when C/C++ sources are detected) |
 | `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` (skip with `--no-verify` or `verify.run`) |
 | `docs/feature-map.md` or `verify.features` | Sitemap/contract template adapted to selected presets (UI, C++ routes/MQTT/UCI, or combined); honors a configured `features.yaml` |
 | `.agents/`, `.cursor/`, `.claude/`, `.github/skills/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 8 workflows. Copilot reuses `.agents/skills/` when Antigravity is also selected |

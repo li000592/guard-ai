@@ -662,6 +662,8 @@ function formatVerifyLines(verifyEntries) {
 export function renderConfigSource({
   kind,
   stack,
+  presets,
+  openwrt,
   tools,
   burnIn,
   strictReact,
@@ -686,6 +688,28 @@ export function renderConfigSource({
       : stack === "drogon" && strictReact === undefined
         ? "cpp"
         : "ui";
+  const resolvedExtends = (() => {
+    if (Array.isArray(presets) && presets.length) {
+      const normalized = dedupeStrings(presets.map((p) => String(p).trim().toLowerCase()).filter(Boolean));
+      if (normalized.length) return normalized;
+    }
+    if (resolvedKind === "cpp") {
+      const out = [stack === "drogon" ? "drogon" : "cpp"];
+      if (openwrt) out.push("openwrt");
+      return out;
+    }
+    if (resolvedKind === "fullstack") {
+      const uiPreset = stack === "electron" ? "electron" : stack === "tauri" ? "tauri" : "react";
+      const out = [uiPreset, "drogon"];
+      if (openwrt) out.push("openwrt");
+      return out;
+    }
+    if (stack === "electron") return ["electron"];
+    if (stack === "tauri") return ["tauri"];
+    if (stack === "react") return ["react"];
+    return ["web"];
+  })();
+  const extendsJson = JSON.stringify(resolvedExtends);
   const toolsJson = JSON.stringify(tools);
   const resolvedUrl = verify?.url || devUrl || "http://127.0.0.1:5173";
   const commonExtras = [];
@@ -698,16 +722,16 @@ export function renderConfigSource({
     electronLayout && typeof electronLayout === "object"
       ? formatDirsLines(electronLayout).replace(/^  dirs:/, "  electronLayout:")
       : "";
+  const dirsBlock =
+    dirs && typeof dirs === "object" && Object.keys(dirs).length ? formatDirsLines(dirs) : "";
 
   if (resolvedKind === "cpp") {
     const verifyEntries = [["clangTidy", verify?.clangTidy ?? true]];
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
-    const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
     return `/** @type {import("guard-ai").DrogonGuardConfig} */
 export default {
-  kind: "cpp",
-  stack: ${JSON.stringify(stack)},
+  extends: ${extendsJson},
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   multiProduct: ${Boolean(multiProduct)},
@@ -732,11 +756,9 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBl
     if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
-    const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
     return `/** @type {import("guard-ai").FullstackGuardConfig} */
 export default {
-  kind: "fullstack",
-  stack: ${JSON.stringify(stack)},
+  extends: ${extendsJson},
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},
@@ -756,11 +778,9 @@ ${fullExtras.length ? fullExtras.join("\n") + "\n" : ""}${commonExtras.length ? 
   if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
   if (verify?.features) verifyEntries.push(["features", verify.features]);
   if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
-  const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
   return `/** @type {import("guard-ai").UiGuardConfig} */
 export default {
-  kind: "ui",
-  stack: ${JSON.stringify(stack)},
+  extends: ${extendsJson},
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},

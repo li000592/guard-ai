@@ -11,6 +11,7 @@ import {
   exists,
   findGitRoot,
   mergeUiDirs,
+  parseStackPresets,
   realPath,
   readJson,
   resolveCapabilities,
@@ -455,7 +456,7 @@ function planEslintIntegration(plans, root, info) {
       plans.push({
         rel: "eslint.config.guardrails.mjs",
         action: "note",
-        note: 'oxlint/vite-plus left untouched (never auto-edits vite.config.ts). Optional native speed-up: `import { createOxlintConfig } from "guard-ai/oxlint";` and set `lint: createOxlintConfig({ stack: "' + info.stack.kind + '" })`.',
+        note: 'oxlint/vite-plus left untouched (never auto-edits vite.config.ts). Optional native speed-up: `import { createOxlintConfig } from "guard-ai/oxlint";` and set `lint: createOxlintConfig(guardConfig)`.',
       });
     }
     return;
@@ -561,7 +562,10 @@ export function buildPlan(root, options = {}) {
   const manifestPath = path.join(root, ".guardrails", "manifest.json");
   const manifest = readJson(manifestPath) ?? { files: {}, strictReact: false };
 
-  const stackOverride = options.stack ?? cfg.stack ?? manifest.stack ?? null;
+  const explicitPresets = parseStackPresets(options.presets ?? options.stack);
+  const stackOverride = explicitPresets.length
+    ? explicitPresets
+    : (cfg.stack ?? manifest.stack ?? null);
   const info = detect(root, stackOverride, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
 
@@ -579,8 +583,34 @@ export function buildPlan(root, options = {}) {
         : (manifest.burnIn ?? true);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const strict = Boolean(cfg.strict);
-  const caps = resolveCapabilities(info, cfg);
-  const kind = resolveKind(caps, cfg);
+  const baseCaps = resolveCapabilities(info, cfg);
+  const caps = explicitPresets.length
+    ? {
+        js: explicitPresets.some((p) => ["react", "electron", "tauri", "web", "ui", "fullstack"].includes(p)),
+        cpp: explicitPresets.some((p) => ["cpp", "drogon", "openwrt", "fullstack"].includes(p)),
+      }
+    : baseCaps;
+  const kind = explicitPresets.length
+    ? (caps.js && caps.cpp ? "fullstack" : caps.cpp ? "cpp" : "ui")
+    : resolveKind(caps, cfg);
+  const openwrt = Boolean(explicitPresets.includes("openwrt") || cfg.openwrt || info.stack.openwrt);
+  const presets = explicitPresets.length
+    ? explicitPresets
+    : (() => {
+        const derived = [];
+        if (caps.js) {
+          if (info.stack.kind === "electron") derived.push("electron");
+          else if (info.stack.kind === "tauri") derived.push("tauri");
+          else if (info.stack.react) derived.push("react");
+          else derived.push("web");
+        }
+        if (caps.cpp) {
+          if (info.stack.drogon || info.stack.kind === "drogon") derived.push("drogon");
+          else derived.push("cpp");
+          if (openwrt) derived.push("openwrt");
+        }
+        return derived.length ? derived : ["web"];
+      })();
   const multiProduct =
     options.multiProduct !== undefined
       ? Boolean(options.multiProduct)
@@ -608,9 +638,30 @@ export function buildPlan(root, options = {}) {
 
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
   const configRel = loaded.file ?? "guard.config.mjs";
+  let configDirs = cfg.dirs;
+  if (caps.cpp) {
+    const defaultCppDirs = {
+      core: ["core"],
+      hal: ["hal"],
+      infra: ["infra"],
+      platforms: ["platforms", "src/platforms"],
+      unitTests: ["tests/unit"],
+    };
+    const resolvedDirs = {};
+    for (const [key, candidates] of Object.entries(defaultCppDirs)) {
+      const present = multiProduct
+        ? candidates
+        : candidates.filter((rel) => exists(path.join(root, rel)));
+      if (present.length) resolvedDirs[key] = present;
+    }
+    const mergedDirs = { ...resolvedDirs, ...(cfg.dirs ?? {}) };
+    configDirs = Object.keys(mergedDirs).length ? mergedDirs : undefined;
+  }
   const renderedConfig = renderConfigSource({
     kind,
     stack: info.stack.kind,
+    presets,
+    openwrt,
     tools,
     burnIn,
     strictReact,
@@ -619,16 +670,7 @@ export function buildPlan(root, options = {}) {
     level: options.level ?? cfg.lint?.level,
     uiDir: info.uiDir,
     cppDir: info.cppDir,
-    dirs: caps.cpp
-      ? {
-          core: ["core"],
-          hal: ["hal"],
-          infra: ["infra"],
-          platforms: ["platforms", "src/platforms"],
-          unitTests: ["tests/unit"],
-          ...(cfg.dirs ?? {}),
-        }
-      : cfg.dirs,
+    dirs: configDirs,
     electronLayout: cfg.electronLayout,
     ignores: cfg.ignores,
     lintCmd: cfg.lintCmd,
@@ -756,7 +798,14 @@ export function buildPlan(root, options = {}) {
     planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
     planWrite(plans, root, ".editorconfig", template("templates/editorconfig"), manifest, force);
     if (!caps.js && options.verify !== false) {
-      planWrite(plans, root, "docs/feature-map.md", template(featureMapTemplate), manifest, force);
+      let featureMapContent = template(featureMapTemplate);
+      if (featureMapTemplate === "feature-map-cpp-template.md" && !openwrt) {
+        featureMapContent = featureMapContent
+          .replace("# Feature Map (C++ / Drogon / OpenWrt)", "# Feature Map (C++ / Drogon)")
+          .replace("real routes, topics, UCI keys, and gotchas", "real routes, topics, and gotchas")
+          .replace(/^\s*- \*\*UCI sections \/ config keys:\*\*.*\n?/m, "");
+      }
+      planWrite(plans, root, "docs/feature-map.md", featureMapContent, manifest, force);
     }
   }
   if (caps.js) {
@@ -876,7 +925,7 @@ export function buildPlan(root, options = {}) {
     }
   }
 
-  return { info, caps, kind, plans, strictReact, burnIn, tools, manifest, multiProduct };
+  return { info, caps, kind, presets, openwrt, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
 
 const PRETTIER_CONFIG_FILES = [
@@ -1012,14 +1061,14 @@ export function formatPlan(plan, dryRun) {
   const caps = plan.caps ?? info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" };
   const lines = [
     (dryRun ? "dry-run: " : "") + "gai init",
-    "kind: " + (plan.kind ?? (caps.js && caps.cpp ? "fullstack" : caps.cpp ? "cpp" : "ui")),
+    "presets: " + (plan.presets?.length ? plan.presets.join(", ") : (plan.kind ?? (caps.js && caps.cpp ? "fullstack" : caps.cpp ? "cpp" : "ui"))),
     "stack: " + info.stack.kind + " (react=" + info.stack.react + " ts=" + info.stack.typescript + " vite=" + info.stack.vite + ")",
     "package manager: " + info.packageManager,
     "linter: " + (info.linter.kinds.join(", ") || "none detected"),
     "tools: " + plan.tools.join(","),
     ...(caps.js ? ["strict-react: " + plan.strictReact] : []),
     ...(caps.cpp ? ["multi-product: " + plan.multiProduct] : []),
-    "burn-in: " + plan.burnIn + (plan.burnIn ? " (default recommended — logs to .guardrails/log.jsonl)" : ""),
+    "burn-in: " + plan.burnIn + (plan.burnIn ? " (local-only logging to .guardrails/log.jsonl — no remote telemetry or upload; disable with --no-burn-in)" : " (disabled via --no-burn-in or config)"),
     "",
   ];
   for (const item of plan.plans) {

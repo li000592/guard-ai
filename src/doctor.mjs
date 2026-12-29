@@ -825,7 +825,8 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
       if (!exists(path.join(root, "docs/feature-map.md"))) {
         add("WARN", "docs/feature-map.md", "missing — re-run gai init to scaffold C++ contract map");
       } else if (isFeatureMapPlaceholder(root)) {
-        add("WARN", "docs/feature-map.md", "template placeholders remain — populate routes, topics, and UCI keys");
+        const fields = cfg?.openwrt ? "routes, topics, and UCI keys" : "routes and topics";
+        add("WARN", "docs/feature-map.md", `template placeholders remain — populate ${fields}`);
       } else {
         add("PASS", "docs/feature-map.md", "populated");
       }
@@ -1353,7 +1354,8 @@ export async function runCheck(root, options = {}) {
     if (!exists(path.join(root, "docs/feature-map.md"))) {
       parts.push("WARN  docs/feature-map.md — missing (re-run gai init to scaffold C++ contract map)");
     } else if (isFeatureMapPlaceholder(root)) {
-      parts.push("WARN  docs/feature-map.md — template placeholders remain (populate routes, topics, and UCI keys)");
+      const fields = cfg?.openwrt ? "routes, topics, and UCI keys" : "routes and topics";
+      parts.push(`WARN  docs/feature-map.md — template placeholders remain (populate ${fields})`);
     } else {
       parts.push("PASS  docs/feature-map.md — populated");
     }

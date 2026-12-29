@@ -47,7 +47,7 @@ test("1. per-kind docs/feature-map.md templates for cpp, ui, and fullstack", asy
     assert.ok(cppMap.includes("compile_commands.json"), cppMap);
     assert.ok(cppMap.includes("HTTP controllers / routes"), cppMap);
     assert.ok(cppMap.includes("MQTT topics"), cppMap);
-    assert.ok(cppMap.includes("UCI sections"), cppMap);
+    assert.ok(!cppMap.includes("UCI sections"), cppMap);
     assert.ok(cppMap.includes("Event-Loop & Async Boundaries"), cppMap);
     assert.ok(cppMap.includes("Daemon Ownership"), cppMap);
 
@@ -266,7 +266,7 @@ test("6. deep subdirectory fullstack auto-detects nested package.json and honors
 
     runInit(dir, { dryRun: false });
     const cfgText = fs.readFileSync(path.join(dir, "guard.config.mjs"), "utf8");
-    assert.ok(cfgText.includes('kind: "fullstack"'), cfgText);
+    assert.ok(cfgText.includes('extends: ["react","drogon"]'), cfgText);
     assert.ok(cfgText.includes('uiDir: "src/assets/vite"'), cfgText);
     assert.ok(fs.readFileSync(path.join(dir, "docs", "feature-map.md"), "utf8").includes("Backend Entry Points & Contracts"));
 

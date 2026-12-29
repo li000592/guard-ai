@@ -8,6 +8,13 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Node 18 CLI startup crash**: lazy-load `src/wizard.mjs` only when `mode === "wizard"` so `--help`, `--version`, `init --yes --dry-run`, `doctor`, and `integrity` work on Node 18.
+- **Orthogonal preset wiring**: add `parseStackPresets()` in `src/detect.mjs` to support `--stack react,drogon`, `openwrt`, `cpp`, and legacy aliases; forward wizard `presets` into `buildPlan()` and `runInit()`.
+- **Zero-dependency JSDoc `extends` config output**: `renderConfigSource()` now emits JSDoc-typed `export default { extends: [...] }` instead of a runtime `import { defineConfig } from "guard-ai"`, avoiding `ERR_MODULE_NOT_FOUND` on pure C++/Drogon and `npx` repos while preserving IDE types.
+- **Onboarding & burn-in clarity**: clarify `--tools` fallback (`detected, or antigravity`), note that `burnIn` is local-only (`.guardrails/log.jsonl`, no upload) with `--no-burn-in` hint, update `formatPlan()` to show `presets:`, update oxlint hint to `createOxlintConfig(guardConfig)`, and document `.editorconfig` in `README.md`.
+- **Plain Drogon noise reduction**: only emit `dirs` when directories exist or `multiProduct` is enabled, and omit UCI key prompts in `feature-map.md` and `gai doctor`/`gai check` when OpenWrt is not enabled.
+
 ## [0.7.1] - 2026-12-29
 
 ### Changed

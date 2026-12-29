@@ -8,7 +8,6 @@ import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
-import { runInitWizard } from "../src/wizard.mjs";
 import {
   appendAutoLog,
   appendLog,
@@ -48,12 +47,12 @@ Options (init / upgrade):
   --dry-run                     Print planned changes without writing files
   --stack <presets>             Override stack/preset(s), e.g. react, electron, tauri, web, cpp, drogon, openwrt
   --level <essential|recommended|strict>  Rule strictness tier (default: recommended)
-  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: detected)
+  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: detected, or antigravity)
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
   --multi-product               Inject Drogon multi-product hardware isolation rules
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
-  --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
+  --burn-in / --no-burn-in      Enable or disable local-only burn-in logging (.guardrails/log.jsonl; no upload)
   --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
   --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
   --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
@@ -105,6 +104,7 @@ async function main() {
     }
 
     let stack = opts.stack;
+    let presets;
     let level = opts.level;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
@@ -113,6 +113,7 @@ async function main() {
     let burnIn = opts.burnIn;
     let force = opts.force;
     if (mode === "wizard") {
+      const { runInitWizard } = await import("../src/wizard.mjs");
       const wiz = await runInitWizard(opts.dir, VERSION, {
         stack,
         level,
@@ -132,6 +133,7 @@ async function main() {
       }
       root = wiz.root;
       stack = wiz.stack;
+      presets = wiz.presets;
       level = wiz.level;
       toolsRaw = wiz.tools;
       strictReact = wiz.strictReact;
@@ -154,6 +156,7 @@ async function main() {
       force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,
       stack,
+      presets,
       userConfig,
     });
     console.log(BANNER);

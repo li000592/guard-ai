@@ -353,6 +353,44 @@ function hasDrogonManifest(root) {
   return false;
 }
 
+const VALID_STACK_PRESETS = new Set([
+  "react",
+  "electron",
+  "tauri",
+  "web",
+  "cpp",
+  "drogon",
+  "openwrt",
+  "ui",
+  "fullstack",
+]);
+
+export function parseStackPresets(overrideStack) {
+  if (!overrideStack) return [];
+  const raw = Array.isArray(overrideStack) ? overrideStack : String(overrideStack).split(",");
+  const tokens = [...new Set(raw.map((v) => String(v).trim().toLowerCase()).filter(Boolean))];
+  for (const token of tokens) {
+    if (!VALID_STACK_PRESETS.has(token)) {
+      throw new Error(
+        `Invalid --stack '${overrideStack}'. Expected preset(s): react | electron | tauri | web | cpp | drogon | openwrt (or legacy ui | fullstack).`,
+      );
+    }
+  }
+  return tokens;
+}
+
+function primaryStackFromPresets(presets) {
+  if (presets.includes("electron")) return "electron";
+  if (presets.includes("tauri")) return "tauri";
+  if (presets.includes("web") || presets.includes("react") || presets.includes("ui") || presets.includes("fullstack")) {
+    return "web";
+  }
+  if (presets.includes("drogon") || presets.includes("cpp") || presets.includes("openwrt")) {
+    return "drogon";
+  }
+  return "web";
+}
+
 export function detectStack(root, pkg, overrideStack = null) {
   const deps = {
     ...(pkg?.dependencies ?? {}),
@@ -368,12 +406,10 @@ export function detectStack(root, pkg, overrideStack = null) {
     deps.electron || deps["electron-vite"] || deps["@electron-forge/cli"] || deps["electron-builder"],
   );
   const hasDrogon = hasDrogonManifest(root);
+  const overridePresets = parseStackPresets(overrideStack);
   let kind = "web";
-  if (overrideStack) {
-    if (!["tauri", "web", "electron", "drogon"].includes(overrideStack)) {
-      throw new Error(`Invalid --stack '${overrideStack}'. Expected: tauri | web | electron | drogon.`);
-    }
-    kind = overrideStack;
+  if (overridePresets.length) {
+    kind = primaryStackFromPresets(overridePresets);
   } else if (hasTauri) {
     kind = "tauri";
   } else if (hasElectron) {
@@ -383,10 +419,11 @@ export function detectStack(root, pkg, overrideStack = null) {
   }
   return {
     kind,
-    tauri: hasTauri,
-    electron: hasElectron,
-    drogon: hasDrogon,
-    react: Boolean(deps.react),
+    tauri: hasTauri || overridePresets.includes("tauri"),
+    electron: hasElectron || overridePresets.includes("electron"),
+    drogon: hasDrogon || overridePresets.includes("drogon"),
+    openwrt: overridePresets.includes("openwrt"),
+    react: Boolean(deps.react || overridePresets.includes("react")),
     typescript: Boolean(deps.typescript),
     vite: Boolean(deps.vite || deps["vite-plus"]),
   };

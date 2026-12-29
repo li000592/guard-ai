@@ -218,6 +218,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
   const burnIn = defaults.burnIn;
   const preview = buildPlan(root, {
     stack,
+    presets: selectedPresets,
     tools: toolsSelected,
     strictReact,
     multiProduct,
@@ -233,7 +234,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
   const toEdit = preview.plans.filter((x) => x.action === "merge" || x.action === "overwrite").length;
 
   const ok = await p.confirm({
-    message: `Apply plan? Will create ${toCreate} file(s) and update ${toEdit} file(s) (burn-in telemetry ${burnIn ? "on" : "off"}).`,
+    message: `Apply plan? Will create ${toCreate} file(s) and update ${toEdit} file(s) (local-only burn-in logging to .guardrails/log.jsonl ${burnIn ? "on" : "off"}; no remote upload; pass --no-burn-in to disable).`,
     initialValue: true,
   });
   if (p.isCancel(ok) || !ok) {

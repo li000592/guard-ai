@@ -1282,7 +1282,7 @@ test("guard.config.mjs separates ui, cpp, and fullstack config types and honors 
   runInit(uiDir, { dryRun: false });
   const uiText = fs.readFileSync(path.join(uiDir, "guard.config.mjs"), "utf8");
   assert.ok(uiText.includes("UiGuardConfig"), uiText);
-  assert.ok(uiText.includes('kind: "ui"'), uiText);
+  assert.ok(uiText.includes('extends: ["react"]'), uiText);
   assert.ok(uiText.includes("screenshot: true"), uiText);
   assert.ok(!uiText.includes("multiProduct"), uiText);
   assert.ok(!uiText.includes("clangTidy"), uiText);
@@ -1296,7 +1296,7 @@ test("guard.config.mjs separates ui, cpp, and fullstack config types and honors 
   runInit(cppDir, { dryRun: false });
   const cppText = fs.readFileSync(path.join(cppDir, "guard.config.mjs"), "utf8");
   assert.ok(cppText.includes("DrogonGuardConfig"), cppText);
-  assert.ok(cppText.includes('kind: "cpp"'), cppText);
+  assert.ok(cppText.includes('extends: ["drogon"]'), cppText);
   assert.ok(cppText.includes("clangTidy: true"), cppText);
   assert.ok(!cppText.includes("strictReact"), cppText);
   assert.ok(!cppText.includes("explanatoryComments"), cppText);
@@ -1318,7 +1318,7 @@ test("guard.config.mjs separates ui, cpp, and fullstack config types and honors 
   runInit(fullDir, { dryRun: false });
   const fullText = fs.readFileSync(path.join(fullDir, "guard.config.mjs"), "utf8");
   assert.ok(fullText.includes("FullstackGuardConfig"), fullText);
-  assert.ok(fullText.includes('kind: "fullstack"'), fullText);
+  assert.ok(fullText.includes('extends: ["react","drogon"]'), fullText);
   assert.ok(fullText.includes("screenshot: true"), fullText);
   assert.ok(fullText.includes("clangTidy: true"), fullText);
   const fullLoaded = await loadUserConfig(fullDir);
