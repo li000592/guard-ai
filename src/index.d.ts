@@ -1,6 +1,8 @@
 export type UiStack = "tauri" | "web" | "electron";
-export type CppStack = "drogon";
+export type CppStack = "cpp" | "drogon" | "openwrt";
 export type GuardStack = UiStack | CppStack;
+export type BuiltinPresetName = "react" | "electron" | "tauri" | "web" | "cpp" | "drogon" | "openwrt";
+/** Legacy category alias kept for backwards compatibility. Prefer composable `extends` presets. */
 export type GuardKind = "ui" | "cpp" | "fullstack";
 export type GuardTool = "antigravity" | "cursor" | "claude" | "copilot";
 
@@ -116,6 +118,8 @@ export interface GuardIntegrityConfig {
 
 export type GuardPresetEntry =
   | GuardConfig
+  | BuiltinPresetName
+  | GuardKind
   | false
   | null
   | undefined
@@ -124,7 +128,7 @@ export type GuardPresetEntry =
 export interface GuardBaseConfig {
   /** Composable presets from `guard-ai/presets` or shared team objects. Falsy entries are skipped and later entries override earlier ones. */
   extends?: GuardPresetEntry[];
-  /** Explicit project kind overriding auto-detected JS/C++ capabilities. */
+  /** Legacy alias overriding auto-detected JS/C++ capabilities (prefer composable `extends` presets). */
   kind?: GuardKind;
   /** Grouped lint configuration (`level`, `rules`, `ignores`, `cmd`). */
   lint?: GuardLintConfig;

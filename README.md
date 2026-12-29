@@ -86,7 +86,7 @@ npx guard-ai@latest init . --dry-run
 
 ## ⚙️ Configuration (`guard.config.ts` / `guard.config.mjs`)
 
-Author configs with composable presets from **`guard-ai/presets`** (`electron`, `react`, `tauri`, `web`, `drogon`), grouped blocks (`lint`, `verify`, `integrity`, `agents`, `ci`), or legacy flat keys (fully backward compatible):
+Author configs with orthogonal composable presets in `extends` (strings like `["react", "drogon"]` or helpers from **`guard-ai/presets`**: `react`, `electron`, `tauri`, `web`, `cpp`, `drogon`, `openwrt`), grouped blocks (`lint`, `verify`, `integrity`, `agents`, `ci`), or legacy flat keys (`kind: "ui" | "cpp" | "fullstack"` kept as backwards-compatible aliases):
 
 ```js
 import { defineConfig } from "guard-ai";
@@ -169,7 +169,7 @@ Promote recurring catches from `gai log --event catch --target <rule> --msg "<fi
 | `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (respects `.gitignore`, `.worktrees/`, `dist-*/`) |
 | `.clang-tidy` / `.clang-format` | High-ROI C++20/23 baseline (only scaffolded when C/C++ sources are detected) |
 | `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` (skip with `--no-verify` or `verify.run`) |
-| `docs/feature-map.md` or `verify.features` | Per-kind sitemap/contract template (`ui`, `cpp` routes/MQTT/UCI, or combined `fullstack`); honors a configured `features.yaml` |
+| `docs/feature-map.md` or `verify.features` | Sitemap/contract template adapted to selected presets (UI, C++ routes/MQTT/UCI, or combined); honors a configured `features.yaml` |
 | `.agents/`, `.cursor/`, `.claude/`, `.github/skills/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 8 workflows. Copilot reuses `.agents/skills/` when Antigravity is also selected |
 | `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, `ci: "none"`, or `--no-ci`) |
 

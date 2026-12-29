@@ -46,7 +46,7 @@ Usage:
 Options (init / upgrade):
   -y, --yes                     Skip wizard (required in non-interactive shells to write files)
   --dry-run                     Print planned changes without writing files
-  --stack <tauri|web|electron|drogon>  Override auto-detected stack
+  --stack <presets>             Override stack/preset(s), e.g. react, electron, tauri, web, cpp, drogon, openwrt
   --level <essential|recommended|strict>  Rule strictness tier (default: recommended)
   --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: detected)
   --strict-react                Enable ui-guardrails/no-product-use-effect rule

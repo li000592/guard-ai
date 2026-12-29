@@ -4,6 +4,43 @@ import { detect, detectGitRemoteHost, detectMultiProduct } from "./detect.mjs";
 import { readConfigSync } from "./config.mjs";
 import { buildPlan, detectExistingTools, parseTools } from "./init.mjs";
 
+const UI_PRESETS = new Set(["react", "electron", "tauri", "web"]);
+const CPP_PRESETS = new Set(["cpp", "drogon", "openwrt"]);
+
+export function inferPresetsFromDetection(info) {
+  const presets = [];
+  if (info.capabilities?.js) {
+    if (info.stack.kind === "electron") presets.push("electron");
+    else if (info.stack.kind === "tauri") presets.push("tauri");
+    else presets.push("web");
+    if (info.stack.react && !presets.includes("react")) presets.push("react");
+  }
+  if (info.capabilities?.cpp) {
+    if (info.stack.drogon || info.stack.kind === "drogon") presets.push("drogon");
+    else presets.push("cpp");
+  }
+  if (!presets.length) {
+    presets.push(info.stack.kind || "web");
+  }
+  return presets;
+}
+
+function normalizePresetSelection(value) {
+  if (!value) return [];
+  const raw = Array.isArray(value) ? value : String(value).split(",");
+  return [...new Set(raw.map((v) => String(v).trim().toLowerCase()).filter(Boolean))];
+}
+
+function derivePrimaryStack(presets, fallback) {
+  if (presets.includes("electron")) return "electron";
+  if (presets.includes("tauri")) return "tauri";
+  if (presets.includes("web")) return "web";
+  if (presets.includes("react")) return "web";
+  if (presets.includes("drogon")) return "drogon";
+  if (presets.includes("cpp") || presets.includes("openwrt")) return "drogon";
+  return fallback;
+}
+
 export function describeDetections(root, info, detectedTools) {
   const facts = [];
   const stackLabel =
@@ -14,10 +51,11 @@ export function describeDetections(root, info, detectedTools) {
         : info.stack.kind === "drogon"
           ? "Drogon C++"
           : "Web UI";
-  const kindSuffix = info.capabilities.js && info.capabilities.cpp ? " (fullstack)" : "";
+  const presets = inferPresetsFromDetection(info);
+  const presetSuffix = presets.length > 1 ? ` [${presets.join(", ")}]` : "";
   facts.push({
     label: "Stack",
-    value: `${stackLabel}${kindSuffix}`,
+    value: `${stackLabel}${presetSuffix}`,
     source: info.capabilities.js ? "package.json" : "CMakeLists.txt",
   });
   if (info.stack.kind === "electron" && info.dirs) {
@@ -51,13 +89,18 @@ export function describeDetections(root, info, detectedTools) {
 }
 
 export function buildWizardDefaults(root, prefill = {}) {
-  const info = detect(root, prefill.stack ?? null);
-  const stack = prefill.stack ?? info.stack.kind;
+  const prefillPresets = normalizePresetSelection(prefill.presets ?? prefill.stack);
+  const stackOverride = prefillPresets.length ? derivePrimaryStack(prefillPresets, null) : null;
+  const info = detect(root, stackOverride);
+  const presets = prefillPresets.length ? prefillPresets : inferPresetsFromDetection(info);
+  const stack = derivePrimaryStack(presets, info.stack.kind);
   const detectedTools = detectExistingTools(root);
   const tools = prefill.tools
     ? parseTools(prefill.tools)
     : (detectedTools.length ? detectedTools : ["antigravity"]);
-  const isPureCpp = stack === "drogon" && !info.capabilities.js;
+  const hasJs = presets.some((preset) => UI_PRESETS.has(preset));
+  const hasCpp = presets.some((preset) => CPP_PRESETS.has(preset));
+  const isPureCpp = hasCpp && !hasJs;
   const existingLevel = readConfigSync(root).config.lint?.level;
   const level =
     prefill.level === "essential" || prefill.level === "recommended" || prefill.level === "strict"
@@ -74,7 +117,20 @@ export function buildWizardDefaults(root, prefill = {}) {
   const compactAgents = prefill.compactAgents;
   const force = Boolean(prefill.force);
   const detections = describeDetections(root, info, detectedTools);
-  return { info, stack, tools, isPureCpp, level, strictReact, multiProduct, burnIn, compactAgents, force, detections };
+  return {
+    info,
+    stack,
+    presets,
+    tools,
+    isPureCpp,
+    level,
+    strictReact,
+    multiProduct,
+    burnIn,
+    compactAgents,
+    force,
+    detections,
+  };
 }
 
 export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill = {}) {
@@ -87,29 +143,37 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     .join("\n");
   p.note(factLines, `Detected in ${root}`);
 
-  const stack = await p.select({
-    message: "Project stack",
-    initialValue: defaults.stack,
+  const detectedSet = new Set(inferPresetsFromDetection(defaults.info));
+  const selectedPresets = await p.multiselect({
+    message: "Composable stacks / presets (space to toggle, enter to confirm)",
+    initialValues: defaults.presets,
+    required: true,
     options: [
-      { value: "tauri", label: "Tauri v2 / Web UI", hint: defaults.info.stack.kind === "tauri" ? "detected" : undefined },
-      { value: "web", label: "Web UI (React / Vite)", hint: defaults.info.stack.kind === "web" ? "detected" : undefined },
-      { value: "electron", label: "Electron UI", hint: defaults.info.stack.kind === "electron" ? "detected" : undefined },
-      { value: "drogon", label: "Drogon C++20/23 Web Server", hint: defaults.info.stack.kind === "drogon" ? "detected" : undefined },
+      { value: "react", label: "React", hint: detectedSet.has("react") ? "detected · UI hooks & effect rules" : "UI hooks & effect rules" },
+      { value: "web", label: "Web (Vite / SPA)", hint: detectedSet.has("web") ? "detected" : "UI layer boundaries" },
+      { value: "tauri", label: "Tauri v2", hint: detectedSet.has("tauri") ? "detected" : "desktop shell + Web UI" },
+      { value: "electron", label: "Electron", hint: detectedSet.has("electron") ? "detected" : "main / preload / renderer boundaries" },
+      { value: "cpp", label: "C++20/23", hint: detectedSet.has("cpp") ? "detected" : "base C++ rules & clang-tidy" },
+      { value: "drogon", label: "Drogon C++", hint: detectedSet.has("drogon") ? "detected" : "C++ web server checks" },
+      { value: "openwrt", label: "OpenWrt", hint: detectedSet.has("openwrt") ? "detected" : "OpenWrt C/C++ safety checks" },
     ],
   });
-  if (p.isCancel(stack)) {
+  if (p.isCancel(selectedPresets)) {
     p.cancel("Setup cancelled.");
     return { cancelled: true };
   }
 
-  const isPureCpp = stack === "drogon" && !defaults.info.capabilities.js;
+  const stack = derivePrimaryStack(selectedPresets, defaults.stack);
+  const hasJs = selectedPresets.some((preset) => UI_PRESETS.has(preset));
+  const hasCpp = selectedPresets.some((preset) => CPP_PRESETS.has(preset));
+  const isPureCpp = hasCpp && !hasJs;
   let level = defaults.level;
   let strictReact = defaults.strictReact;
   let multiProduct = prefill.multiProduct;
 
-  if (isPureCpp) {
+  if (hasCpp && isPureCpp) {
     const mp = await p.confirm({
-      message: "Enable Drogon multi-product hardware isolation rules?",
+      message: "Enable C++ multi-product hardware isolation rules?",
       initialValue: defaults.multiProduct,
     });
     if (p.isCancel(mp)) {
@@ -181,6 +245,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     cancelled: false,
     root,
     stack,
+    presets: selectedPresets,
     level,
     tools: toolsSelected.join(","),
     strictReact,

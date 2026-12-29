@@ -16,8 +16,8 @@ export interface ReactPresetOptions {
   effects?: "ban" | "allow";
 }
 
-export interface DrogonPresetOptions {
-  /** Enable Drogon multi-product hardware isolation rules. */
+export interface CppPresetOptions {
+  /** Enable multi-product hardware isolation rules. */
   multiProduct?: boolean;
   /** Enable or disable OpenWrt checks (`false` disables). */
   openwrt?: boolean;
@@ -25,10 +25,28 @@ export interface DrogonPresetOptions {
   dirs?: CppDirsConfig;
 }
 
+export interface DrogonPresetOptions extends CppPresetOptions {}
+
+export interface OpenWrtPresetOptions {
+  /** Enable or disable OpenWrt checks (default: `true`). */
+  enabled?: boolean;
+  /** Custom C++ layer directories (`core`, `hal`, `infra`, `platforms`, `unitTests`, `httpTests`). */
+  dirs?: CppDirsConfig;
+}
+
+export type BuiltinPresetName = "react" | "electron" | "tauri" | "web" | "cpp" | "drogon" | "openwrt";
+export type LegacyKindAlias = "ui" | "cpp" | "fullstack";
+
 export type GuardPreset = GuardConfig & { readonly __preset?: string };
+
+export declare const PRESET_NAMES: readonly BuiltinPresetName[];
+export declare const LEGACY_KIND_ALIASES: Record<LegacyKindAlias, () => GuardPreset>;
 
 export declare function electron(options?: ElectronPresetOptions): GuardPreset;
 export declare function react(options?: ReactPresetOptions): GuardPreset;
 export declare function tauri(): GuardPreset;
 export declare function web(): GuardPreset;
+export declare function cpp(options?: CppPresetOptions): GuardPreset;
 export declare function drogon(options?: DrogonPresetOptions): GuardPreset;
+export declare function openwrt(options?: OpenWrtPresetOptions): GuardPreset;
+export declare function resolvePreset(name: string): GuardPreset | null;

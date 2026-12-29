@@ -5,6 +5,11 @@ function toDirList(value) {
 }
 
 /**
+ * Canonical orthogonal composable preset names accepted in `extends`.
+ */
+export const PRESET_NAMES = ["react", "electron", "tauri", "web", "cpp", "drogon", "openwrt"];
+
+/**
  * Electron desktop preset. Configures `kind: "ui"`, `stack: "electron"`,
  * and optional `main` / `preload` / `renderer` process directory boundaries.
  *
@@ -69,6 +74,23 @@ export function web() {
 }
 
 /**
+ * C++20/23 base preset. Compose with `drogon()` or `openwrt()`, or with UI presets
+ * such as `react()` / `web()` / `electron()` / `tauri()` instead of `kind: "fullstack"`.
+ *
+ * @param {import("./presets.d.ts").CppPresetOptions} [options]
+ */
+export function cpp(options = {}) {
+  const preset = {
+    __preset: "cpp",
+    kind: "cpp",
+  };
+  if (typeof options.multiProduct === "boolean") preset.multiProduct = options.multiProduct;
+  if (typeof options.openwrt === "boolean") preset.openwrt = options.openwrt;
+  if (options.dirs && typeof options.dirs === "object") preset.dirs = options.dirs;
+  return preset;
+}
+
+/**
  * Drogon C++20/23 backend preset.
  *
  * @param {import("./presets.d.ts").DrogonPresetOptions} [options]
@@ -83,4 +105,57 @@ export function drogon(options = {}) {
   if (typeof options.openwrt === "boolean") preset.openwrt = options.openwrt;
   if (options.dirs && typeof options.dirs === "object") preset.dirs = options.dirs;
   return preset;
+}
+
+/**
+ * OpenWrt C/C++ preset. Enables OpenWrt safety checks alongside C++ rules.
+ *
+ * @param {import("./presets.d.ts").OpenWrtPresetOptions} [options]
+ */
+export function openwrt(options = {}) {
+  const preset = {
+    __preset: "openwrt",
+    kind: "cpp",
+    openwrt: options.enabled !== undefined ? Boolean(options.enabled) : true,
+  };
+  if (options.dirs && typeof options.dirs === "object") preset.dirs = options.dirs;
+  return preset;
+}
+
+const PRESET_FACTORIES = {
+  react,
+  electron,
+  tauri,
+  web,
+  cpp,
+  drogon,
+  openwrt,
+};
+
+/**
+ * Backwards-compatible internal aliases for legacy `kind` values (`ui`, `cpp`, `fullstack`).
+ */
+export const LEGACY_KIND_ALIASES = {
+  ui: () => ({ __preset: "ui", kind: "ui" }),
+  cpp,
+  fullstack: () => ({ __preset: "fullstack", kind: "fullstack" }),
+};
+
+/**
+ * Resolve a built-in preset name or legacy kind alias string to a preset object.
+ * Returns `null` for unknown names.
+ *
+ * @param {string} name
+ */
+export function resolvePreset(name) {
+  if (typeof name !== "string") return null;
+  const key = name.trim().toLowerCase();
+  if (!key) return null;
+  if (Object.prototype.hasOwnProperty.call(PRESET_FACTORIES, key)) {
+    return PRESET_FACTORIES[key]();
+  }
+  if (Object.prototype.hasOwnProperty.call(LEGACY_KIND_ALIASES, key)) {
+    return LEGACY_KIND_ALIASES[key]();
+  }
+  return null;
 }

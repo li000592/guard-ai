@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isKnownGuardrailsRule, normalizeRuleId } from "./rules-preset.mjs";
 import { validateCustomRuleSchemas } from "./custom-rules.mjs";
+import { PRESET_NAMES, resolvePreset } from "./presets.mjs";
 
 export const CONFIG_FILES = [
   "guard.config.ts",
@@ -44,6 +45,9 @@ function flattenExtends(entries, out = []) {
     if (!entry) continue;
     if (Array.isArray(entry)) {
       flattenExtends(entry, out);
+    } else if (typeof entry === "string") {
+      const resolved = resolvePreset(entry);
+      if (resolved) out.push(resolved);
     } else if (typeof entry === "object") {
       if (entry.extends) flattenExtends(entry.extends, out);
       out.push(entry);
@@ -225,8 +229,11 @@ export function resolveComposedConfig(raw) {
     }
   }
 
-  // If presets combine UI and C++ and root config did not explicitly specify `kind`, promote to `fullstack`.
-  if (sources.kind !== "config" && seenPresetKinds.has("ui") && seenPresetKinds.has("cpp")) {
+  // If presets combine UI and C++ (or legacy fullstack alias) and root config did not explicitly specify `kind`, promote to `fullstack`.
+  if (
+    sources.kind !== "config" &&
+    (seenPresetKinds.has("fullstack") || (seenPresetKinds.has("ui") && seenPresetKinds.has("cpp")))
+  ) {
     merged.kind = "fullstack";
     sources.kind = "extends:combined";
   }
@@ -402,6 +409,18 @@ export function collectUnknownKeyWarnings(raw) {
         );
       }
     }
+  }
+  if (raw.extends !== undefined) {
+    const checkExtends = (entries) => {
+      const list = Array.isArray(entries) ? entries : [entries];
+      for (const entry of list) {
+        if (Array.isArray(entry)) checkExtends(entry);
+        else if (typeof entry === "string" && !resolvePreset(entry)) {
+          warnings.push(`unknown preset '${entry}' in extends (expected: ${PRESET_NAMES.join(", ")})`);
+        }
+      }
+    };
+    checkExtends(raw.extends);
   }
   if (raw.kind !== undefined && (typeof raw.kind !== "string" || !VALID_KINDS.has(raw.kind.toLowerCase()))) {
     warnings.push(`invalid kind '${String(raw.kind)}' (expected: ui, cpp, fullstack)`);
