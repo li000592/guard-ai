@@ -1,6 +1,7 @@
 import path from "node:path";
 import * as p from "@clack/prompts";
 import { detect, detectGitRemoteHost, detectMultiProduct } from "./detect.mjs";
+import { readConfigSync } from "./config.mjs";
 import { buildPlan, detectExistingTools, parseTools } from "./init.mjs";
 
 export function describeDetections(root, info, detectedTools) {
@@ -57,12 +58,15 @@ export function buildWizardDefaults(root, prefill = {}) {
     ? parseTools(prefill.tools)
     : (detectedTools.length ? detectedTools : ["antigravity"]);
   const isPureCpp = stack === "drogon" && !info.capabilities.js;
+  const existingLevel = readConfigSync(root).config.lint?.level;
   const level =
     prefill.level === "essential" || prefill.level === "recommended" || prefill.level === "strict"
       ? prefill.level
-      : prefill.strictReact
-        ? "strict"
-        : "recommended";
+      : existingLevel === "essential" || existingLevel === "recommended" || existingLevel === "strict"
+        ? existingLevel
+        : prefill.strictReact
+          ? "strict"
+          : "recommended";
   const strictReact = prefill.strictReact !== undefined ? Boolean(prefill.strictReact) : level === "strict";
   const multiProduct =
     prefill.multiProduct !== undefined ? Boolean(prefill.multiProduct) : detectMultiProduct(root);
@@ -139,7 +143,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
       { value: "antigravity", label: "Antigravity", hint: "AGENTS.md + .agents/skills" },
       { value: "cursor", label: "Cursor", hint: ".cursor/rules + skills" },
       { value: "claude", label: "Claude Code", hint: "CLAUDE.md + commands" },
-      { value: "copilot", label: "GitHub Copilot", hint: ".github/prompts" },
+      { value: "copilot", label: "GitHub Copilot", hint: ".github/skills or shared .agents/skills" },
     ],
   });
   if (p.isCancel(toolsSelected)) {

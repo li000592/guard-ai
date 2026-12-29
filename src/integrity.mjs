@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { isCppPath, scanCppNolint } from "./cpp-scan.mjs";
+import { hasSuppressionProvenance } from "./verify-harness.mjs";
 
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|tests?|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.(?:py|cc|cpp|cxx)$|_test\.(?:py|go|rs|cc|cpp|cxx)$|Test\.(?:cc|cpp|cxx)$/;
@@ -23,6 +24,65 @@ const SUPPRESSION_RE =
 
 const COVERAGE_METRIC_RE =
   /\b(lines|functions|branches|statements|perFile|fail_under)\b\s*[:=]\s*(\d+(?:\.\d+)?)/;
+
+const CONFIG_RATCHET_FILE_RE =
+  /(?:^|\/)(?:guard\.config\.[cm]?[jt]s|guardrails\.config\.[cm]?[jt]s|eslint\.config(?:\.guardrails)?\.[cm]?[jt]s)$/;
+
+const RULE_ENTRY_RE =
+  /^\s*(?:["']([@a-zA-Z0-9_./-]+)["']|([a-zA-Z_][a-zA-Z0-9_-]*))\s*:\s*(.+?)\s*,?\s*$/;
+
+const RULE_ID_FIELD_RE =
+  /["']?id["']?\s*:\s*["']([^"']+)["']/;
+
+const RULE_SEVERITY_FIELD_RE =
+  /["']?severity["']?\s*:\s*["'](error|warn|off)["']/i;
+
+const NON_RULE_KEYS = new Set([
+  "level",
+  "severity",
+  "kind",
+  "stack",
+  "ci",
+  "lang",
+  "id",
+  "sourceType",
+  "ecmaVersion",
+]);
+
+function isConfigRatchetFile(file) {
+  return CONFIG_RATCHET_FILE_RE.test(file);
+}
+
+function parseLintRuleSeverity(rawValue) {
+  const val = String(rawValue ?? "")
+    .replace(/\/\/.*$/, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .trim()
+    .replace(/,\s*$/, "")
+    .trim();
+  const scalar = val.match(/^(?:(["'])(off|warn|error)\1|([012]))$/i);
+  if (scalar) {
+    const token = (scalar[2] ?? scalar[3]).toLowerCase();
+    if (token === "off" || token === "0") return 0;
+    if (token === "warn" || token === "1") return 1;
+    if (token === "error" || token === "2") return 2;
+  }
+  const tuple = val.match(/^\[\s*(?:(["'])(off|warn|error)\1|([012]))(?:\s*,|\s*\])/i);
+  if (tuple) {
+    const token = (tuple[2] ?? tuple[3]).toLowerCase();
+    if (token === "off" || token === "0") return 0;
+    if (token === "warn" || token === "1") return 1;
+    if (token === "error" || token === "2") return 2;
+  }
+  return null;
+}
+
+function severityLabel(rank) {
+  if (rank === 0) return "off";
+  if (rank === 1) return "warn";
+  if (rank === 2) return "error";
+  return String(rank);
+}
 
 function isTestFile(file) {
   return TEST_FILE_RE.test(file);
@@ -145,9 +205,10 @@ function takeCodeFromLine(line, state) {
  * Pure diff analyzer catching AI test-tampering, lowered coverage thresholds,
  * and newly introduced bare lint/type suppressions across JS/TS/Python/Rust/C++.
  */
-export function analyzeDiffIntegrity(diffText) {
+export function analyzeDiffIntegrity(diffText, options = {}) {
   const findings = [];
   if (!diffText || !diffText.trim()) return findings;
+  const allowTicketId = Boolean(options?.allowTicketId);
 
   let currentFile = null;
   let scan = createScanState();
@@ -155,6 +216,11 @@ export function analyzeDiffIntegrity(diffText) {
   const assertStats = new Map();
   const removedCoverage = new Map();
   const addedCoverage = new Map();
+  const removedRules = new Map();
+  const addedRules = new Map();
+  const removedCustomIds = new Map();
+  const addedCustomIds = new Map();
+  const justifiedLines = new Map();
 
   for (const rawLine of diffText.split(/\r?\n/)) {
     if (rawLine.startsWith("+++ ")) {
@@ -223,17 +289,67 @@ export function analyzeDiffIntegrity(diffText) {
       }
     }
 
+    if (isConfigRatchetFile(currentFile)) {
+      const hasProvenance = hasSuppressionProvenance(body, allowTicketId);
+      const isCommented = /^\s*(?:\/\/|\/\*)/.test(body);
+      if (isAdd && hasProvenance) {
+        const idHit = body.match(RULE_ID_FIELD_RE);
+        if (idHit) justifiedLines.set(`${currentFile}::id::${idHit[1]}`, true);
+        const strippedComment = body.replace(/^\s*\/\/\s*/, "");
+        const ruleHit = strippedComment.match(RULE_ENTRY_RE);
+        const rName = ruleHit ? (ruleHit[1] ?? ruleHit[2]) : null;
+        if (rName) justifiedLines.set(`${currentFile}::rule::${rName}`, true);
+      }
+      if (!isCommented) {
+        const ruleM = body.match(RULE_ENTRY_RE);
+        if (ruleM) {
+          const ruleKey = ruleM[1] ?? ruleM[2];
+          if (ruleKey && !NON_RULE_KEYS.has(ruleKey)) {
+            const sev = parseLintRuleSeverity(ruleM[3]);
+            if (sev !== null) {
+              const mapKey = `${currentFile}::${ruleKey}`;
+              if (isDel) {
+                removedRules.set(mapKey, { file: currentFile, rule: ruleKey, sev });
+              } else {
+                addedRules.set(mapKey, { file: currentFile, rule: ruleKey, sev, justified: hasProvenance });
+              }
+            }
+          }
+        }
+        const idM = body.match(RULE_ID_FIELD_RE);
+        if (idM) {
+          const id = idM[1];
+          const sevM = body.match(RULE_SEVERITY_FIELD_RE);
+          const sev = sevM
+            ? sevM[1].toLowerCase() === "off"
+              ? 0
+              : sevM[1].toLowerCase() === "warn"
+                ? 1
+                : 2
+            : 2;
+          const mapKey = `${currentFile}::${id}`;
+          if (isDel) {
+            removedCustomIds.set(mapKey, { file: currentFile, id, sev });
+          } else {
+            addedCustomIds.set(mapKey, { file: currentFile, id, sev, justified: hasProvenance });
+          }
+        }
+      }
+    }
+
     if (isAdd && !isDocOrConfigIgnored(currentFile) && !isTestFile(currentFile)) {
       const trimmed = body.trim();
       const isStringLiteralRuleDef =
         /^["'`].*["'`]\s*,?$/.test(trimmed) || /(?:RegExp|SUPPRESSION)/.test(body);
       const supM = !isStringLiteralRuleDef ? body.match(SUPPRESSION_RE) : null;
-      if (supM && !/https:\/\//.test(body)) {
+      if (supM && !hasSuppressionProvenance(body, allowTicketId)) {
         findings.push({
           severity: "FAIL",
           kind: "bare-suppression",
           file: currentFile,
-          message: `${currentFile}: added bare suppression '${supM[0].trim()}' without an https:// issue URL. Fix the root cause instead of silencing checks.`,
+          message: allowTicketId
+            ? `${currentFile}: added bare suppression '${supM[0].trim()}' without an https:// issue URL or ticket id. Fix the root cause instead of silencing checks.`
+            : `${currentFile}: added bare suppression '${supM[0].trim()}' without an https:// issue URL. Fix the root cause instead of silencing checks.`,
         });
       }
     }
@@ -247,6 +363,89 @@ export function analyzeDiffIntegrity(diffText) {
         kind: "lowered-coverage",
         file: before.file,
         message: `${before.file}: coverage threshold '${before.metric}' lowered (${before.val} -> ${after.val}). Do not weaken thresholds to pass CI.`,
+      });
+    }
+  }
+
+  const provenanceHint = allowTicketId ? "an https:// issue URL or ticket id" : "an https:// issue URL";
+
+  for (const [mapKey, before] of removedRules.entries()) {
+    const after = addedRules.get(mapKey);
+    const justified = after?.justified || justifiedLines.has(`${before.file}::rule::${before.rule}`);
+    if (justified) continue;
+    if (!after) {
+      if (before.sev === 0) continue;
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-removed",
+        file: before.file,
+        message: `${before.file}: rule '${before.rule}' was removed or commented out (was '${severityLabel(before.sev)}'). Keep existing rules locked or justify with ${provenanceHint}.`,
+      });
+    } else if (after.sev === 0 && before.sev > 0) {
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-disabled",
+        file: before.file,
+        message: `${before.file}: rule '${before.rule}' was disabled ('${severityLabel(before.sev)}' -> 'off'). Keep existing rules locked or justify with ${provenanceHint}.`,
+      });
+    } else if (after.sev < before.sev) {
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-downgraded",
+        file: before.file,
+        message: `${before.file}: rule '${before.rule}' was downgraded ('${severityLabel(before.sev)}' -> '${severityLabel(after.sev)}'). Keep existing rules locked or justify with ${provenanceHint}.`,
+      });
+    }
+  }
+
+  // Catch brand-new rule overrides that explicitly disable a rule without justification
+  for (const [mapKey, after] of addedRules.entries()) {
+    if (removedRules.has(mapKey) || after.justified) continue;
+    if (after.sev === 0 && !justifiedLines.has(`${after.file}::rule::${after.rule}`)) {
+      // Allow disabling a core rule when a namespaced replacement (e.g. ui-guardrails/no-implied-eval)
+      // is actively enabled in the same file diff (standard ESLint / guard-ai init pattern).
+      const hasNamespacedReplacement =
+        !after.rule.includes("/") &&
+        [...addedRules.values()].some(
+          (other) =>
+            other.file === after.file &&
+            other.sev > 0 &&
+            other.rule.endsWith(`/${after.rule}`),
+        );
+      if (hasNamespacedReplacement) continue;
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-disabled",
+        file: after.file,
+        message: `${after.file}: rule '${after.rule}' was set to 'off' without ${provenanceHint}.`,
+      });
+    }
+  }
+
+  for (const [mapKey, before] of removedCustomIds.entries()) {
+    const after = addedCustomIds.get(mapKey);
+    const justified = after?.justified || justifiedLines.has(`${before.file}::id::${before.id}`);
+    if (justified) continue;
+    if (!after) {
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-removed",
+        file: before.file,
+        message: `${before.file}: customRule/boundary '${before.id}' was removed or commented out. Keep existing rules locked or justify with ${provenanceHint}.`,
+      });
+    } else if (after.sev === 0 && before.sev > 0) {
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-disabled",
+        file: before.file,
+        message: `${before.file}: customRule/boundary '${before.id}' was disabled. Keep existing rules locked or justify with ${provenanceHint}.`,
+      });
+    } else if (after.sev < before.sev) {
+      findings.push({
+        severity: "FAIL",
+        kind: "rule-downgraded",
+        file: before.file,
+        message: `${before.file}: customRule/boundary '${before.id}' was downgraded ('${severityLabel(before.sev)}' -> '${severityLabel(after.sev)}'). Keep existing rules locked or justify with ${provenanceHint}.`,
       });
     }
   }
@@ -524,7 +723,7 @@ export function runIntegrity(root, options = {}) {
   }
 
   const combinedDiff = [diff.stdout ?? "", ...untrackedChunks].filter(Boolean).join("\n");
-  const findings = analyzeDiffIntegrity(combinedDiff);
+  const findings = analyzeDiffIntegrity(combinedDiff, { allowTicketId: Boolean(options?.allowTicketId) });
 
   const inCi =
     env.CI === "true" ||

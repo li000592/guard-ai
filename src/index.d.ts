@@ -11,7 +11,9 @@ export type GuardRuleEntry = "off" | "warn" | "error" | 0 | 1 | 2 | [string | nu
 export interface GuardLintConfig {
   /** Rule strictness tier: `"essential"` (minimal), `"recommended"` (default), or `"strict"` (full banlist + comments + useEffect). */
   level?: GuardLintLevel;
-  /** Per-rule severity or option overrides applied on top of the selected preset (e.g. `{ "ui-guardrails/no-product-use-effect": "warn" }`). */
+  /** Third-party ESLint flat-config plugins map (`{ foo: plugin }`) or Oxlint `jsPlugins` array (`["eslint-plugin-foo"]`). */
+  plugins?: Record<string, unknown> | string[];
+  /** Per-rule severity or option overrides applied on top of the selected preset (supports built-in and third-party ESLint/Oxlint rules). */
   rules?: Record<string, GuardRuleEntry>;
   /** Extra ignore globs appended to default and `.gitignore` patterns. */
   ignores?: string[];
@@ -73,6 +75,38 @@ export interface CppDirsConfig {
 
 export type GuardDirsConfig = UiDirsConfig & CppDirsConfig;
 
+export interface GuardCustomRule {
+  /** Unique rule identifier (used in diagnostics and burn-in telemetry). */
+  id: string;
+  /** File glob or list of globs to scan (e.g. `"src/**/*.{ts,tsx}"`, `"core/**/*.cpp"`). */
+  files: string | string[];
+  /** Optional glob or list of globs to exclude. */
+  exclude?: string | string[];
+  /** Regex pattern or string matched against comment/string-stripped code. */
+  match: RegExp | string;
+  /** Optional regex flags when `match` is a string (e.g. `"i"`, `"m"`). */
+  flags?: string;
+  /** Human-readable violation message. */
+  message: string;
+  /** Violation severity (default: `"error"`). */
+  severity?: "error" | "warn";
+  /** Language scanner mode (inferred from extension if omitted). */
+  lang?: "js" | "cpp" | "any";
+}
+
+export interface GuardBoundaryRule {
+  /** Unique boundary rule identifier. */
+  id: string;
+  /** Source file glob or list of globs (e.g. `"core/**/*.cpp"`, `"src/domain/**/*.ts"`). */
+  from: string | string[];
+  /** Forbidden import / `#include` target (string, glob, RegExp, or array). */
+  forbidImportFrom: string | RegExp | Array<string | RegExp>;
+  /** Human-readable violation message. */
+  message: string;
+  /** Violation severity (default: `"error"`). */
+  severity?: "error" | "warn";
+}
+
 export interface GuardIntegrityConfig {
   /** Base git ref compared via `git merge-base` (e.g. `"origin/main"`). */
   base?: string;
@@ -108,8 +142,14 @@ export interface GuardBaseConfig {
   lintCmd?: string;
   /** Inject compact `AGENTS.md` block (enforcement matrix + CLI commands only). */
   compactAgents?: boolean;
+  /** Declarative pattern-based custom rules enforced across JS/TS and C++ files. */
+  customRules?: GuardCustomRule[];
+  /** Declarative import / `#include` boundary rules enforced across JS/TS and C++ files. */
+  boundaries?: GuardBoundaryRule[];
   /** Git diff integrity settings (base branch and strict CI enforcement). */
   integrity?: GuardIntegrityConfig;
+  /** Allow ticket ids such as `PROJ-1234` as suppression provenance in addition to `https://` URLs (default: `false`). */
+  allowTicketId?: boolean;
 }
 
 export interface UiGuardConfig extends GuardBaseConfig {

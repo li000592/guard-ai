@@ -18,8 +18,12 @@ export interface OxlintPresetOptions {
   dirs?: UiDirsConfig;
   /** Explicit Electron layout matching `guard.config.mjs` (takes precedence over `dirs`/`layout`). */
   electronLayout?: UiDirsConfig;
-  /** Grouped lint config (`level`, `rules`, `ignores`, `cmd`) matching `guard.config.mjs`. */
+  /** Grouped lint config (`level`, `plugins`, `rules`, `ignores`, `cmd`) matching `guard.config.mjs`. */
   lint?: GuardLintConfig;
+  /** Extra Oxlint JS plugins appended to `jsPlugins`. */
+  plugins?: Record<string, unknown> | string[];
+  /** Alias for string-array `plugins` appended to `jsPlugins`. */
+  jsPlugins?: string[];
   /** Rule strictness tier (`"essential"` | `"recommended"` | `"strict"`). */
   level?: GuardLintLevel;
   /** Per-rule severity or option overrides. */
@@ -30,6 +34,8 @@ export interface OxlintPresetOptions {
   strict?: boolean;
   /** Enforce `no-explanatory-comments` (default: `false`; also enabled by `strict` or `strictReact`). */
   explanatoryComments?: boolean;
+  /** Allow ticket ids such as `PROJ-1234` as suppression provenance (default: `false`). */
+  allowTicketId?: boolean;
   /** Optional allowlist prefixes for `ui-guardrails/no-product-use-effect`. */
   allowUseEffect?: string[];
   /** Extra ignore globs matching `guard.config.mjs` (appended to `GUARDRAILS_IGNORES`). */

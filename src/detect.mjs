@@ -392,6 +392,14 @@ export function detectStack(root, pkg, overrideStack = null) {
   };
 }
 
+export function realPath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 export function findGitRoot(root) {
   const res = spawnSync("git", ["rev-parse", "--show-toplevel"], {
     cwd: root,
@@ -399,7 +407,7 @@ export function findGitRoot(root) {
   });
   if (res.status !== 0) return null;
   const top = (res.stdout ?? "").trim();
-  return top ? path.resolve(top) : null;
+  return top ? realPath(top) : null;
 }
 
 export function detectGitRemoteHost(root) {
@@ -417,7 +425,7 @@ export function detectGitRemoteHost(root) {
 }
 
 export function detectExistingTools(root) {
-  const start = path.resolve(root);
+  const start = realPath(root);
   const gitRoot = findGitRoot(start);
   const found = [];
   const add = (tool) => {
@@ -430,6 +438,7 @@ export function detectExistingTools(root) {
     if (exists(path.join(cur, ".claude")) || exists(path.join(cur, "CLAUDE.md"))) add("claude");
     if (
       exists(path.join(cur, ".github", "prompts")) ||
+      exists(path.join(cur, ".github", "skills")) ||
       exists(path.join(cur, ".github", "copilot-instructions.md")) ||
       exists(path.join(cur, ".github", "instructions"))
     ) {

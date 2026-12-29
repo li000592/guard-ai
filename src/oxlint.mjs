@@ -5,7 +5,7 @@ import { ESSENTIAL_RULES, GUARDRAILS_IGNORES, buildGuardrailsRules } from "./rul
 /**
  * Create an Oxlint / Vite+ `lint` config object backed by `guard-ai/eslint-plugin`.
  * Accepts either explicit Oxlint preset options or a composed `guard.config` object directly
- * (honoring `extends`, `lint.level`, `lint.rules`, `electronLayout`, `dirs`, `ignores`, `stack`, `strictReact`, `strict`, and `explanatoryComments`).
+ * (honoring `extends`, `lint.level`, `lint.plugins`, `lint.rules`, `electronLayout`, `dirs`, `ignores`, `stack`, `strictReact`, `strict`, and `explanatoryComments`).
  *
  * @param {import("./oxlint.d.ts").OxlintPresetOptions} [options]
  * @returns {import("./oxlint.d.ts").OxlintPresetConfig}
@@ -13,6 +13,11 @@ import { ESSENTIAL_RULES, GUARDRAILS_IGNORES, buildGuardrailsRules } from "./rul
 export function createOxlintConfig(options = {}) {
   const resolved = options?.extends ? resolveComposedConfig(options).config : options;
   const dirs = mergeUiDirs(options.layout ?? resolved.dirs ?? {}, resolved);
+  const rawPlugins = resolved.lint?.plugins ?? options.plugins ?? options.jsPlugins;
+  const extraJsPlugins = Array.isArray(rawPlugins)
+    ? rawPlugins.filter((p) => typeof p === "string" && p.trim()).map((p) => p.trim())
+    : [];
+  const jsPlugins = [...new Set(["guard-ai/eslint-plugin", ...extraJsPlugins])];
   const rules = buildGuardrailsRules({
     stackKind: resolved.stack ?? "web",
     dirs,
@@ -22,6 +27,8 @@ export function createOxlintConfig(options = {}) {
     explanatoryComments: Boolean(resolved.explanatoryComments),
     allowUseEffect: options.allowUseEffect ?? [],
     ruleOverrides: resolved.lint?.rules ?? options.ruleOverrides,
+    allowTicketId: Boolean(resolved.allowTicketId ?? options.allowTicketId),
+    plugins: rawPlugins,
   });
   const extraIgnores = resolved.ignores ?? options.ignores;
   const ignorePatterns = Array.isArray(options.ignorePatterns)
@@ -31,7 +38,7 @@ export function createOxlintConfig(options = {}) {
       : [...GUARDRAILS_IGNORES];
   return {
     ignorePatterns,
-    jsPlugins: ["guard-ai/eslint-plugin"],
+    jsPlugins,
     rules,
   };
 }

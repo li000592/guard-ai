@@ -1,0 +1,10 @@
+# Feature registry consumed by the verify harness.
+# Populate via the create-verification-skill workflow. Keep this file machine-readable.
+features:
+  - id: home
+    description: _(fill in)_
+    route: /
+    seed: null
+    expectedElements: []
+    expectedText: []
+    authState: anonymous

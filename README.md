@@ -40,7 +40,7 @@ Install guard-ai into this repository:
 1. Install it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`).
 2. Run `./node_modules/.bin/gai init . --dry-run` first and show me the plan.
 3. After confirming no unexpected overwrites, run `./node_modules/.bin/gai init . --yes`.
-4. Populate `docs/feature-map.md` with the repo's real dev command, routes, and core user flows, and record at least one real verification artifact in `.guardrails/evidence/`.
+4. Populate the configured feature registry (`docs/feature-map.md` or `verify.features`) with the repo's real dev command, routes, and core user flows, and record at least one real verification artifact in the configured evidence directory.
 5. Run `./node_modules/.bin/gai doctor` and `./node_modules/.bin/gai check`, and report the observed output as Evidence.
 ```
 
@@ -135,6 +135,27 @@ export default defineConfig({
 
 *(Native `guard.config.ts` works on Node ≥ 22.18. Precedence: **CLI flags > `guard.config` > `.guardrails/manifest.json` > auto-detect**.)*
 
+### Custom Rules & Boundaries (`v0.7.0`)
+
+```js
+export default defineConfig({
+  lint: {
+    plugins: ["eslint-plugin-import"],
+    rules: { "import/no-cycle": "error" },
+  },
+  customRules: [
+    { id: "no-raw-sql", files: ["src/**/*.ts"], match: "db\\.query\\(", message: "Use parameterized queries." },
+    { id: "no-raw-new", files: ["src/**/*.cpp"], match: "\\bnew\\s+\\w+", message: "Use std::make_unique." },
+  ],
+  boundaries: [
+    { id: "ui-no-db", from: "src/ui/**", forbidImportFrom: ["src/db/**"], message: "UI cannot import DB layer." },
+    { id: "core-no-hal", from: "src/core/**", forbidImportFrom: ["src/hal/**"], message: "Core cannot include HAL headers." },
+  ],
+});
+```
+
+Promote recurring catches from `gai log --event catch --target <rule> --msg "<fix>"` into permanent `customRules` or `boundaries`; `integrity` locks existing rules one-way so agents cannot weaken them.
+
 ---
 
 ## 📦 What Gets Installed
@@ -148,8 +169,8 @@ export default defineConfig({
 | `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (respects `.gitignore`, `.worktrees/`, `dist-*/`) |
 | `.clang-tidy` / `.clang-format` | High-ROI C++20/23 baseline (only scaffolded when C/C++ sources are detected) |
 | `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` (skip with `--no-verify` or `verify.run`) |
-| `docs/feature-map.md` | Per-kind sitemap/contract template (`ui`, `cpp` routes/MQTT/UCI, or combined `fullstack`) |
-| `.agents/`, `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 6 workflows |
+| `docs/feature-map.md` or `verify.features` | Per-kind sitemap/contract template (`ui`, `cpp` routes/MQTT/UCI, or combined `fullstack`); honors a configured `features.yaml` |
+| `.agents/`, `.cursor/`, `.claude/`, `.github/skills/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 8 workflows. Copilot reuses `.agents/skills/` when Antigravity is also selected |
 | `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, `ci: "none"`, or `--no-ci`) |
 
 ---

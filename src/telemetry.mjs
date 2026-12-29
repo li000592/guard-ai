@@ -151,6 +151,52 @@ export function readLogs(root) {
     .filter(Boolean);
 }
 
+function slugifyRuleTarget(target) {
+  const cleaned = String(target ?? "custom-rule")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "custom-rule";
+}
+
+export function buildCatchPromotionSuggestion(target, msg = "") {
+  const id = `custom/${slugifyRuleTarget(target)}`;
+  const safeMsg = String(msg || `prevent recurring '${target || "issue"}'`).replace(/"/g, "'");
+  return [
+    `  Promote to guard.config.mjs? Add a customRules or boundaries entry:`,
+    `    customRules: [`,
+    `      { id: "${id}", files: "src/**/*.{ts,tsx,js,cpp,h}", match: "<pattern>", message: "${safeMsg}", severity: "error" },`,
+    `    ],`,
+  ].join("\n");
+}
+
+function collectCatchStats(entries) {
+  const catchByTarget = new Map();
+  for (const e of entries) {
+    const isManual = e.source === "manual" || (!e.cmd && Boolean(e.event));
+    if (!isManual || e.event !== "catch") continue;
+    const key = String(e.target || "(untagged)").trim() || "(untagged)";
+    const prev = catchByTarget.get(key) ?? { count: 0, lastMsg: "" };
+    prev.count += 1;
+    if (e.msg) prev.lastMsg = String(e.msg);
+    catchByTarget.set(key, prev);
+  }
+  return catchByTarget;
+}
+
+export function formatCatchPrompt(root, target, msg = "") {
+  const entries = readLogs(root);
+  const stats = collectCatchStats(entries);
+  const key = String(target || "(untagged)").trim() || "(untagged)";
+  const count = stats.get(key)?.count ?? 1;
+  const repeatNote = count >= 2 ? ` (${count}x caught — consider enforcing it now)` : "";
+  return [
+    `Rule proposal for catch '${key}'${repeatNote}:`,
+    buildCatchPromotionSuggestion(key, msg || stats.get(key)?.lastMsg || ""),
+  ].join("\n");
+}
+
 export function formatBurnInHint(root, enabled = undefined, rules = []) {
   const on = enabled !== undefined ? Boolean(enabled) : isBurnInEnabled(root);
   if (!on) return "";
@@ -181,7 +227,11 @@ export function formatBurnInHint(root, enabled = undefined, rules = []) {
   const shown = sorted.slice(0, 5).map(([id, n]) => `${id} (${n})`);
   const more = sorted.length > 5 ? `, +${sorted.length - 5} more` : "";
   const label = hasError ? "hit" : "warn";
-  return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>`;
+  const repeatedCatches = [...collectCatchStats(entries).entries()].filter(([, info]) => info.count >= 2);
+  const catchHint = repeatedCatches.length
+    ? `\npropose rule: ${repeatedCatches.map(([t, info]) => `${t} (${info.count}x)`).join(", ")} -> add to customRules/boundaries in guard.config.mjs`
+    : "";
+  return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>${catchHint}`;
 }
 
 export function formatReport(root) {
@@ -199,6 +249,7 @@ export function formatReport(root) {
   const manualByEvent = new Map();
   const fpByTarget = new Map();
   const ovrByTarget = new Map();
+  const catchByTarget = new Map();
   const ruleStats = new Map();
   const ruleRuns = [];
 
@@ -213,7 +264,17 @@ export function formatReport(root) {
           fpByTarget.set(e.target, (fpByTarget.get(e.target) ?? 0) + 1);
         } else if (ev === "override") {
           ovrByTarget.set(e.target, (ovrByTarget.get(e.target) ?? 0) + 1);
+        } else if (ev === "catch") {
+          const prev = catchByTarget.get(e.target) ?? { count: 0, lastMsg: "" };
+          prev.count += 1;
+          if (e.msg) prev.lastMsg = String(e.msg);
+          catchByTarget.set(e.target, prev);
         }
+      } else if (ev === "catch") {
+        const prev = catchByTarget.get("(untagged)") ?? { count: 0, lastMsg: "" };
+        prev.count += 1;
+        if (e.msg) prev.lastMsg = String(e.msg);
+        catchByTarget.set("(untagged)", prev);
       }
       continue;
     }
@@ -314,7 +375,24 @@ export function formatReport(root) {
     lines.push(`  - ${overrides} override(s): investigate why the rule was bypassed.`);
   }
   if (catches > 0) {
-    lines.push(`  - ${catches} manual catch(es) outside linter coverage: consider shifting left into types/lint/tests.`);
+    const repeated = [...catchByTarget.entries()]
+      .filter(([, info]) => info.count >= 2)
+      .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]));
+    if (repeated.length > 0) {
+      lines.push(
+        `  - ${catches} manual catch(es) outside linter coverage — repeated target(s) ready to promote to guard.config.mjs:`,
+      );
+      for (const [target, info] of repeated) {
+        lines.push(`    * ${target} (${info.count}x)`);
+        lines.push(buildCatchPromotionSuggestion(target, info.lastMsg));
+      }
+    } else {
+      lines.push(`  - ${catches} manual catch(es) outside linter coverage: consider promoting to customRules/boundaries in guard.config.mjs.`);
+      const [firstTarget, firstInfo] = [...catchByTarget.entries()][0] ?? [];
+      if (firstTarget) {
+        lines.push(buildCatchPromotionSuggestion(firstTarget, firstInfo.lastMsg));
+      }
+    }
   }
   if (gradReady.length === 0 && falsePositives === 0 && overrides === 0 && catches === 0) {
     lines.push("  - Keep running `gai lint` / `gai check`; log escaped bugs with `gai log --event catch`.");

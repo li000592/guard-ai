@@ -78,8 +78,10 @@ export function buildEslintConfigObject(
   strict = false,
   explanatoryComments = false,
   extraIgnores = [],
-  { level = undefined, ruleOverrides = undefined } = {},
+  { level = undefined, ruleOverrides = undefined, allowTicketId = false, plugins = undefined } = {},
 ) {
+  const extraPlugins =
+    plugins && typeof plugins === "object" && !Array.isArray(plugins) ? plugins : {};
   const rules = {
     "no-implied-eval": "off",
     ...buildGuardrailsRules({
@@ -90,6 +92,8 @@ export function buildEslintConfigObject(
       strict,
       explanatoryComments,
       ruleOverrides,
+      allowTicketId,
+      plugins: extraPlugins,
     }),
   };
   const tsParser = resolveBundledTsParser();
@@ -100,7 +104,7 @@ export function buildEslintConfigObject(
       parser: tsParser,
       parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
     },
-    plugins: { "ui-guardrails": pluginImpl },
+    plugins: { "ui-guardrails": pluginImpl, ...extraPlugins },
     rules,
   };
 }
@@ -111,6 +115,7 @@ export function renderEslintConfigSource(
   strict = false,
   explanatoryComments = false,
   extraIgnores = [],
+  allowTicketId = false,
 ) {
   const layout = {
     main: info.dirs.main,
@@ -154,7 +159,9 @@ ${layoutLine}const config = [
       "no-eval": "error",
       "no-implied-eval": "off",
 ${comments}      "ui-guardrails/no-implied-eval": "error",
-      "ui-guardrails/no-suppression-comments": "error",
+      "ui-guardrails/no-suppression-comments": ${
+        allowTicketId ? '["error", { allowTicketId: true }]' : '"error"'
+      },
       "ui-guardrails/ui-layer-boundary": "error",
       "ui-guardrails/no-danger": "error",
       "ui-guardrails/no-sync-ipc-and-exec": "error",

@@ -130,6 +130,46 @@ export const STRICT_BANLIST_RULES = {
   "ui-guardrails/no-array-index-key": "error",
 };
 
+const CORE_GUARDRAILS_RULES = new Set(["no-eval", "no-empty", "no-implied-eval"]);
+
+const PLUGIN_RULE_NAMES = new Set([
+  "no-explanatory-comments",
+  "no-suppression-comments",
+  "electron-boundary",
+  "ui-layer-boundary",
+  "no-product-use-effect",
+  "no-danger",
+  "no-implied-eval",
+  "no-math-random",
+  "no-unsafe-type-escape",
+  "no-sync-ipc-and-exec",
+  "no-raw-timers",
+  "no-raw-json-parse",
+  "no-raw-local-storage",
+  "no-raw-fetch",
+  "no-bare-date",
+  "no-array-index-key",
+]);
+
+export const KNOWN_GUARDRAILS_RULES = new Set([
+  ...CORE_GUARDRAILS_RULES,
+  ...[...PLUGIN_RULE_NAMES].map((name) => `ui-guardrails/${name}`),
+]);
+
+export function normalizeRuleId(ruleId) {
+  const id = String(ruleId ?? "").trim();
+  if (!id) return "";
+  if (KNOWN_GUARDRAILS_RULES.has(id)) return id;
+  if (!id.includes("/") && PLUGIN_RULE_NAMES.has(id)) {
+    return `ui-guardrails/${id}`;
+  }
+  return id;
+}
+
+export function isKnownGuardrailsRule(ruleId) {
+  return KNOWN_GUARDRAILS_RULES.has(normalizeRuleId(ruleId));
+}
+
 export function commentsRuleEnabled(strictReact, strict, explanatoryComments = false) {
   return Boolean(strictReact || strict || explanatoryComments);
 }
@@ -142,44 +182,6 @@ export function normalizeLayout(dirs = {}) {
   };
 }
 
-export const KNOWN_PLUGIN_RULES = new Set([
-  "no-implied-eval",
-  "no-suppression-comments",
-  "ui-layer-boundary",
-  "electron-boundary",
-  "no-danger",
-  "no-sync-ipc-and-exec",
-  "no-unsafe-type-escape",
-  "no-math-random",
-  "no-raw-timers",
-  "no-raw-json-parse",
-  "no-raw-local-storage",
-  "no-raw-fetch",
-  "no-bare-date",
-  "no-array-index-key",
-  "no-explanatory-comments",
-  "no-product-use-effect",
-]);
-
-export const KNOWN_BUILTIN_RULES = new Set(["no-empty", "no-eval", "no-implied-eval"]);
-
-export function normalizeRuleId(ruleId) {
-  if (typeof ruleId !== "string") return ruleId;
-  const trimmed = ruleId.trim();
-  if (!trimmed || trimmed.includes("/")) return trimmed;
-  if (KNOWN_PLUGIN_RULES.has(trimmed)) return `ui-guardrails/${trimmed}`;
-  return trimmed;
-}
-
-export function isKnownGuardrailsRule(ruleId) {
-  const norm = normalizeRuleId(ruleId);
-  if (KNOWN_BUILTIN_RULES.has(norm)) return true;
-  if (norm.startsWith("ui-guardrails/")) {
-    return KNOWN_PLUGIN_RULES.has(norm.slice("ui-guardrails/".length));
-  }
-  return false;
-}
-
 export function buildGuardrailsRules({
   stackKind = "web",
   dirs = {},
@@ -189,6 +191,8 @@ export function buildGuardrailsRules({
   explanatoryComments = false,
   allowUseEffect = [],
   ruleOverrides = undefined,
+  allowTicketId = false,
+  plugins = undefined,
 } = {}) {
   const layout = normalizeLayout(dirs);
   const effectiveLevel =
@@ -219,12 +223,24 @@ export function buildGuardrailsRules({
       { ...layout, allow: Array.isArray(allowUseEffect) ? allowUseEffect : [] },
     ];
   }
+  if (allowTicketId) {
+    rules["ui-guardrails/no-suppression-comments"] = ["error", { allowTicketId: true }];
+  }
   if (ruleOverrides && typeof ruleOverrides === "object") {
+    const hasThirdPartyPlugins =
+      (Array.isArray(plugins) && plugins.length > 0) ||
+      Boolean(plugins && typeof plugins === "object" && !Array.isArray(plugins) && Object.keys(plugins).length > 0);
     for (const [ruleId, spec] of Object.entries(ruleOverrides)) {
       if (spec === undefined) continue;
       const norm = normalizeRuleId(ruleId);
-      if (!isKnownGuardrailsRule(norm)) continue;
-      rules[norm] = spec;
+      if (norm.startsWith("ui-guardrails/")) {
+        if (!isKnownGuardrailsRule(norm)) continue;
+        rules[norm] = spec;
+        continue;
+      }
+      if (isKnownGuardrailsRule(norm) || norm.includes("/") || hasThirdPartyPlugins) {
+        rules[norm] = spec;
+      }
     }
   }
   return rules;

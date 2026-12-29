@@ -14,8 +14,9 @@ This repository is the **unified AI engineering guardrails CLI** (`guard-ai`, sh
 - `src/templates/drogon-cpp-rules.md` — Drogon AGENTS block for event-loop, infra, and GTest/DrogonTest division rules
 - `src/templates/drogon-multi-product.md` — optional multi-product isolation section injected by `--multi-product` or `platforms/` detection
 - `src/background-template.md` — inverse-pyramid model, verification skill guide, anti-prose rationale, and case studies (installed as `.guardrails/BACKGROUND.md`)
-- `src/prompts.mjs` — 6 reusable workflow prompts (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`)
-- `src/init.mjs` — generates Cursor (`.cursor/`), Claude Code (`CLAUDE.md`, `.claude/`), and GitHub Copilot (`.github/copilot-instructions.md`, `.github/prompts/`) adapters
+- `src/prompts.mjs` — 8 reusable workflow prompts (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`, `execute`, `quality`)
+- `src/init.mjs` — generates Cursor (`.cursor/`), Claude Code (`CLAUDE.md`, `.claude/`), and GitHub Copilot (`.github/copilot-instructions.md`, `.github/skills/` or shared `.agents/skills/`) adapters
+- `src/electron-instructions.mjs` — path-scoped Electron main/preload/renderer instruction templates
 - `src/wizard.mjs` — `@clack/prompts` interactive setup wizard (bypassed with `--yes` or explicit flags)
 - `src/doctor.mjs` — installation health & stale doc path checker (`findStaleDocPaths`)
 - `src/telemetry.mjs` — burn-in mode JSONL logger & report (`.guardrails/log.jsonl`)
@@ -37,4 +38,4 @@ npm run release:check
 node bin/guard-ai.mjs --help
 ```
 
-Commit only after `npm test` passes and include the observed output as Evidence.
+Commit only after `npm test` passes and include the observed output as Evidence (for passing commands, omit raw `exit 0` and report meaningful output; include exit codes only on failure).

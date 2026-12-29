@@ -1,5 +1,6 @@
 const URL_RE = /https?:\/\//;
 const HTTPS_RE = /https:\/\//;
+const TICKET_ID_RE = /\b[A-Z][A-Z0-9]{1,20}-\d+\b/;
 
 const SUPPRESSION_RES = [
   /\beslint-disable(?:-next-line|-line)?\b/,
@@ -204,24 +205,38 @@ const noSuppressionComments = {
   meta: {
     type: "problem",
     docs: { description: "Disallow lint/type suppression comments without an external https URL" },
-    schema: [],
+    schema: [
+      {
+        type: "object",
+        properties: { allowTicketId: { type: "boolean" } },
+        additionalProperties: false,
+      },
+    ],
     messages: {
       suppression:
         "Suppression '{{directive}}' hides a checker instead of fixing the root cause. Fix the type or lint error directly, or cite an upstream bug with an https:// URL in the same comment.",
+      suppressionTicket:
+        "Suppression '{{directive}}' hides a checker instead of fixing the root cause. Fix the type or lint error directly, cite an upstream bug with an https:// URL, or include a ticket id such as PROJ-1234.",
     },
   },
   create(context) {
     const sourceCode = context.sourceCode;
+    const allowTicketId = Boolean(context.options?.[0]?.allowTicketId);
     return {
       Program() {
         for (const comment of sourceCode.getAllComments()) {
           const text = comment.value;
           if (!isSuppression(text)) continue;
           if (HTTPS_RE.test(text)) continue;
+          if (allowTicketId && TICKET_ID_RE.test(text)) continue;
           const m = text.match(
             /eslint-disable(?:-next-line|-line)?|@ts-ignore|@ts-expect-error|@ts-nocheck|oxlint-disable(?:-next-line|-line)?|biome-ignore/,
           );
-          context.report({ loc: comment.loc, messageId: "suppression", data: { directive: m ? m[0] : "suppression" } });
+          context.report({
+            loc: comment.loc,
+            messageId: allowTicketId ? "suppressionTicket" : "suppression",
+            data: { directive: m ? m[0] : "suppression" },
+          });
         }
       },
     };

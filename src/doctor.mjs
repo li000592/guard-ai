@@ -5,7 +5,10 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { detect, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, loadUserConfig, readConfigSync } from "./config.mjs";
+import { SKILL_IDS } from "./prompts.mjs";
+import { resolveVerifyHarness } from "./verify-harness.mjs";
 import { buildEslintConfigObject } from "./eslint-config.mjs";
+import { runCustomRules } from "./custom-rules.mjs";
 
 import {
   BASELINE_REL,
@@ -34,11 +37,35 @@ const CLI_VERSION =
 
 const require = createRequire(import.meta.url);
 
-export function isFeatureMapPlaceholder(root) {
-  const abs = path.join(root, "docs", "feature-map.md");
+export function isFeatureRegistryPlaceholder(root, rel = "docs/feature-map.md") {
+  const abs = path.join(root, rel);
   if (!exists(abs)) return true;
   const text = fs.readFileSync(abs, "utf8");
   return /_\(fill in|_\(\.\.\.\)_/.test(text);
+}
+
+export function isFeatureMapPlaceholder(root) {
+  return isFeatureRegistryPlaceholder(root, "docs/feature-map.md");
+}
+
+function featureDocRels(cfg) {
+  const harness = resolveVerifyHarness(cfg);
+  return harness.features ? ["AGENTS.md", harness.features] : ["AGENTS.md"];
+}
+
+function copilotSkillStatus(root, tools) {
+  const githubSkills = SKILL_IDS.filter((id) => !exists(path.join(root, ".github/skills", id, "SKILL.md")));
+  if (!githubSkills.length) return { ok: true, detail: `${SKILL_IDS.length} workflows in .github/skills` };
+  if (tools.includes("antigravity")) {
+    const shared = SKILL_IDS.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")));
+    if (!shared.length) return { ok: true, detail: `${SKILL_IDS.length} workflows reused from .agents/skills` };
+  }
+  const prompts = SKILL_IDS.filter((id) => !exists(path.join(root, ".github/prompts", id + ".prompt.md")));
+  if (!prompts.length) return { ok: true, detail: `${SKILL_IDS.length} legacy prompt workflows` };
+  const missing = tools.includes("antigravity")
+    ? SKILL_IDS.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")))
+    : githubSkills;
+  return { ok: false, detail: "missing " + missing.join(", ") };
 }
 
 const UNKNOWN_RULE_DEF_RE = /^Definition for rule '.+' was not found\.?$/;
@@ -319,7 +346,7 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
         changedUiFiles,
         latestUi,
         evidenceDir: evRel,
-        detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`node scripts/verify.mjs --screenshot\` or Playwright`,
+        detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`${resolveVerifyHarness(cfg).screenshotHint}\` or Playwright`,
       };
     }
     return {
@@ -327,7 +354,7 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
       hasAny: false,
       changedUiFiles: [],
       evidenceDir: evRel,
-      detail: `no valid artifact recorded in ${evRel}/ (run \`node scripts/verify.mjs --screenshot\` or Playwright)`,
+      detail: `no valid artifact recorded in ${evRel}/ (run \`${resolveVerifyHarness(cfg).screenshotHint}\` or Playwright)`,
     };
   }
 
@@ -341,7 +368,7 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
           changedUiFiles,
           latestUi,
           evidenceDir: evRel,
-          detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`node scripts/verify.mjs --screenshot\` or Playwright`,
+          detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`${resolveVerifyHarness(cfg).screenshotHint}\` or Playwright`,
         };
       }
       if (latestImage.mtimeMs < latestUi.mtimeMs) {
@@ -352,7 +379,7 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
           latestUi,
           latestImage,
           evidenceDir: evRel,
-          detail: `stale screenshot (${latestImage.name} is older than modified UI file ${latestUi.rel}) — run \`node scripts/verify.mjs --screenshot\` or Playwright after UI edits`,
+          detail: `stale screenshot (${latestImage.name} is older than modified UI file ${latestUi.rel}) — run \`${resolveVerifyHarness(cfg).screenshotHint}\` or Playwright after UI edits`,
         };
       }
       return {
@@ -679,22 +706,22 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
   else add("FAIL", "BACKGROUND.md", "missing");
 
   const tools = cfg.tools ?? manifest?.tools ?? ["antigravity", "cursor", "claude", "copilot"];
-  const skillIds = ["no-prose", "no-comments", "create-verification-skill", "shift-left", "intent-compete", "statechart"];
+  const skillCount = `${SKILL_IDS.length} workflows`;
   if (tools.includes("antigravity")) {
-    const missing = skillIds.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")));
-    add(missing.length ? "FAIL" : "PASS", "Antigravity skills", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+    const missing = SKILL_IDS.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")));
+    add(missing.length ? "FAIL" : "PASS", "Antigravity skills", missing.length ? "missing " + missing.join(", ") : skillCount);
   }
   if (tools.includes("cursor")) {
-    const missing = skillIds.filter((id) => !exists(path.join(root, ".cursor/skills", id, "SKILL.md")));
-    add(missing.length ? "FAIL" : "PASS", "Cursor skills", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+    const missing = SKILL_IDS.filter((id) => !exists(path.join(root, ".cursor/skills", id, "SKILL.md")));
+    add(missing.length ? "FAIL" : "PASS", "Cursor skills", missing.length ? "missing " + missing.join(", ") : skillCount);
   }
   if (tools.includes("claude")) {
-    const missing = skillIds.filter((id) => !exists(path.join(root, ".claude/commands", id + ".md")));
-    add(missing.length ? "FAIL" : "PASS", "Claude commands", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+    const missing = SKILL_IDS.filter((id) => !exists(path.join(root, ".claude/commands", id + ".md")));
+    add(missing.length ? "FAIL" : "PASS", "Claude commands", missing.length ? "missing " + missing.join(", ") : skillCount);
   }
   if (tools.includes("copilot")) {
-    const missing = skillIds.filter((id) => !exists(path.join(root, ".github/prompts", id + ".prompt.md")));
-    add(missing.length ? "FAIL" : "PASS", "Copilot prompts", missing.length ? "missing " + missing.join(", ") : "6 workflows");
+    const status = copilotSkillStatus(root, tools);
+    add(status.ok ? "PASS" : "FAIL", "Copilot skills", status.detail);
   }
 
   const caps = resolveCapabilities(info, cfg);
@@ -718,19 +745,30 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     } else {
       add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
     }
-    if (cfg?.verify?.doctorCmd) {
-      add("PASS", "verify doctorCmd", cfg.verify.doctorCmd);
+    if (info.stack.kind === "electron") {
+      const missing = ["electron-main", "electron-preload-ipc", "electron-renderer"].filter(
+        (id) => !exists(path.join(root, ".guardrails/instructions", id + ".md")),
+      );
+      add(
+        missing.length ? "FAIL" : "PASS",
+        "Electron instructions",
+        missing.length ? "missing " + missing.join(", ") : "path-scoped main/preload/renderer contracts",
+      );
+    }
+    const harness = resolveVerifyHarness(cfg);
+    if (harness.doctorCmd) {
+      add("PASS", "verify doctorCmd", harness.doctorCmd);
     } else {
       const hasVerify = exists(path.join(root, "scripts/verify.mjs"));
       add(hasVerify ? "PASS" : "FAIL", "scripts/verify.mjs", hasVerify ? "present" : "missing");
     }
-    if (!cfg?.verify?.doctorCmd) {
-      if (!exists(path.join(root, "docs/feature-map.md"))) {
-        add("FAIL", "docs/feature-map.md", "missing");
-      } else if (isFeatureMapPlaceholder(root)) {
-        add("WARN", "docs/feature-map.md", "template placeholders remain — populate via create-verification-skill");
+    if (harness.features) {
+      if (!exists(path.join(root, harness.features))) {
+        add("FAIL", harness.features, "missing");
+      } else if (isFeatureRegistryPlaceholder(root, harness.features)) {
+        add("WARN", harness.features, "template placeholders remain — populate via create-verification-skill");
       } else {
-        add("PASS", "docs/feature-map.md", "populated");
+        add("PASS", harness.features, "populated");
       }
     }
 
@@ -738,7 +776,7 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     if (ev.status === "ok" || ev.status === "fresh") {
       add("PASS", "verification evidence", ev.status === "fresh" ? ev.detail : `${ev.evidenceDir}/ has recorded artifacts`);
     } else if (ev.status === "missing") {
-      add("WARN", "verification evidence", "none recorded yet — run scripts/verify.mjs --screenshot or E2E and save real evidence");
+      add("WARN", "verification evidence", `none recorded yet — run ${harness.screenshotHint} or E2E and save real evidence`);
     } else {
       add("WARN", "verification evidence", ev.detail);
     }
@@ -839,7 +877,7 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     }
   }
 
-  const stale = findStaleDocPaths(root);
+  const stale = findStaleDocPaths(root, featureDocRels(cfg));
   if (stale.length) {
     add("WARN", "doc path refs", stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
   } else {
@@ -966,6 +1004,28 @@ export async function runLint(root, options = {}) {
   }
 
   const rules = [];
+  const hasCustomRules =
+    (Array.isArray(cfg.customRules) && cfg.customRules.length > 0) ||
+    (Array.isArray(cfg.boundaries) && cfg.boundaries.length > 0);
+  if (hasCustomRules) {
+    const customRes = runCustomRules(root, {
+      customRules: cfg.customRules,
+      boundaries: cfg.boundaries,
+      ignores: cfg.ignores,
+    });
+    if (!customRes.skipped) {
+      parts.push(customRes.text);
+      for (const f of customRes.findings) {
+        rules.push({
+          ruleId: f.ruleId,
+          severity: f.severity === "FAIL" ? "error" : "warn",
+          file: f.file,
+        });
+      }
+      if (customRes.exitCode !== 0) code = 1;
+    }
+  }
+
   const runner = caps.js ? findOxlintRunner(root) : null;
   let oxGate = { used: false, reasons: [] };
   if (runner) {
@@ -977,6 +1037,8 @@ export async function runLint(root, options = {}) {
       strict: useStrict,
       explanatoryComments,
       ruleOverrides: cfg.lint?.rules,
+      allowTicketId: Boolean(cfg.allowTicketId),
+      plugins: cfg.lint?.plugins,
     });
     oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
   }
@@ -1024,7 +1086,7 @@ export async function runLint(root, options = {}) {
   }
 
   if (!caps.js) {
-    if (!caps.cpp) {
+    if (!caps.cpp && !hasCustomRules) {
       parts.push("FAIL  no JS/TS or C++ lint surface detected");
       return { text: parts.join("\n"), exitCode: 1, rules };
     }
@@ -1096,7 +1158,7 @@ export async function runLint(root, options = {}) {
       useStrict,
       explanatoryComments,
       cfg.ignores,
-      { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules },
+      { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1172,6 +1234,8 @@ export async function runBaseline(root, { strict = undefined, json = false, user
       strict: useStrict,
       explanatoryComments,
       ruleOverrides: cfg.lint?.rules,
+      allowTicketId: Boolean(cfg.allowTicketId),
+      plugins: cfg.lint?.plugins,
     });
     const oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
     if (oxGate.used) {
@@ -1198,7 +1262,7 @@ export async function runBaseline(root, { strict = undefined, json = false, user
     useStrict,
     explanatoryComments,
     cfg.ignores,
-    { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules },
+    { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
   );
   const eslint = new ESLint({
     cwd: root,
@@ -1250,6 +1314,7 @@ export async function runCheck(root, options = {}) {
       staged: Boolean(options?.staged),
       strictCi,
       env: options?.env,
+      allowTicketId: Boolean(cfg.allowTicketId),
     });
     parts.push(integrityRes.text);
     if (integrityRes.exitCode !== 0) code = 1;
@@ -1276,7 +1341,7 @@ export async function runCheck(root, options = {}) {
   if (skipSet.has("docs")) {
     parts.push("SKIP  doc path refs — skipped via --skip");
   } else {
-    const stale = findStaleDocPaths(root);
+    const stale = findStaleDocPaths(root, featureDocRels(cfg));
     if (stale.length) {
       parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
     } else {
@@ -1297,11 +1362,12 @@ export async function runCheck(root, options = {}) {
   if (caps.js && skipSet.has("verify")) {
     parts.push("SKIP  verify — skipped via --skip");
   } else if (caps.js) {
-    if (!cfg?.verify?.doctorCmd && !cfg?.verify?.run) {
-      if (isFeatureMapPlaceholder(root)) {
-        parts.push("TODO  docs/feature-map.md — template placeholders remain (next: populate via create-verification-skill)");
+    const harness = resolveVerifyHarness(cfg);
+    if (harness.features) {
+      if (isFeatureRegistryPlaceholder(root, harness.features)) {
+        parts.push(`TODO  ${harness.features} — template placeholders remain (next: populate via create-verification-skill)`);
       } else {
-        parts.push("PASS  docs/feature-map.md — populated");
+        parts.push(`PASS  ${harness.features} — populated`);
       }
     }
 
@@ -1309,7 +1375,7 @@ export async function runCheck(root, options = {}) {
     if (ev.status === "ok" || ev.status === "fresh") {
       parts.push(`PASS  verification evidence — ${ev.detail}`);
     } else if (ev.status === "missing") {
-      const nextCmd = cfg?.verify?.doctorCmd ? cfg.verify.doctorCmd : "node scripts/verify.mjs --screenshot";
+      const nextCmd = resolveVerifyHarness(cfg).screenshotHint;
       parts.push(`TODO  verification evidence — ${ev.detail} (next: run ${nextCmd})`);
     } else {
       parts.push(`FAIL  verification evidence — ${ev.detail}`);

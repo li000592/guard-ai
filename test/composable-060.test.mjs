@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { loadUserConfig, patchConfigBooleans, resolveComposedConfig } from "../src/config.mjs";
+import { loadUserConfig, patchConfigBooleans, patchConfigLintLevel, resolveComposedConfig } from "../src/config.mjs";
 import { electron, react, drogon, tauri, web } from "../src/presets.mjs";
 import { createOxlintConfig } from "../src/oxlint.mjs";
 import { runCheck, runLint } from "../src/doctor.mjs";
@@ -242,6 +242,8 @@ test("0.6.0 wizard defaults include strictness level and detection provenance", 
     const defaults = buildWizardDefaults(dir, { level: "essential" });
     assert.equal(defaults.level, "essential");
     assert.equal(defaults.strictReact, false);
+    fs.writeFileSync(path.join(dir, "guard.config.mjs"), 'export default { lint: { level: "strict" } };\n');
+    assert.equal(buildWizardDefaults(dir).level, "strict");
     assert.ok(Array.isArray(defaults.detections) && defaults.detections.length >= 2);
     assert.ok(defaults.detections.some((d) => d.label === "Stack" && d.value.includes("Electron") && d.source === "package.json"));
   } finally {
@@ -269,6 +271,83 @@ export default {
   assert.ok(patched.text.includes("/* export default { strictReact: false } */"), patched.text);
   assert.ok(patched.text.includes("nested: {\n    strictReact: false,\n  },"), patched.text);
   assert.ok(patched.text.includes("// strictReact: false\n  strictReact: true,"), patched.text);
+});
+
+test("patchConfigBooleans handles comments between key and value, ternaries, and regex braces", () => {
+  const commentSrc = `export default {\n  strict: /* off */ false,\n};\n`;
+  const commentPatched = patchConfigBooleans(commentSrc, { strict: true });
+  assert.equal(commentPatched.ok, true);
+  assert.equal(commentPatched.text, `export default {\n  strict: /* off */ true,\n};\n`);
+  assert.equal((commentPatched.text.match(/\bstrict\s*:/g) ?? []).length, 1);
+
+  const ternarySrc = `export default {\n  mode: isProd ? strict : false,\n  strict: false,\n};\n`;
+  const ternaryPatched = patchConfigBooleans(ternarySrc, { strict: true });
+  assert.equal(ternaryPatched.ok, true);
+  assert.ok(ternaryPatched.text.includes("mode: isProd ? strict : false,"), ternaryPatched.text);
+  assert.ok(ternaryPatched.text.includes("strict: true,"), ternaryPatched.text);
+
+  const regexSrc = `export default {\n  pattern: /}/,\n  strict: false,\n};\n`;
+  const regexPatched = patchConfigBooleans(regexSrc, { strict: true });
+  assert.equal(regexPatched.ok, true);
+  assert.equal(regexPatched.text, `export default {\n  pattern: /}/,\n  strict: true,\n};\n`);
+  assert.equal((regexPatched.text.match(/\bstrict\s*:/g) ?? []).length, 1);
+});
+
+test("patchConfigLintLevel reuses lexical scanning for comments, nested keys, and regex braces", () => {
+  const src = `// lint: { level: "strict" }
+export default {
+  nested: {
+    lint: { level: "strict" },
+  },
+  pattern: /}/,
+  lint: {
+    // level: "strict"
+    level: /* keep */ "recommended",
+  },
+};
+`;
+  const patched = patchConfigLintLevel(src, "essential");
+  assert.equal(patched.ok, true);
+  assert.deepEqual(patched.changed, ["lint.level"]);
+  assert.ok(patched.text.includes('// lint: { level: "strict" }'), patched.text);
+  assert.ok(patched.text.includes('nested: {\n    lint: { level: "strict" },\n  },'), patched.text);
+  assert.ok(patched.text.includes('level: /* keep */ "essential",'), patched.text);
+  assert.ok(patched.text.includes("pattern: /}/,"), patched.text);
+
+  const missing = patchConfigLintLevel(`export default {\n  kind: "ui",\n};\n`, "strict");
+  assert.equal(missing.ok, true);
+  assert.ok(missing.text.includes('lint: { level: "strict" },'), missing.text);
+
+  const invalid = patchConfigLintLevel(`export default {\n  lint: { level: "recommended" },\n};\n`, "loud");
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.failedKey, "lint.level");
+  assert.equal(invalid.text, `export default {\n  lint: { level: "recommended" },\n};\n`);
+});
+
+test("gai init --level persists lint.level into an existing config without rewriting expressions", () => {
+  const dir = makeTemp("gai-060-level-persist-");
+  try {
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "level-demo", type: "module" }, null, 2));
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      `export default {\n  kind: "ui",\n  stack: "web",\n  pattern: /}/,\n  lint: {\n    level: /* keep */ "recommended",\n  },\n};\n`,
+    );
+
+    const unchanged = runInit(dir, { dryRun: false, stack: "web", agent: false, verify: false });
+    const unchangedPlan = unchanged.plan.plans.find((p) => p.rel === "guard.config.mjs");
+    assert.equal(unchangedPlan?.action, "unchanged");
+    assert.ok(fs.readFileSync(path.join(dir, "guard.config.mjs"), "utf8").includes('level: /* keep */ "recommended"'));
+
+    const res = runInit(dir, { dryRun: false, stack: "web", agent: false, verify: false, level: "essential" });
+    const cfgPlan = res.plan.plans.find((p) => p.rel === "guard.config.mjs");
+    assert.equal(cfgPlan?.action, "merge");
+    const next = fs.readFileSync(path.join(dir, "guard.config.mjs"), "utf8");
+    assert.ok(next.includes('level: /* keep */ "essential"'), next);
+    assert.ok(next.includes("pattern: /}/,"), next);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("0.6.2 feedback: verify.run with {feature}, short rule names, nested warnings, --skip validation, init --level, and verify.features in AGENTS.md", async () => {

@@ -8,6 +8,24 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Extensible rule framework**:
+  - Third-party plugin pass-through (`lint.plugins` and third-party `lint.rules`) for both ESLint flat config and Oxlint `jsPlugins`, including `extends` merging.
+  - Declarative cross-language `customRules` and `boundaries` scanner (`src/custom-rules.mjs`) enforcing regex/glob conventions and JS/TS `import` / C++ `#include` boundaries inside `gai lint` and `gai check`.
+  - One-way **integrity ratchet** in `gai integrity` blocking rule deletions, disables, and downgrades (including `customRules`/`boundaries` entries) in config files unless justified by an `https://` URL (or ticket id when `allowTicketId: true`). Core rules disabled alongside a namespaced replacement (such as `ui-guardrails/no-implied-eval`) remain allowed.
+  - Burn-in `catch` promotion suggestions in `gai log --event catch`, `gai report`, and `gai` burn-in hints when targets recur.
+- **`execute` and `quality` skills**: scoped implementation (subtract-before-add, boundary validation, no unsolicited commit) and an evidence-based accept/reject review gate.
+- **Path-scoped Electron instructions**: `gai init` writes main / preload / renderer contracts under `.guardrails/instructions/` and tool adapters (Copilot `applyTo`, Cursor `globs`, Claude `paths`) from `electronLayout`.
+- **`allowTicketId`**: optional suppression provenance for ticket ids such as `PROJ-1234`, in addition to `https://` URLs, across ESLint, oxlint, and `gai integrity`.
+- **Scoped verification table** in generated `AGENTS.md`, matching local checks to the diff and reusing unchanged evidence.
+- **Lean Evidence reporting rule** in `AGENTS.md` and `src/agents-template.md`: omit raw `exit 0` for passing commands and report outcome + key output; include exit codes only on failure.
+
+### Fixed
+- **Custom verify harness drift**: generated `AGENTS.md`, `create-verification-skill`, doctor/check, and config writeback now honor `verify.run` / `verify.features` instead of always pointing at `scripts/verify.mjs` and `docs/feature-map.md`.
+- **Copilot duplicate workflows**: when Antigravity and Copilot are both selected, Copilot reuses `.agents/skills/` instead of also writing `.github/prompts/`. Copilot-only installs write `.github/skills/`.
+- **macOS git root realpath**: `gai init` no longer treats a repo under `/var/folders` as a nested subdirectory of itself when Git reports `/private/var/folders`.
+- **Config patch lexer & header comments**: `patchConfigBooleans()` and `patchConfigLintLevel()` skip comments, strings, template literals, and regexes, preserve trailing header comments when inserting missing keys (`insertPropertyAtObjectStart`), and only rewrite real object keys. `gai init --level` now persists `lint.level` into an existing config.
+
 ## [0.6.2] - 2026-12-29
 
 ### Fixed

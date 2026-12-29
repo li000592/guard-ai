@@ -13,6 +13,7 @@ import {
   appendAutoLog,
   appendLog,
   formatBurnInHint,
+  formatCatchPrompt,
   formatReport,
   isBurnInEnabled,
   setBurnIn,
@@ -190,7 +191,12 @@ async function main() {
     const burnOn = isBurnInEnabled(root, userConfig);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     const strictCi = Boolean(userConfig?.integrity?.strictCi);
-    const res = runIntegrity(root, { base: effectiveBase, staged: opts.staged, strictCi });
+    const res = runIntegrity(root, {
+      base: effectiveBase,
+      staged: opts.staged,
+      strictCi,
+      allowTicketId: Boolean(userConfig?.allowTicketId),
+    });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
@@ -266,6 +272,9 @@ async function main() {
     }
     const rec = appendLog(root, { event: opts.event, target: opts.target ?? undefined, msg: opts.msg ?? undefined });
     console.log("Logged:", JSON.stringify(rec));
+    if (opts.event === "catch") {
+      console.log(formatBurnInOutput(formatCatchPrompt(root, opts.target, opts.msg), styler));
+    }
   } else if (opts.cmd === "report") {
     console.log(BANNER);
     console.log(formatBurnInOutput(formatReport(root), styler));

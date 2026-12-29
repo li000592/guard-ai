@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { isKnownGuardrailsRule } from "./rules-preset.mjs";
+import { isKnownGuardrailsRule, normalizeRuleId } from "./rules-preset.mjs";
+import { validateCustomRuleSchemas } from "./custom-rules.mjs";
 
 export const CONFIG_FILES = [
   "guard.config.ts",
@@ -81,6 +82,7 @@ function normalizeSingleLayer(raw) {
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
+  if (typeof raw.allowTicketId === "boolean") cfg.allowTicketId = raw.allowTicketId;
   if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
   if (typeof raw.openwrt === "boolean") cfg.openwrt = raw.openwrt;
   if (typeof raw.compactAgents === "boolean") cfg.compactAgents = raw.compactAgents;
@@ -88,10 +90,17 @@ function normalizeSingleLayer(raw) {
   if (typeof raw.cppDir === "string" && raw.cppDir.trim()) cfg.cppDir = raw.cppDir.trim();
   if (typeof raw.lintCmd === "string" && raw.lintCmd.trim()) cfg.lintCmd = raw.lintCmd.trim();
   if (Array.isArray(raw.ignores)) cfg.ignores = dedupeStrings(raw.ignores);
+  if (Array.isArray(raw.customRules)) cfg.customRules = raw.customRules.map((r) => (r && typeof r === "object" ? { ...r } : r));
+  if (Array.isArray(raw.boundaries)) cfg.boundaries = raw.boundaries.map((b) => (b && typeof b === "object" ? { ...b } : b));
   if (raw.lint && typeof raw.lint === "object") {
     const lt = {};
     if (typeof raw.lint.level === "string" && VALID_LEVELS.has(raw.lint.level.toLowerCase())) {
       lt.level = raw.lint.level.toLowerCase();
+    }
+    if (Array.isArray(raw.lint.plugins)) {
+      lt.plugins = dedupeStrings(raw.lint.plugins);
+    } else if (raw.lint.plugins && typeof raw.lint.plugins === "object") {
+      lt.plugins = { ...raw.lint.plugins };
     }
     if (raw.lint.rules && typeof raw.lint.rules === "object" && !Array.isArray(raw.lint.rules)) {
       lt.rules = { ...raw.lint.rules };
@@ -164,10 +173,40 @@ export function resolveComposedConfig(raw) {
       if (key === "ignores") {
         merged.ignores = dedupeStrings([...(merged.ignores ?? []), ...val]);
         sources.ignores = label;
+      } else if (key === "customRules" || key === "boundaries") {
+        const byId = new Map();
+        const anonymous = [];
+        for (const item of [...(merged[key] ?? []), ...val]) {
+          if (item && typeof item === "object" && typeof item.id === "string" && item.id.trim()) {
+            byId.set(item.id.trim(), item);
+          } else {
+            anonymous.push(item);
+          }
+        }
+        merged[key] = [...byId.values(), ...anonymous];
+        sources[key] = label;
       } else if (key === "lint") {
+        let mergedPlugins = merged.lint?.plugins;
+        if (val.plugins !== undefined) {
+          if (Array.isArray(mergedPlugins) && Array.isArray(val.plugins)) {
+            mergedPlugins = dedupeStrings([...mergedPlugins, ...val.plugins]);
+          } else if (
+            mergedPlugins &&
+            typeof mergedPlugins === "object" &&
+            !Array.isArray(mergedPlugins) &&
+            val.plugins &&
+            typeof val.plugins === "object" &&
+            !Array.isArray(val.plugins)
+          ) {
+            mergedPlugins = { ...mergedPlugins, ...val.plugins };
+          } else {
+            mergedPlugins = val.plugins;
+          }
+        }
         merged.lint = {
           ...(merged.lint ?? {}),
           ...val,
+          ...(mergedPlugins !== undefined ? { plugins: mergedPlugins } : {}),
           ...(merged.lint?.rules || val.rules
             ? { rules: { ...(merged.lint?.rules ?? {}), ...(val.rules ?? {}) } }
             : {}),
@@ -268,6 +307,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "strictReact",
   "strict",
   "explanatoryComments",
+  "allowTicketId",
   "multiProduct",
   "compactAgents",
   "uiDir",
@@ -276,6 +316,8 @@ const KNOWN_CONFIG_KEYS = new Set([
   "ignores",
   "dirs",
   "electronLayout",
+  "customRules",
+  "boundaries",
   "verify",
   "integrity",
   "openwrt",
@@ -312,10 +354,12 @@ function findClosestKey(key) {
 }
 
 const NESTED_KNOWN_KEYS = {
-  lint: new Set(["level", "rules", "ignores", "cmd"]),
+  lint: new Set(["level", "plugins", "rules", "ignores", "cmd"]),
   verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "buildDir", "clangTidy", "testCmd"]),
   integrity: new Set(["base", "strictCi"]),
   agents: new Set(["tools", "compact"]),
+  dirs: new Set(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
+  electronLayout: new Set(["main", "preload", "renderer"]),
 };
 
 function findClosestInSet(key, candidates) {
@@ -337,26 +381,25 @@ export function collectUnknownKeyWarnings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   const warnings = [];
   for (const key of Object.keys(raw)) {
-    if (!KNOWN_CONFIG_KEYS.has(key)) {
-      const suggestion = findClosestKey(key);
-      warnings.push(
-        suggestion
-          ? `unknown config key '${key}' (did you mean '${suggestion}'?)`
-          : `unknown config key '${key}'`,
-      );
-      continue;
-    }
-    const nested = NESTED_KNOWN_KEYS[key];
-    if (nested && raw[key] && typeof raw[key] === "object" && !Array.isArray(raw[key])) {
-      for (const subKey of Object.keys(raw[key])) {
-        if (!nested.has(subKey)) {
-          const suggestion = findClosestInSet(subKey, nested);
-          warnings.push(
-            suggestion
-              ? `unknown config key '${key}.${subKey}' (did you mean '${key}.${suggestion}'?)`
-              : `unknown config key '${key}.${subKey}'`,
-          );
-        }
+    if (KNOWN_CONFIG_KEYS.has(key)) continue;
+    const suggestion = findClosestKey(key);
+    warnings.push(
+      suggestion
+        ? `unknown config key '${key}' (did you mean '${suggestion}'?)`
+        : `unknown config key '${key}'`,
+    );
+  }
+  for (const [section, allowed] of Object.entries(NESTED_KNOWN_KEYS)) {
+    const obj = raw[section];
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+    for (const subKey of Object.keys(obj)) {
+      if (!allowed.has(subKey)) {
+        const suggestion = findClosestInSet(subKey, allowed);
+        warnings.push(
+          suggestion
+            ? `unknown config key '${section}.${subKey}' (did you mean '${section}.${suggestion}'?)`
+            : `unknown config key '${section}.${subKey}'`,
+        );
       }
     }
   }
@@ -366,18 +409,34 @@ export function collectUnknownKeyWarnings(raw) {
   if (raw.ci !== undefined && (typeof raw.ci !== "string" || !VALID_CI_MODES.has(raw.ci.toLowerCase()))) {
     warnings.push(`invalid ci '${String(raw.ci)}' (expected: github, none)`);
   }
-  if (raw.lint && typeof raw.lint === "object") {
+  if (raw.lint && typeof raw.lint === "object" && !Array.isArray(raw.lint)) {
     if (raw.lint.level !== undefined && (typeof raw.lint.level !== "string" || !VALID_LEVELS.has(raw.lint.level.toLowerCase()))) {
       warnings.push(`invalid lint.level '${String(raw.lint.level)}' (expected: essential, recommended, strict)`);
     }
+    const effectivePlugins = raw.extends ? resolveComposedConfig(raw).config.lint?.plugins : raw.lint.plugins;
+    const hasThirdPartyPlugins =
+      (Array.isArray(effectivePlugins) && effectivePlugins.length > 0) ||
+      Boolean(
+        effectivePlugins &&
+          typeof effectivePlugins === "object" &&
+          !Array.isArray(effectivePlugins) &&
+          Object.keys(effectivePlugins).length > 0,
+      );
+    if (raw.lint.plugins !== undefined && !Array.isArray(raw.lint.plugins) && (!raw.lint.plugins || typeof raw.lint.plugins !== "object")) {
+      warnings.push("invalid lint.plugins (expected object map or string array)");
+    }
     if (raw.lint.rules && typeof raw.lint.rules === "object" && !Array.isArray(raw.lint.rules)) {
       for (const ruleId of Object.keys(raw.lint.rules)) {
-        if (!isKnownGuardrailsRule(ruleId)) {
-          warnings.push(`unknown lint rule '${ruleId}'`);
-        }
+        const norm = normalizeRuleId(ruleId);
+        if (isKnownGuardrailsRule(norm)) continue;
+        // Allow third-party namespaced rules (e.g. react-hooks/exhaustive-deps) and core rules when plugins are configured.
+        if (norm.includes("/") && !norm.startsWith("ui-guardrails/")) continue;
+        if (!norm.startsWith("ui-guardrails/") && hasThirdPartyPlugins && /^[a-z0-9._-]+$/i.test(norm)) continue;
+        warnings.push(`unknown lint rule '${ruleId}'`);
       }
     }
   }
+  warnings.push(...validateCustomRuleSchemas(raw));
   return warnings;
 }
 
@@ -441,7 +500,8 @@ function readStringArrayProp(text, key) {
 export function readConfigSync(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
-  const text = stripJsComments(fs.readFileSync(path.join(root, rel), "utf8"));
+  const raw = fs.readFileSync(path.join(root, rel), "utf8");
+  const text = stripJsComments(raw);
   const cfg = {};
 
   const kindM = text.match(/["']?kind["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
@@ -461,6 +521,9 @@ export function readConfigSync(root) {
 
   const commentsM = text.match(/["']?explanatoryComments["']?\s*:\s*(true|false)\b/);
   if (commentsM) cfg.explanatoryComments = commentsM[1] === "true";
+
+  const ticketM = text.match(/["']?allowTicketId["']?\s*:\s*(true|false)\b/);
+  if (ticketM) cfg.allowTicketId = ticketM[1] === "true";
 
   const multiM = text.match(/["']?multiProduct["']?\s*:\s*(true|false)\b/);
   if (multiM) cfg.multiProduct = multiM[1] === "true";
@@ -523,7 +586,9 @@ export function readConfigSync(root) {
     const url = readStringProp(verifyBlock[1], "url");
     const shotM = verifyBlock[1].match(/["']?screenshot["']?\s*:\s*(true|false)\b/);
     const evDir = readStringProp(verifyBlock[1], "evidenceDir");
-    const docCmd = readStringProp(verifyBlock[1], "doctorCmd");
+    const docCmd = readStringProp(verifyBlock[1], "doctorCmd") || readStringProp(verifyBlock[1], "run");
+    const features = readStringProp(verifyBlock[1], "features");
+    const evidenceAlias = readStringProp(verifyBlock[1], "evidence");
     const shotCmd = readStringProp(verifyBlock[1], "screenshotCmd");
     const buildDir = readStringProp(verifyBlock[1], "buildDir");
     const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
@@ -532,12 +597,26 @@ export function readConfigSync(root) {
     if (url) v.url = url;
     if (shotM) v.screenshot = shotM[1] === "true";
     if (evDir) v.evidenceDir = evDir;
+    else if (evidenceAlias) v.evidenceDir = evidenceAlias;
     if (docCmd) v.doctorCmd = docCmd;
+    if (features) v.features = features;
     if (shotCmd) v.screenshotCmd = shotCmd;
     if (buildDir) v.buildDir = buildDir;
     if (tidyM) v.clangTidy = tidyM[1] === "true";
     if (testCmd) v.testCmd = testCmd;
     if (Object.keys(v).length) cfg.verify = v;
+  }
+
+  const openBrace = findExportObjectOpenBrace(raw);
+  if (openBrace >= 0) {
+    const lintProp = findObjectProperty(raw, openBrace, "lint");
+    if (lintProp && raw[lintProp.valueStart] === "{") {
+      const levelProp = findObjectProperty(raw, lintProp.valueStart, "level");
+      const span = levelProp ? readStringSpan(raw, levelProp.valueStart) : null;
+      if (span && VALID_LEVELS.has(span.value.toLowerCase())) {
+        cfg.lint = { ...(cfg.lint ?? {}), level: span.value.toLowerCase() };
+      }
+    }
   }
 
   return { file: rel, config: cfg };
@@ -577,6 +656,7 @@ export function renderConfigSource({
   ignores,
   lintCmd,
   compactAgents,
+  allowTicketId,
   devCmd,
   devUrl,
   verify,
@@ -594,6 +674,7 @@ export function renderConfigSource({
   if (Array.isArray(ignores) && ignores.length) commonExtras.push(`  ignores: ${JSON.stringify(ignores)},`);
   if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);
   if (compactAgents) commonExtras.push(`  compactAgents: true,`);
+  if (allowTicketId) commonExtras.push(`  allowTicketId: true,`);
   const electronBlock =
     electronLayout && typeof electronLayout === "object"
       ? formatDirsLines(electronLayout).replace(/^  dirs:/, "  electronLayout:")
@@ -628,6 +709,7 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBl
     ];
     if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
     if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
+    if (verify?.features) verifyEntries.push(["features", verify.features]);
     if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
@@ -653,6 +735,7 @@ ${fullExtras.length ? fullExtras.join("\n") + "\n" : ""}${commonExtras.length ? 
   ];
   if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
   if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
+  if (verify?.features) verifyEntries.push(["features", verify.features]);
   if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
   const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
   return `/** @type {import("guard-ai").UiGuardConfig} */
@@ -668,122 +751,288 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? el
 `;
 }
 
-function findExportObjectOpenBrace(text) {
-  let quote = null;
-  for (let i = 0; i < text.length; i += 1) {
+function isIdentStart(ch) {
+  return /[A-Za-z_$]/.test(ch);
+}
+
+function isIdentPart(ch) {
+  return /[A-Za-z0-9_$]/.test(ch);
+}
+
+function skipTrivia(text, i) {
+  while (i < text.length) {
     const ch = text[i];
     const next = text[i + 1];
-    if (quote) {
-      if (ch === "\\" && i + 1 < text.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i += 1;
       continue;
     }
     if (ch === "/" && next === "/") {
-      i += 1;
-      while (i + 1 < text.length && text[i + 1] !== "\n") i += 1;
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i += 1;
       continue;
     }
     if (ch === "/" && next === "*") {
-      i += 1;
-      while (i + 1 < text.length) {
-        i += 1;
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 1;
-          break;
+      i += 2;
+      while (i + 1 < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      i = Math.min(text.length, i + 2);
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function scanStringLiteral(text, i) {
+  const quote = text[i];
+  i += 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === "`" && ch === "$" && text[i + 1] === "{") {
+      i += 2;
+      let depth = 1;
+      let prev = null;
+      while (i < text.length && depth > 0) {
+        const skipped = skipTrivia(text, i);
+        if (skipped !== i) {
+          i = skipped;
+          continue;
         }
+        const c = text[i];
+        if (c === "'" || c === '"' || c === "`") {
+          i = scanStringLiteral(text, i);
+          prev = { type: "string" };
+          continue;
+        }
+        if (c === "/" && canStartRegex(prev)) {
+          i = scanRegexLiteral(text, i);
+          prev = { type: "regex" };
+          continue;
+        }
+        if (isIdentStart(c)) {
+          let j = i + 1;
+          while (j < text.length && isIdentPart(text[j])) j += 1;
+          prev = { type: "ident", value: text.slice(i, j) };
+          i = j;
+          continue;
+        }
+        if (/[0-9]/.test(c)) {
+          prev = { type: "number", value: c };
+          i += 1;
+          continue;
+        }
+        if (c === "{") depth += 1;
+        else if (c === "}") depth -= 1;
+        prev = { type: "punct", value: c };
+        i += 1;
       }
       continue;
     }
-    if (ch === "e" && text.slice(i, i + 6) === "export" && (i === 0 || !/[A-Za-z0-9_$]/.test(text[i - 1]))) {
+    if (ch === quote) return i + 1;
+    i += 1;
+  }
+  return i;
+}
+
+function scanRegexLiteral(text, i) {
+  i += 1;
+  let inClass = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]" && inClass) inClass = false;
+    else if (ch === "/" && !inClass) {
+      i += 1;
+      while (i < text.length && /[A-Za-z]/.test(text[i])) i += 1;
+      return i;
+    } else if (ch === "\n") {
+      return i;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function canStartRegex(prev) {
+  if (!prev) return true;
+  if (prev.type === "ident" || prev.type === "number" || prev.type === "string" || prev.type === "regex") return false;
+  return prev.value !== ")" && prev.value !== "]";
+}
+
+function parseKeyAt(text, i) {
+  i = skipTrivia(text, i);
+  if (text[i] === "'" || text[i] === '"') {
+    const quote = text[i];
+    let j = i + 1;
+    let name = "";
+    while (j < text.length && text[j] !== quote) {
+      if (text[j] === "\\" && j + 1 < text.length) {
+        name += text[j + 1];
+        j += 2;
+        continue;
+      }
+      name += text[j];
+      j += 1;
+    }
+    if (text[j] !== quote) return null;
+    return { name, end: j + 1 };
+  }
+  if (isIdentStart(text[i])) {
+    let j = i + 1;
+    while (j < text.length && isIdentPart(text[j])) j += 1;
+    return { name: text.slice(i, j), end: j };
+  }
+  return null;
+}
+
+function skipValue(text, i) {
+  i = skipTrivia(text, i);
+  let brace = 0;
+  let bracket = 0;
+  let paren = 0;
+  let prev = null;
+  while (i < text.length) {
+    const trivia = skipTrivia(text, i);
+    if (trivia !== i) {
+      i = trivia;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = scanStringLiteral(text, i);
+      prev = { type: "string" };
+      continue;
+    }
+    if (ch === "/" && canStartRegex(prev)) {
+      i = scanRegexLiteral(text, i);
+      prev = { type: "regex" };
+      continue;
+    }
+    if (ch === "{") brace += 1;
+    else if (ch === "[") bracket += 1;
+    else if (ch === "(") paren += 1;
+    else if (ch === "}") {
+      if (brace === 0 && bracket === 0 && paren === 0) return i;
+      brace -= 1;
+    } else if (ch === "]") bracket = Math.max(0, bracket - 1);
+    else if (ch === ")") paren = Math.max(0, paren - 1);
+    else if (ch === "," && brace === 0 && bracket === 0 && paren === 0) return i;
+    if (isIdentStart(ch)) {
+      let j = i + 1;
+      while (j < text.length && isIdentPart(text[j])) j += 1;
+      prev = { type: "ident", value: text.slice(i, j) };
+      i = j;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      prev = { type: "number", value: ch };
+      i += 1;
+      continue;
+    }
+    prev = { type: "punct", value: ch };
+    i += 1;
+  }
+  return i;
+}
+
+function findExportObjectOpenBrace(text) {
+  let prev = null;
+  for (let i = 0; i < text.length; ) {
+    const trivia = skipTrivia(text, i);
+    if (trivia !== i) {
+      i = trivia;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i = scanStringLiteral(text, i);
+      prev = { type: "string" };
+      continue;
+    }
+    if (ch === "/" && canStartRegex(prev)) {
+      i = scanRegexLiteral(text, i);
+      prev = { type: "regex" };
+      continue;
+    }
+    if (ch === "e" && text.slice(i, i + 6) === "export" && (i === 0 || !isIdentPart(text[i - 1]))) {
       const slice = text.slice(i);
       const m = slice.match(/^export\s+default\s+(?:defineConfig\s*\(\s*)?\{/);
       if (m) return i + m[0].length - 1;
     }
+    if (isIdentStart(ch)) {
+      let j = i + 1;
+      while (j < text.length && isIdentPart(text[j])) j += 1;
+      prev = { type: "ident", value: text.slice(i, j) };
+      i = j;
+      continue;
+    }
+    prev = { type: "punct", value: ch };
+    i += 1;
   }
   return -1;
 }
 
-function findTopLevelBooleanValueSpan(text, openBraceIdx, key) {
-  let depth = 0;
-  let quote = null;
-  for (let i = openBraceIdx; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (quote) {
-      if (ch === "\\" && i + 1 < text.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
+function findObjectProperty(text, openBraceIdx, key) {
+  let i = openBraceIdx + 1;
+  while (i < text.length) {
+    i = skipTrivia(text, i);
+    if (i >= text.length || text[i] === "}") return null;
+    if (text[i] === ",") {
       i += 1;
-      while (i + 1 < text.length && text[i + 1] !== "\n") i += 1;
       continue;
     }
-    if (ch === "/" && next === "*") {
-      i += 1;
-      while (i + 1 < text.length) {
-        i += 1;
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 1;
-          break;
-        }
-      }
+    if (text[i] === "." && text[i + 1] === "." && text[i + 2] === ".") {
+      i = skipValue(text, i);
       continue;
     }
-    if (ch === "{") {
-      depth += 1;
+    const keyInfo = parseKeyAt(text, i);
+    if (!keyInfo) return null;
+    const colon = skipTrivia(text, keyInfo.end);
+    if (text[colon] !== ":") {
+      i = skipValue(text, keyInfo.end);
       continue;
     }
-    if (ch === "}") {
-      depth -= 1;
-      if (depth <= 0) return null;
-      continue;
-    }
-    if (depth === 1) {
-      if (ch === "'" || ch === '"') {
-        let j = i + 1;
-        let rawKey = "";
-        while (j < text.length && text[j] !== ch) {
-          if (text[j] === "\\" && j + 1 < text.length) j += 1;
-          rawKey += text[j];
-          j += 1;
-        }
-        if (j < text.length && text[j] === ch && rawKey === key) {
-          const rest = text.slice(j + 1);
-          const m = rest.match(/^(\s*:\s*)(true|false)\b/);
-          if (m) return { start: j + 1 + m[1].length, end: j + 1 + m[1].length + m[2].length };
-        }
-        i = j;
-        continue;
-      }
-      if (/[A-Za-z_$]/.test(ch) && (i === openBraceIdx + 1 || !/[A-Za-z0-9_$]/.test(text[i - 1]))) {
-        let j = i;
-        while (j < text.length && /[A-Za-z0-9_$]/.test(text[j])) j += 1;
-        const ident = text.slice(i, j);
-        if (ident === key) {
-          const rest = text.slice(j);
-          const m = rest.match(/^(\s*:\s*)(true|false)\b/);
-          if (m) return { start: j + m[1].length, end: j + m[1].length + m[2].length };
-        }
-        i = j - 1;
-        continue;
-      }
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-    }
+    const valueStart = skipTrivia(text, colon + 1);
+    const valueEnd = skipValue(text, valueStart);
+    if (keyInfo.name === key) return { valueStart, valueEnd };
+    i = valueEnd;
   }
   return null;
+}
+
+function readBooleanSpan(text, valueStart) {
+  const m = text.slice(valueStart).match(/^(true|false)\b/);
+  if (!m) return null;
+  return { start: valueStart, end: valueStart + m[1].length };
+}
+
+function readStringSpan(text, valueStart) {
+  const quote = text[valueStart];
+  if (quote !== "'" && quote !== '"') return null;
+  const end = scanStringLiteral(text, valueStart);
+  if (end <= valueStart + 1) return null;
+  return { start: valueStart, end, value: text.slice(valueStart + 1, end - 1) };
+}
+
+function insertPropertyAtObjectStart(text, openBraceIdx, propText, indent = "  ") {
+  let i = openBraceIdx + 1;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  if (text[i] === "/" && text[i + 1] === "/") {
+    const nl = text.indexOf("\n", i);
+    if (nl >= 0) {
+      return text.slice(0, nl + 1) + `${indent}${propText}\n` + text.slice(nl + 1);
+    }
+    return text + `\n${indent}${propText}\n`;
+  }
+  return text.slice(0, openBraceIdx + 1) + `\n${indent}${propText}` + text.slice(openBraceIdx + 1);
 }
 
 export function patchConfigBooleans(text, updates) {
@@ -795,8 +1044,12 @@ export function patchConfigBooleans(text, updates) {
     if (openBrace < 0) {
       return { ok: false, text, changed: [], failedKey: key };
     }
-    const span = findTopLevelBooleanValueSpan(next, openBrace, key);
-    if (span) {
+    const prop = findObjectProperty(next, openBrace, key);
+    if (prop) {
+      const span = readBooleanSpan(next, prop.valueStart);
+      if (!span) {
+        return { ok: false, text, changed: [], failedKey: key };
+      }
       const currentVal = next.slice(span.start, span.end);
       if (currentVal !== String(value)) {
         next = next.slice(0, span.start) + String(value) + next.slice(span.end);
@@ -804,32 +1057,52 @@ export function patchConfigBooleans(text, updates) {
       }
       continue;
     }
-    next = next.slice(0, openBrace + 1) + `\n  ${key}: ${value},` + next.slice(openBrace + 1);
+    next = insertPropertyAtObjectStart(next, openBrace, `${key}: ${value},`);
     changed.push(key);
   }
   return { ok: true, text: next, changed };
 }
 
 export function patchConfigLintLevel(text, level) {
-  if (!VALID_LEVELS.has(level)) return { ok: false, text, changed: false };
+  const normalized = String(level ?? "").trim().toLowerCase();
+  if (!VALID_LEVELS.has(normalized)) {
+    return { ok: false, text, changed: [], failedKey: "lint.level" };
+  }
   const openBrace = findExportObjectOpenBrace(text);
-  if (openBrace < 0) return { ok: false, text, changed: false };
-  const levelRe = /(\blint\s*:\s*\{[^}]*?\blevel\s*:\s*)(["'])(?:essential|recommended|strict)\2/;
-  if (levelRe.test(text.slice(openBrace))) {
-    const head = text.slice(0, openBrace);
-    const tail = text.slice(openBrace);
-    const nextTail = tail.replace(levelRe, `$1${JSON.stringify(level)}`);
-    return { ok: true, text: head + nextTail, changed: nextTail !== tail };
+  if (openBrace < 0) {
+    return { ok: false, text, changed: [], failedKey: "lint.level" };
   }
-  const lintObjRe = /(\blint\s*:\s*\{)/;
-  if (lintObjRe.test(text.slice(openBrace))) {
-    const head = text.slice(0, openBrace);
-    const tail = text.slice(openBrace);
-    const nextTail = tail.replace(lintObjRe, `$1 level: ${JSON.stringify(level)},`);
-    return { ok: true, text: head + nextTail, changed: true };
+  const lintProp = findObjectProperty(text, openBrace, "lint");
+  if (!lintProp) {
+    return {
+      ok: true,
+      text: insertPropertyAtObjectStart(text, openBrace, `lint: { level: ${JSON.stringify(normalized)} },`),
+      changed: ["lint.level"],
+    };
   }
-  const next = text.slice(0, openBrace + 1) + `\n  lint: { level: ${JSON.stringify(level)} },` + text.slice(openBrace + 1);
-  return { ok: true, text: next, changed: true };
+  if (text[lintProp.valueStart] !== "{") {
+    return { ok: false, text, changed: [], failedKey: "lint.level" };
+  }
+  const levelProp = findObjectProperty(text, lintProp.valueStart, "level");
+  if (!levelProp) {
+    return {
+      ok: true,
+      text: insertPropertyAtObjectStart(text, lintProp.valueStart, `level: ${JSON.stringify(normalized)},`, "    "),
+      changed: ["lint.level"],
+    };
+  }
+  const span = readStringSpan(text, levelProp.valueStart);
+  if (!span) {
+    return { ok: false, text, changed: [], failedKey: "lint.level" };
+  }
+  if (span.value === normalized) {
+    return { ok: true, text, changed: [] };
+  }
+  return {
+    ok: true,
+    text: text.slice(0, span.start) + JSON.stringify(normalized) + text.slice(span.end),
+    changed: ["lint.level"],
+  };
 }
 
 export function updateConfigBurnIn(root, enabled) {

@@ -1,3 +1,5 @@
+import { resolveVerifyHarness } from "./verify-harness.mjs";
+
 export const SKILLS = [
   {
     id: "no-prose",
@@ -43,20 +45,23 @@ Source: https://x.com/poteto/status/2110758788525621282
   },
   {
     id: "create-verification-skill",
-    description: "Populate scripts/verify.mjs and docs/feature-map.md into a real runnable verification harness for this UI repo.",
+    description: "Populate the configured verification harness and feature registry into a real runnable loop for this UI repo.",
     body: `Build a real local verification harness so future agents can launch, drive, and verify this UI app like a real user.
 
-Extend the existing \`scripts/verify.mjs\` (--doctor / --launch / --evidence / --cleanup) and \`docs/feature-map.md\`.
+Use the harness already configured in \`guard.config.mjs\`:
+- Verify command: \`{{VERIFY_RUN}}\`
+- Feature registry: \`{{FEATURES_PATH}}\`
+- Evidence directory: \`{{EVIDENCE_DIR}}\`
+
+Do **not** create a parallel \`scripts/verify.mjs\` or \`docs/feature-map.md\` when those paths are not the configured harness.
 
 1. Inspect the repo first (only ask what cannot be read from code):
    - Dev command, base URL/port, seed data, login flow, whether parallel instances are safe.
    - Driving tool: Playwright / CDP / HTTP (prefer stable ARIA/role/data selectors, never raw coordinates).
    - Evidence: screenshots, DOM state, API responses, logs, side effects.
-2. Fill in \`scripts/verify.mjs\` so cleanup stops ONLY the PID started by this run and NEVER deletes evidence.
-3. Fill in \`docs/feature-map.md\` for 3–5 core user flows: Sub-features, How to get to it, Driving it, Gotchas.
-4. Run the full loop yourself (launch -> doctor -> drive one feature -> save evidence -> cleanup) and confirm evidence remains after cleanup. An unexecuted harness is a draft.
-
-Source: https://github.com/cursor/plugins/blob/main/pstack/skills/create-verification-skill/SKILL.md
+2. Make the configured verify command support \`--list\` (or equivalent) and a feature argument when the harness is custom. Cleanup must stop ONLY the PID started by this run and NEVER delete evidence.
+3. Fill \`{{FEATURES_PATH}}\` for 3–5 core user flows. Prefer structured fields (\`description\`, \`route\`, \`seed\`, \`expectedElements\`, \`expectedText\`, \`authState\`) when the registry is YAML.
+4. Run the full loop yourself (launch -> doctor -> drive one feature -> save evidence -> cleanup) and confirm evidence remains after cleanup. Review \`screenshot.png\` and \`trace.json\` before \`git diff\`. An unexecuted harness is a draft.
 `,
   },
   {
@@ -112,4 +117,48 @@ Source: https://x.com/poteto/status/2104744961904394699
 Source: https://x.com/poteto/status/2119521036660314339
 `,
   },
+  {
+    id: "execute",
+    description: "Implement a scoped change: delete replaced code first, validate untrusted input once at the boundary, then run only the checks that cover the diff.",
+    body: `Implement the confirmed task without widening scope.
+
+1. Scope: list files to change, layers/processes crossed, and explicit non-goals.
+2. Implement:
+   - Subtract before add: delete replaced compatibility layers, dead code, and duplicate checks.
+   - Validate untrusted input once at the boundary (\`unknown\` -> typed). Keep internals typed; no \`any\` or unjustified \`as\`.
+   - Put tests next to the module and assert observable behavior.
+3. Verify with the smallest check set that covers this diff (see the scoped verification table in \`AGENTS.md\`). Record commands and artifact paths.
+4. Handoff: do not \`git commit\` unless the user explicitly asked. List changed files and verification output.
+`,
+  },
+  {
+    id: "quality",
+    description: "Independently accept or reject a change from git diff and recorded evidence, without trusting the author's summary.",
+    body: `Independently verify the current diff. Trust evidence, not self-report.
+
+1. Audit \`git diff --stat\` and the real files. Flag unrelated edits, leftover debug code, and tracked temp artifacts.
+2. Check invariants file by file: boundary validation, hot-path sync I/O / extra allocations / extra subprocesses, and whether tests assert behavior.
+3. Reuse \`execute\` evidence when inputs and environment are unchanged. Re-run only missing or stale checks. For UI, inspect screenshot and trace before the prose summary.
+4. Verdict:
+   - Accept: list local checks that passed. Mark unrun CI / pre-commit gates as pending.
+   - Reject: each item needs \`file:line\`, the broken invariant, and the fix direction.
+
+Do not invent speculative nits without command output.
+`,
+  },
 ];
+
+export const SKILL_IDS = SKILLS.map((skill) => skill.id);
+
+export function renderSkills(cfg = {}) {
+  const harness = resolveVerifyHarness(cfg);
+  const featuresPath = harness.features ?? "the project's feature registry";
+  return SKILLS.map((skill) => ({
+    ...skill,
+    description: skill.description,
+    body: skill.body
+      .replaceAll("{{VERIFY_RUN}}", harness.doctorHint)
+      .replaceAll("{{FEATURES_PATH}}", featuresPath)
+      .replaceAll("{{EVIDENCE_DIR}}", harness.evidenceDir),
+  }));
+}

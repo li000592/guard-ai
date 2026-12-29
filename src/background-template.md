@@ -28,8 +28,8 @@ Core takeaway: **when in doubt, reach for determinism.**
 Without runtime verification, the human becomes a **"meat proxy"** between the agent and DevTools (looking at flame graphs, screenshots, and console errors, then typing them back to the agent). A verification skill closes that loop.
 
 ### The 5 Essential Parts
-1. **Reusable CLI / Driver script (`scripts/verify.mjs`)**: Freeze the deterministic parts (`--doctor`, `--launch`, `--evidence`, `--cleanup`) into a script so every agent reuses it instead of rewriting throwaway scripts.
-2. **Feature map (`docs/feature-map.md`)**: A user-facing sitemap ("materialized memory"). When a user says "that thing in the left sidebar", the agent doesn't guess. Records sub-features, how to reach them, stable selectors (ARIA/data attributes, never raw coordinates), and gotchas.
+1. **Reusable CLI / Driver script**: Freeze the deterministic parts (`--doctor`, `--launch`, `--evidence`, `--cleanup`, or the configured `verify.run` command) into a script so every agent reuses it instead of rewriting throwaway scripts. Do not create a parallel harness when `guard.config.mjs` already sets `verify.run`.
+2. **Feature registry (`docs/feature-map.md` or configured `verify.features`, e.g. `features.yaml`)**: A user-facing sitemap ("materialized memory"). When a user says "that thing in the left sidebar", the agent doesn't guess. Records sub-features, how to reach them, stable selectors (ARIA/data attributes, never raw coordinates), and gotchas. YAML registries should stay machine-readable so a wrong field fails at runtime.
 3. **Real runtime driving**: Drive the real app using Playwright / CDP / HTTP — never internal setters or test-only backdoors.
 4. **Evidence standard**: Capture both the action and the resulting state **plus side effects** (written files, API responses, emitted messages). Cleanup must stop only the PID launched by the run and must **never delete evidence**.
 5. **Self-proof before delivery**: An unexecuted verification script is a draft. Always run launch → doctor → drive one feature → save evidence → cleanup once before handing it off.

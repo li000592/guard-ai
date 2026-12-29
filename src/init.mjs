@@ -11,13 +11,16 @@ import {
   exists,
   findGitRoot,
   mergeUiDirs,
+  realPath,
   readJson,
   resolveCapabilities,
   resolveKind,
 } from "./detect.mjs";
 import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
-import { SKILLS } from "./prompts.mjs";
+import { SKILL_IDS, renderSkills } from "./prompts.mjs";
+import { electronInstructionFiles, electronInstructionRouteLines } from "./electron-instructions.mjs";
+import { isYamlFeaturesPath, resolveVerifyHarness } from "./verify-harness.mjs";
 
 export { detectExistingTools };
 
@@ -54,7 +57,7 @@ function stackLabel(kind) {
   return "Web UI";
 }
 
-function stackRules(info) {
+function stackRules(info, tools = []) {
   if (info.stack.kind === "drogon") {
     return [
       "- **Never block the Drogon event loop**: no `sleep()`, `sleep_for()`, sync disk I/O, or blocking HTTP/DB calls inside controller handlers — use coroutines (`drogon::Task<T>`) or async callbacks.",
@@ -78,6 +81,8 @@ function stackRules(info) {
       "- Forbidden: renderer importing `electron` or main; main/preload importing renderer. Use typed `contextBridge` APIs on `window.api`.",
       "- Forbidden: exposing raw `ipcRenderer` or disabling `contextIsolation`.",
       "- Verify running Electron windows via CDP (`--remote-debugging-port`) or Playwright `_electron`.",
+      "- Load path-scoped Electron contracts only when editing that layer:",
+      ...electronInstructionRouteLines(info, tools),
     ].join("\n");
   }
   return [
@@ -87,12 +92,17 @@ function stackRules(info) {
   ].join("\n");
 }
 
-function buildMatrixRows(info, strictReact, caps) {
+function buildMatrixRows(info, strictReact, caps, cfg = {}) {
   const rows = [];
   const rp = runPrefix(info.packageManager);
+  const harness = resolveVerifyHarness(cfg);
   if (caps.js) {
     rows.push("| No explanatory comments without URL (opt-in) | `ui-guardrails/no-explanatory-comments` via `strict`, `strictReact`, or `explanatoryComments` |");
-    rows.push(`| No lint/type suppression without \`https://\` URL | \`ui-guardrails/no-suppression-comments\` (\`${rp} guardrails:lint\`) |`);
+    rows.push(
+      cfg.allowTicketId
+        ? `| No lint/type suppression without \`https://\` URL or ticket id | \`ui-guardrails/no-suppression-comments\` (\`${rp} guardrails:lint\`) |`
+        : `| No lint/type suppression without \`https://\` URL | \`ui-guardrails/no-suppression-comments\` (\`${rp} guardrails:lint\`) |`,
+    );
     rows.push(`| Pure \`components/ui/\` layer (no store/page imports) | \`ui-guardrails/ui-layer-boundary\` (\`${rp} guardrails:lint\`) |`);
     rows.push(`| No silent empty \`catch {}\` or \`eval\` | \`no-empty\`, \`no-eval\`, \`ui-guardrails/no-implied-eval\` (\`${rp} guardrails:lint\`) |`);
     if (info.stack.kind === "electron") {
@@ -111,7 +121,10 @@ function buildMatrixRows(info, strictReact, caps) {
   }
   rows.push("| No test tampering (`.skip`/`.only`, `DISABLED_`, lowered coverage, bare diff suppressions) | `gai integrity` (included in `gai check`) |");
   if (caps.js) {
-    rows.push(`| Fresh UI screenshots & feature map | \`${rp} verify:doctor\` / \`scripts/verify.mjs --screenshot\` (enforced by \`gai check\`) |`);
+    const featureLabel = harness.features ? `\`${harness.features}\`` : "configured feature registry";
+    rows.push(
+      `| Fresh UI screenshots & feature registry | \`${harness.doctorHint}\` / ${featureLabel} (enforced by \`gai check\`) |`,
+    );
   }
   return rows.join("\n");
 }
@@ -129,30 +142,45 @@ export function renderAgents(
   strictReact,
   multiProduct = false,
   caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" },
-  featuresPath = "docs/feature-map.md",
+  cfg = {},
+  tools = [],
 ) {
   const rp = runPrefix(info.packageManager);
+  const harness = resolveVerifyHarness(cfg);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
     : "- `useEffect` ban is off by default. Enable `strictReact: true` in `guard.config.mjs` (or run `gai init --strict-react`) to enforce it in UI product code.";
   const reactSection = caps.js ? `## 5b. React Rules\n${reactRule}` : "";
+  const docsTarget = harness.features ? `\`AGENTS.md\` / \`${harness.features}\`` : "`AGENTS.md`";
   const docsPathsCheck = caps.js
-    ? `\`AGENTS.md\` / \`${featuresPath}\` (\`./node_modules/.bin/gai doctor\`)`
+    ? `${docsTarget} (\`./node_modules/.bin/gai doctor\`)`
     : "`AGENTS.md` (`gai doctor`)";
+  const suppressionRule = cfg.allowTicketId
+    ? "Forbidden: `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` without an `https://` URL or ticket id (`PROJ-1234`) in the same comment."
+    : "Forbidden: `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` without an `https://` URL in the same comment.";
 
   const base = template("agents-template.md")
     .replaceAll("{{STACK_LABEL}}", stackLabel(info.stack.kind))
     .replaceAll("{{RUN_PREFIX}}", rp)
-    .replaceAll("{{MATRIX_ROWS}}", buildMatrixRows(info, strictReact, caps))
-    .replaceAll("{{STACK_RULES}}", stackRules(info))
+    .replaceAll("{{MATRIX_ROWS}}", buildMatrixRows(info, strictReact, caps, cfg))
+    .replaceAll("{{STACK_RULES}}", stackRules(info, tools))
     .replaceAll("{{REACT_SECTION}}", reactSection)
     .replaceAll("{{DOCS_PATHS_CHECK}}", docsPathsCheck)
+    .replaceAll("{{SCREENSHOT_HINT}}", harness.screenshotHint)
+    .replaceAll("{{SUPPRESSION_RULE}}", suppressionRule)
+    .replaceAll("{{WORKFLOW_LIST}}", SKILL_IDS.map((id) => `\`${id}\``).join(" · "))
     .replace(/\n{3,}/g, "\n\n");
   if (!caps.cpp && info.stack.kind !== "drogon") return base;
   return base.trimEnd() + "\n\n" + renderDrogonRules(multiProduct).trimEnd() + "\n";
 }
 
-export function renderCompactAgents(info, strictReact, multiProduct = false, caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" }) {
+export function renderCompactAgents(
+  info,
+  strictReact,
+  multiProduct = false,
+  caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" },
+  cfg = {},
+) {
   const rp = runPrefix(info.packageManager);
   const lines = [
     `# Guardrails — ${stackLabel(info.stack.kind)} (compact)`,
@@ -161,7 +189,7 @@ export function renderCompactAgents(info, strictReact, multiProduct = false, cap
     "",
     "| Rule | Enforced by |",
     "| --- | --- |",
-    buildMatrixRows(info, strictReact, caps),
+    buildMatrixRows(info, strictReact, caps, cfg),
     "",
     `Checks: \`${rp} guardrails:check\` (\`gai check\`) · \`${rp} guardrails:lint\` (\`gai lint\`) · \`gai doctor\` · \`gai baseline\`.`,
   ];
@@ -171,13 +199,17 @@ export function renderCompactAgents(info, strictReact, multiProduct = false, cap
   return lines.join("\n") + "\n";
 }
 
-function eslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores = []) {
-  return renderEslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores);
+function eslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores = [], allowTicketId = false) {
+  return renderEslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores, allowTicketId);
 }
 
 function isLegacyGuardrailsEslintConfig(source) {
   if (source.includes("./.guardrails/eslint-plugin-ui-guardrails.mjs") && source.includes("ui-guardrails")) return true;
   return source.includes("guard-ai/eslint-plugin") && source.includes("tsParser = undefined");
+}
+
+function workflowList() {
+  return SKILL_IDS.join(", ");
 }
 
 function cursorRule(pm) {
@@ -190,7 +222,7 @@ alwaysApply: true
 Follow the hard rules in the repository root \`AGENTS.md\`.
 For background rationale, inverse-pyramid trust model, and case studies, read \`.guardrails/BACKGROUND.md\`.
 
-Workflows in \`.cursor/skills/\`: no-prose, no-comments, create-verification-skill, shift-left, intent-compete, statechart.
+Workflows in \`.cursor/skills/\`: ${workflowList()}.
 Checks: \`${rp} guardrails:lint\`, \`${rp} verify:doctor\`, \`${rp} guardrails:check\`.
 `;
 }
@@ -200,16 +232,20 @@ function claudePointer() {
 
 Follow [AGENTS.md](./AGENTS.md). For deeper rationale and case studies, read [.guardrails/BACKGROUND.md](./.guardrails/BACKGROUND.md).
 
-Slash commands in \`.claude/commands/\`: /no-prose, /no-comments, /create-verification-skill, /shift-left, /intent-compete, /statechart.
+Slash commands in \`.claude/commands/\`: ${SKILL_IDS.map((id) => "/" + id).join(", ")}.
 `;
 }
 
-function copilotPointer() {
+function copilotPointer(tools) {
+  const skillHome = tools.includes("antigravity")
+    ? "Skills in `.agents/skills/` (shared with Copilot; do not duplicate under `.github/prompts/`)."
+    : "Skills in `.github/skills/`.";
   return `# GitHub Copilot
 
 Follow \`AGENTS.md\`. For deeper rationale and case studies, read \`.guardrails/BACKGROUND.md\`.
 
-Prompt files in \`.github/prompts/\`: no-prose, no-comments, create-verification-skill, shift-left, intent-compete, statechart.
+${skillHome}
+Workflows: ${workflowList()}.
 `;
 }
 
@@ -597,6 +633,7 @@ export function buildPlan(root, options = {}) {
     ignores: cfg.ignores,
     lintCmd: cfg.lintCmd,
     compactAgents,
+    allowTicketId: Boolean(cfg.allowTicketId),
     devCmd,
     devUrl: info.devUrl,
     verify: cfg.verify,
@@ -622,13 +659,13 @@ export function buildPlan(root, options = {}) {
       cliBoolOverrides.burnIn = Boolean(options.burnIn);
     }
     const overrideKeys = Object.keys(cliBoolOverrides);
-    const wantsLevelPatch =
-      typeof options.level === "string" &&
-      ["essential", "recommended", "strict"].includes(options.level) &&
-      options.level !== cfg.lint?.level;
-    if (overrideKeys.length || wantsLevelPatch) {
+    const wantedLevel =
+      typeof options.level === "string" && options.level.trim() ? options.level.trim().toLowerCase() : null;
+    const currentLevel = cfg.lint?.level ?? "recommended";
+    const shouldPatchLevel = Boolean(wantedLevel && wantedLevel !== currentLevel);
+    if (overrideKeys.length || shouldPatchLevel) {
       let nextText = currentCfgText;
-      const changedLabels = [];
+      const changed = [];
       if (overrideKeys.length) {
         const patched = patchConfigBooleans(nextText, cliBoolOverrides);
         if (!patched.ok) {
@@ -637,24 +674,24 @@ export function buildPlan(root, options = {}) {
           );
         }
         nextText = patched.text;
-        changedLabels.push(...patched.changed);
+        changed.push(...patched.changed);
       }
-      if (wantsLevelPatch) {
-        const lvlPatched = patchConfigLintLevel(nextText, options.level);
-        if (!lvlPatched.ok) {
+      if (shouldPatchLevel) {
+        const patched = patchConfigLintLevel(nextText, wantedLevel);
+        if (!patched.ok) {
           throw new Error(
-            `Cannot persist --level=${options.level} into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
+            `Cannot persist CLI flag override (lint.level) into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
           );
         }
-        nextText = lvlPatched.text;
-        if (lvlPatched.changed) changedLabels.push(`lint.level=${options.level}`);
+        nextText = patched.text;
+        changed.push(...patched.changed);
       }
       plans.push({
         rel: configRel,
         action: "merge",
         contents: nextText,
         kind: "config",
-        note: `updated ${changedLabels.join(", ")} from CLI flags`,
+        note: `updated ${changed.join(", ")} from CLI flags`,
       });
     } else {
       plans.push({ rel: configRel, action: "unchanged", contents: currentCfgText, kind: "config" });
@@ -670,25 +707,40 @@ export function buildPlan(root, options = {}) {
     });
   } else {
     const agentsBlock = compactAgents
-      ? renderCompactAgents(info, strictReact, multiProduct, caps)
-      : renderAgents(info, strictReact, multiProduct, caps, cfg.verify?.features || "docs/feature-map.md");
+      ? renderCompactAgents(info, strictReact, multiProduct, caps, cfg)
+      : renderAgents(info, strictReact, multiProduct, caps, cfg, tools);
     planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
     planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
+    const skills = renderSkills(cfg);
     if (tools.includes("antigravity")) {
-      for (const skill of SKILLS) planWrite(plans, root, ".agents/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+      for (const skill of skills) planWrite(plans, root, ".agents/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
     }
     if (tools.includes("cursor")) {
       planWrite(plans, root, ".cursor/rules/ui-guardrails.mdc", cursorRule(info.packageManager), manifest, force);
-      for (const skill of SKILLS) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+      for (const skill of skills) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
     }
     if (tools.includes("claude")) {
       planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force);
-      for (const skill of SKILLS) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
+      for (const skill of skills) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
     }
     if (tools.includes("copilot")) {
-      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(), manifest, force);
-      for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
+      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(tools), manifest, force);
+      if (tools.includes("antigravity")) {
+        plans.push({
+          rel: ".github/skills",
+          action: "skip-existing",
+          kind: "agent",
+          note: "reusing .agents/skills for Copilot (avoids duplicate .github/prompts)",
+        });
+      } else {
+        for (const skill of skills) {
+          planWrite(plans, root, ".github/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+        }
+      }
+    }
+    for (const file of electronInstructionFiles(info, tools)) {
+      planWrite(plans, root, file.rel, file.contents, manifest, force);
     }
   }
 
@@ -710,7 +762,14 @@ export function buildPlan(root, options = {}) {
   if (caps.js) {
     const eslintRel = "eslint.config.guardrails.mjs";
     const eslintAbs = path.join(root, eslintRel);
-    const eslintSource = eslintConfigSource(info, strictReact, strict, explanatoryComments, cfg.ignores);
+    const eslintSource = eslintConfigSource(
+      info,
+      strictReact,
+      strict,
+      explanatoryComments,
+      cfg.ignores,
+      Boolean(cfg.allowTicketId),
+    );
     if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
       plans.push({
         rel: eslintRel,
@@ -739,7 +798,15 @@ export function buildPlan(root, options = {}) {
       });
     } else {
       planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
-      planWrite(plans, root, "docs/feature-map.md", template(featureMapTemplate), manifest, force);
+    }
+    if (options.verify !== false) {
+      const harness = resolveVerifyHarness(cfg);
+      if (harness.features) {
+        const featureContents = isYamlFeaturesPath(harness.features)
+          ? template("features-yaml-template.yaml")
+          : template(featureMapTemplate);
+        planWrite(plans, root, harness.features, featureContents, manifest, force);
+      }
     }
     const gitRoot = findGitRoot(root);
     const remoteHost = gitRoot ? detectGitRemoteHost(root) : null;
@@ -758,8 +825,8 @@ export function buildPlan(root, options = {}) {
         kind: "ci",
         note: options.ci === false ? "skipped via --no-ci" : 'skipped via config (ci: "none")',
       });
-    } else if (gitRoot && path.resolve(root) !== path.resolve(gitRoot)) {
-      const relSub = path.relative(gitRoot, path.resolve(root)).split(path.sep).join("/");
+    } else if (gitRoot && realPath(root) !== realPath(gitRoot)) {
+      const relSub = path.relative(realPath(gitRoot), realPath(root)).split(path.sep).join("/");
       plans.push({
         rel: ".github/workflows/ui-guardrails.yml",
         action: "skip-existing",

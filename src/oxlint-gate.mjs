@@ -124,6 +124,13 @@ function checkRuleOptions(ruleName, actualOpts, expectedOpts) {
       }
     }
   }
+  if (ruleName === "ui-guardrails/no-suppression-comments") {
+    const expected = Boolean(expectedOpts[0]?.allowTicketId);
+    const actual = Boolean(actualOpts[0]?.allowTicketId);
+    if (expected !== actual) {
+      return `ui-guardrails/no-suppression-comments allowTicketId mismatch (got ${actual}, expected ${expected})`;
+    }
+  }
   if (ruleName === "ui-guardrails/electron-boundary") {
     const actualLayout = actualOpts[0];
     const expectedLayout = expectedOpts[0];
