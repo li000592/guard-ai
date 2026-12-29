@@ -8,6 +8,21 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Composable presets (`guard-ai/presets`) & `extends`**: export `electron()`, `react()`, `tauri()`, `web()`, and `drogon()` preset factories; `guard.config` now supports `extends` (flattening nested arrays, skipping falsy entries, right-to-left merging with root overrides, appending `ignores`, tracking config provenance `sources`, and auto-promoting combined UI + C++ presets to `kind: "fullstack"`).
+- **Grouped config schema**: support `lint: { level, rules, ignores, cmd }`, `agents: { tools, compact }`, `ci: "github" | "none"`, and `verify: { run, evidence, features }` aliases alongside full backward compatibility with flat keys.
+- **Three strictness tiers (`lint.level`) & per-rule overrides (`lint.rules`)**: choose `"essential"`, `"recommended"` (default), or `"strict"` and override individual rules across both ESLint and `createOxlintConfig()`.
+- **Native `guard.config.ts` support**: load TypeScript config files natively on Node >= 22.18 (with a clear fallback message on older runtimes).
+- **`gai upgrade` & opt-out flags**: added `gai upgrade` for safe template refreshes (preserving user-edited files), plus `--no-agent`, `--no-verify`, and `--level <essential|recommended|strict>`.
+
+### Changed
+- **First-run clean repo check**: `gai check` now reports `TODO` (exit 0) for untouched template `docs/feature-map.md` placeholders and initial missing evidence when no UI files have changed, while continuing to `FAIL` when UI files are modified without fresh evidence.
+- **Redesigned interactive wizard**: displays detected stack/layout/linter/CI/tools with their sources, asks strictness level instead of single-rule or burn-in jargon, and previews exact file create/update counts before applying.
+
+### Fixed
+- **Lexical top-level config patching**: `patchConfigBooleans()` now skips JS comments and string literals and restricts matches to top-level properties of the exported config object, preventing accidental edits to commented-out or nested keys.
+- **Modified UI with zero evidence**: `inspectEvidence()` now checks changed UI files before returning `status: "missing"`, so editing a UI file without any screenshot always fails with `missing-image`.
+
 ## [0.5.2] - 2026-12-29
 
 ### Added

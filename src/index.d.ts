@@ -4,6 +4,28 @@ export type GuardStack = UiStack | CppStack;
 export type GuardKind = "ui" | "cpp" | "fullstack";
 export type GuardTool = "antigravity" | "cursor" | "claude" | "copilot";
 
+export type GuardLintLevel = "essential" | "recommended" | "strict";
+export type GuardCiMode = "github" | "none";
+export type GuardRuleEntry = "off" | "warn" | "error" | 0 | 1 | 2 | [string | number, ...unknown[]];
+
+export interface GuardLintConfig {
+  /** Rule strictness tier: `"essential"` (minimal), `"recommended"` (default), or `"strict"` (full banlist + comments + useEffect). */
+  level?: GuardLintLevel;
+  /** Per-rule severity or option overrides applied on top of the selected preset (e.g. `{ "ui-guardrails/no-product-use-effect": "warn" }`). */
+  rules?: Record<string, GuardRuleEntry>;
+  /** Extra ignore globs appended to default and `.gitignore` patterns. */
+  ignores?: string[];
+  /** Custom lint command run by `gai lint` / `gai check` instead of raw `vp lint`. */
+  cmd?: string;
+}
+
+export interface GuardAgentsConfig {
+  /** AI coding tool adapters to scaffold (defaults to detected tools, or `["antigravity"]`). */
+  tools?: GuardTool[];
+  /** Inject compact `AGENTS.md` block (enforcement matrix + CLI commands only). */
+  compact?: boolean;
+}
+
 export interface UiVerifyConfig {
   /** Command used by `scripts/verify.mjs --launch` (e.g. `"pnpm dev"`). */
   cmd?: string;
@@ -13,8 +35,14 @@ export interface UiVerifyConfig {
   screenshot?: boolean;
   /** Directory scanned for verification evidence artifacts (default: `".guardrails/evidence"`). */
   evidenceDir?: string;
+  /** Alias for `evidenceDir` (e.g. `"artifacts"`). */
+  evidence?: string;
   /** Custom verify doctor command overriding `node scripts/verify.mjs --doctor` (e.g. `"npm run verify -- --doctor"`). */
   doctorCmd?: string;
+  /** Alias for `doctorCmd` (e.g. `"npm run verify"`). */
+  run?: string;
+  /** Path to feature map or feature registry file (default: `"docs/feature-map.md"`). */
+  features?: string;
   /** Custom offline/Vitest-Browser/Playwright command run by `scripts/verify.mjs --screenshot` that writes PNGs into `.guardrails/evidence/`. */
   screenshotCmd?: string;
 }
@@ -52,9 +80,24 @@ export interface GuardIntegrityConfig {
   strictCi?: boolean;
 }
 
+export type GuardPresetEntry =
+  | GuardConfig
+  | false
+  | null
+  | undefined
+  | GuardPresetEntry[];
+
 export interface GuardBaseConfig {
+  /** Composable presets from `guard-ai/presets` or shared team objects. Falsy entries are skipped and later entries override earlier ones. */
+  extends?: GuardPresetEntry[];
   /** Explicit project kind overriding auto-detected JS/C++ capabilities. */
   kind?: GuardKind;
+  /** Grouped lint configuration (`level`, `rules`, `ignores`, `cmd`). */
+  lint?: GuardLintConfig;
+  /** Grouped AI agent adapter configuration (`tools`, `compact`). */
+  agents?: GuardAgentsConfig;
+  /** CI workflow scaffolding mode (`"github"` or `"none"`). */
+  ci?: GuardCiMode;
   /** AI coding tool adapters to scaffold (defaults to detected tools, or `["antigravity"]`). */
   tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */

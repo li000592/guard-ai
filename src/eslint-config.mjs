@@ -78,15 +78,18 @@ export function buildEslintConfigObject(
   strict = false,
   explanatoryComments = false,
   extraIgnores = [],
+  { level = undefined, ruleOverrides = undefined } = {},
 ) {
   const rules = {
     "no-implied-eval": "off",
     ...buildGuardrailsRules({
       stackKind: info.stack.kind,
       dirs: info.dirs,
+      level,
       strictReact,
       strict,
       explanatoryComments,
+      ruleOverrides,
     }),
   };
   const tsParser = resolveBundledTsParser();

@@ -1,7 +1,53 @@
 import path from "node:path";
 import * as p from "@clack/prompts";
-import { detect, detectMultiProduct } from "./detect.mjs";
-import { detectExistingTools, parseTools } from "./init.mjs";
+import { detect, detectGitRemoteHost, detectMultiProduct } from "./detect.mjs";
+import { buildPlan, detectExistingTools, parseTools } from "./init.mjs";
+
+export function describeDetections(root, info, detectedTools) {
+  const facts = [];
+  const stackLabel =
+    info.stack.kind === "electron"
+      ? "Electron"
+      : info.stack.kind === "tauri"
+        ? "Tauri v2"
+        : info.stack.kind === "drogon"
+          ? "Drogon C++"
+          : "Web UI";
+  const kindSuffix = info.capabilities.js && info.capabilities.cpp ? " (fullstack)" : "";
+  facts.push({
+    label: "Stack",
+    value: `${stackLabel}${kindSuffix}`,
+    source: info.capabilities.js ? "package.json" : "CMakeLists.txt",
+  });
+  if (info.stack.kind === "electron" && info.dirs) {
+    facts.push({
+      label: "Layout",
+      value: `main=${(info.dirs.main ?? []).join(",")} renderer=${(info.dirs.renderer ?? []).join(",")}`,
+      source: "folder / vite.config",
+    });
+  }
+  if (info.linter?.kind && info.linter.kind !== "none") {
+    facts.push({
+      label: "Linter",
+      value: info.linter.kind,
+      source: info.linter.file ?? "package.json",
+    });
+  }
+  const remoteHost = detectGitRemoteHost(root);
+  if (remoteHost) {
+    facts.push({
+      label: "CI / Git",
+      value: remoteHost === "github" ? "GitHub" : remoteHost,
+      source: "git remote",
+    });
+  }
+  facts.push({
+    label: "AI tools",
+    value: detectedTools.length ? detectedTools.join(", ") : "antigravity (default)",
+    source: detectedTools.length ? "repo folders" : "default",
+  });
+  return facts;
+}
 
 export function buildWizardDefaults(root, prefill = {}) {
   const info = detect(root, prefill.stack ?? null);
@@ -11,34 +57,34 @@ export function buildWizardDefaults(root, prefill = {}) {
     ? parseTools(prefill.tools)
     : (detectedTools.length ? detectedTools : ["antigravity"]);
   const isPureCpp = stack === "drogon" && !info.capabilities.js;
-  const strictReact = prefill.strictReact !== undefined ? Boolean(prefill.strictReact) : false;
+  const level =
+    prefill.level === "essential" || prefill.level === "recommended" || prefill.level === "strict"
+      ? prefill.level
+      : prefill.strictReact
+        ? "strict"
+        : "recommended";
+  const strictReact = prefill.strictReact !== undefined ? Boolean(prefill.strictReact) : level === "strict";
   const multiProduct =
     prefill.multiProduct !== undefined ? Boolean(prefill.multiProduct) : detectMultiProduct(root);
   const burnIn = prefill.burnIn !== undefined ? Boolean(prefill.burnIn) : true;
   const compactAgents = prefill.compactAgents;
   const force = Boolean(prefill.force);
-  return { info, stack, tools, isPureCpp, strictReact, multiProduct, burnIn, compactAgents, force };
+  const detections = describeDetections(root, info, detectedTools);
+  return { info, stack, tools, isPureCpp, level, strictReact, multiProduct, burnIn, compactAgents, force, detections };
 }
 
 export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill = {}) {
-  const defaultRoot = path.resolve(initialDir);
+  const root = path.resolve(initialDir);
   p.intro(`🛡️  gai v${version} · guard-ai`);
 
-  const dirAns = await p.text({
-    message: "Target directory (press Enter to use this folder)",
-    initialValue: defaultRoot,
-    placeholder: defaultRoot,
-  });
-  if (p.isCancel(dirAns)) {
-    p.cancel("Setup cancelled.");
-    return { cancelled: true };
-  }
-
-  const root = path.resolve((dirAns || defaultRoot).trim());
   const defaults = buildWizardDefaults(root, prefill);
+  const factLines = defaults.detections
+    .map((f) => `  ${f.label.padEnd(10)} ${f.value}  (${f.source})`)
+    .join("\n");
+  p.note(factLines, `Detected in ${root}`);
 
   const stack = await p.select({
-    message: "Select project stack",
+    message: "Project stack",
     initialValue: defaults.stack,
     options: [
       { value: "tauri", label: "Tauri v2 / Web UI", hint: defaults.info.stack.kind === "tauri" ? "detected" : undefined },
@@ -52,8 +98,41 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     return { cancelled: true };
   }
 
+  const isPureCpp = stack === "drogon" && !defaults.info.capabilities.js;
+  let level = defaults.level;
+  let strictReact = defaults.strictReact;
+  let multiProduct = prefill.multiProduct;
+
+  if (isPureCpp) {
+    const mp = await p.confirm({
+      message: "Enable Drogon multi-product hardware isolation rules?",
+      initialValue: defaults.multiProduct,
+    });
+    if (p.isCancel(mp)) {
+      p.cancel("Setup cancelled.");
+      return { cancelled: true };
+    }
+    multiProduct = mp;
+  } else {
+    const lvl = await p.select({
+      message: "Strictness level",
+      initialValue: defaults.level,
+      options: [
+        { value: "recommended", label: "Recommended", hint: "boundaries, no-empty, no-exec, no-eval (default)" },
+        { value: "essential", label: "Essential", hint: "minimal: eval, implied-eval, no bare suppressions" },
+        { value: "strict", label: "Strict", hint: "full banlist + comments + ban useEffect" },
+      ],
+    });
+    if (p.isCancel(lvl)) {
+      p.cancel("Setup cancelled.");
+      return { cancelled: true };
+    }
+    level = lvl;
+    strictReact = prefill.strictReact !== undefined ? Boolean(prefill.strictReact) : level === "strict";
+  }
+
   const toolsSelected = await p.multiselect({
-    message: "Select AI tool adapters to generate (space to toggle, enter to confirm)",
+    message: "Which AI tools do you use? (space to toggle, enter to confirm)",
     initialValues: defaults.tools,
     required: true,
     options: [
@@ -68,51 +147,25 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     return { cancelled: true };
   }
 
-  const isPureCpp = stack === "drogon" && !defaults.info.capabilities.js;
-  let strictReact = defaults.strictReact;
-  let multiProduct = prefill.multiProduct;
-  if (isPureCpp) {
-    const mp = await p.confirm({
-      message: "Enable Drogon multi-product hardware isolation rules? (--multi-product)",
-      initialValue: defaults.multiProduct,
-    });
-    if (p.isCancel(mp)) {
-      p.cancel("Setup cancelled.");
-      return { cancelled: true };
-    }
-    multiProduct = mp;
-  } else {
-    const sr = await p.confirm({
-      message: "Ban useEffect in UI product code? (--strict-react)",
-      initialValue: defaults.strictReact,
-    });
-    if (p.isCancel(sr)) {
-      p.cancel("Setup cancelled.");
-      return { cancelled: true };
-    }
-    strictReact = sr;
-  }
-
-  const burnIn = await p.confirm({
-    message: "Enable burn-in mode to log what guardrails do? (recommended)",
-    initialValue: defaults.burnIn,
-  });
-  if (p.isCancel(burnIn)) {
-    p.cancel("Setup cancelled.");
-    return { cancelled: true };
-  }
-
-  const summaryParts = [
+  const burnIn = defaults.burnIn;
+  const preview = buildPlan(root, {
     stack,
-    toolsSelected.join(", "),
-    isPureCpp ? `multi-product=${multiProduct}` : `strict-react=${strictReact}`,
-    `burn-in=${burnIn}`,
-  ];
-  if (defaults.compactAgents !== undefined) summaryParts.push(`compact=${defaults.compactAgents}`);
-  if (defaults.force) summaryParts.push("force=true");
+    tools: toolsSelected,
+    strictReact,
+    multiProduct,
+    compactAgents: defaults.compactAgents,
+    burnIn,
+    force: defaults.force,
+    ci: prefill.ci,
+    agent: prefill.agent,
+    verify: prefill.verify,
+    level,
+  });
+  const toCreate = preview.plans.filter((x) => x.action === "create").length;
+  const toEdit = preview.plans.filter((x) => x.action === "merge" || x.action === "overwrite").length;
 
   const ok = await p.confirm({
-    message: `Install into ${root} (${summaryParts.join(", ")})?`,
+    message: `Apply plan? Will create ${toCreate} file(s) and update ${toEdit} file(s) (burn-in telemetry ${burnIn ? "on" : "off"}).`,
     initialValue: true,
   });
   if (p.isCancel(ok) || !ok) {
@@ -124,6 +177,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     cancelled: false,
     root,
     stack,
+    level,
     tools: toolsSelected.join(","),
     strictReact,
     multiProduct,

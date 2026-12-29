@@ -16,6 +16,10 @@
       "types": "./src/oxlint.d.ts",
       "import": "./src/oxlint.mjs"
     },
+    "./presets": {
+      "types": "./src/presets.d.ts",
+      "import": "./src/presets.mjs"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

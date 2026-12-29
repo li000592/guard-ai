@@ -3,8 +3,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const CONFIG_FILES = [
+  "guard.config.ts",
   "guard.config.mjs",
   "guard.config.js",
+  "guardrails.config.ts",
   "guardrails.config.mjs",
   "guardrails.config.js",
 ];
@@ -17,17 +19,62 @@ export function findConfigFile(root) {
 }
 
 const VALID_KINDS = new Set(["ui", "cpp", "fullstack"]);
+const VALID_LEVELS = new Set(["essential", "recommended", "strict"]);
+const VALID_CI_MODES = new Set(["github", "none"]);
 
-function normalizeLoadedConfig(raw) {
+function dedupeStrings(items) {
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    const v = String(item).trim();
+    if (v && !seen.has(v)) {
+      seen.add(v);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+function flattenExtends(entries, out = []) {
+  if (!entries) return out;
+  const list = Array.isArray(entries) ? entries : [entries];
+  for (const entry of list) {
+    if (!entry) continue;
+    if (Array.isArray(entry)) {
+      flattenExtends(entry, out);
+    } else if (typeof entry === "object") {
+      if (entry.extends) flattenExtends(entry.extends, out);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function normalizeSingleLayer(raw) {
   if (!raw || typeof raw !== "object") return {};
   const cfg = {};
   if (typeof raw.kind === "string" && VALID_KINDS.has(raw.kind.toLowerCase())) {
     cfg.kind = raw.kind.toLowerCase();
   }
-  if (typeof raw.stack === "string") cfg.stack = raw.stack;
+  if (typeof raw.stack === "string" && raw.stack.trim()) cfg.stack = raw.stack.trim().toLowerCase();
+  if (typeof raw.ci === "string" && VALID_CI_MODES.has(raw.ci.toLowerCase())) {
+    cfg.ci = raw.ci.toLowerCase();
+  }
   if (Array.isArray(raw.tools)) cfg.tools = raw.tools.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
   else if (typeof raw.tools === "string") {
     cfg.tools = raw.tools.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+  }
+  if (raw.agents && typeof raw.agents === "object") {
+    const ag = {};
+    if (Array.isArray(raw.agents.tools)) {
+      ag.tools = raw.agents.tools.map((t) => String(t).trim().toLowerCase()).filter(Boolean);
+    } else if (typeof raw.agents.tools === "string") {
+      ag.tools = raw.agents.tools.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+    }
+    if (typeof raw.agents.compact === "boolean") ag.compact = raw.agents.compact;
+    if (Object.keys(ag).length) cfg.agents = ag;
+    if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
+    if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
   }
   if (typeof raw.burnIn === "boolean") cfg.burnIn = raw.burnIn;
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
@@ -39,9 +86,23 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.uiDir === "string" && raw.uiDir.trim()) cfg.uiDir = raw.uiDir.trim();
   if (typeof raw.cppDir === "string" && raw.cppDir.trim()) cfg.cppDir = raw.cppDir.trim();
   if (typeof raw.lintCmd === "string" && raw.lintCmd.trim()) cfg.lintCmd = raw.lintCmd.trim();
-  if (Array.isArray(raw.ignores)) cfg.ignores = raw.ignores.map((x) => String(x).trim()).filter(Boolean);
-  if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
-  if (raw.electronLayout && typeof raw.electronLayout === "object") cfg.electronLayout = raw.electronLayout;
+  if (Array.isArray(raw.ignores)) cfg.ignores = dedupeStrings(raw.ignores);
+  if (raw.lint && typeof raw.lint === "object") {
+    const lt = {};
+    if (typeof raw.lint.level === "string" && VALID_LEVELS.has(raw.lint.level.toLowerCase())) {
+      lt.level = raw.lint.level.toLowerCase();
+    }
+    if (raw.lint.rules && typeof raw.lint.rules === "object" && !Array.isArray(raw.lint.rules)) {
+      lt.rules = { ...raw.lint.rules };
+    }
+    if (Array.isArray(raw.lint.ignores)) lt.ignores = dedupeStrings(raw.lint.ignores);
+    if (typeof raw.lint.cmd === "string" && raw.lint.cmd.trim()) lt.cmd = raw.lint.cmd.trim();
+    if (Object.keys(lt).length) cfg.lint = lt;
+    if (lt.cmd && !cfg.lintCmd) cfg.lintCmd = lt.cmd;
+    if (lt.ignores) cfg.ignores = dedupeStrings([...(cfg.ignores ?? []), ...lt.ignores]);
+  }
+  if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = { ...raw.dirs };
+  if (raw.electronLayout && typeof raw.electronLayout === "object") cfg.electronLayout = { ...raw.electronLayout };
   if (raw.integrity && typeof raw.integrity === "object") {
     const ig = {};
     if (typeof raw.integrity.base === "string" && raw.integrity.base.trim()) ig.base = raw.integrity.base.trim();
@@ -53,15 +114,92 @@ function normalizeLoadedConfig(raw) {
     if (typeof raw.verify.cmd === "string") v.cmd = raw.verify.cmd;
     if (typeof raw.verify.url === "string") v.url = raw.verify.url;
     if (typeof raw.verify.screenshot === "boolean") v.screenshot = raw.verify.screenshot;
-    if (typeof raw.verify.evidenceDir === "string" && raw.verify.evidenceDir.trim()) v.evidenceDir = raw.verify.evidenceDir.trim();
-    if (typeof raw.verify.doctorCmd === "string" && raw.verify.doctorCmd.trim()) v.doctorCmd = raw.verify.doctorCmd.trim();
-    if (typeof raw.verify.screenshotCmd === "string" && raw.verify.screenshotCmd.trim()) v.screenshotCmd = raw.verify.screenshotCmd.trim();
+    if (typeof raw.verify.evidenceDir === "string" && raw.verify.evidenceDir.trim()) {
+      v.evidenceDir = raw.verify.evidenceDir.trim();
+    } else if (typeof raw.verify.evidence === "string" && raw.verify.evidence.trim()) {
+      v.evidenceDir = raw.verify.evidence.trim();
+    }
+    if (typeof raw.verify.doctorCmd === "string" && raw.verify.doctorCmd.trim()) {
+      v.doctorCmd = raw.verify.doctorCmd.trim();
+    } else if (typeof raw.verify.run === "string" && raw.verify.run.trim()) {
+      v.doctorCmd = raw.verify.run.trim();
+    }
+    if (typeof raw.verify.features === "string" && raw.verify.features.trim()) {
+      v.features = raw.verify.features.trim();
+    }
+    if (typeof raw.verify.screenshotCmd === "string" && raw.verify.screenshotCmd.trim()) {
+      v.screenshotCmd = raw.verify.screenshotCmd.trim();
+    }
     if (typeof raw.verify.buildDir === "string") v.buildDir = raw.verify.buildDir;
     if (typeof raw.verify.clangTidy === "boolean") v.clangTidy = raw.verify.clangTidy;
     if (typeof raw.verify.testCmd === "string") v.testCmd = raw.verify.testCmd;
     if (Object.keys(v).length) cfg.verify = v;
   }
   return cfg;
+}
+
+export function resolveComposedConfig(raw) {
+  if (!raw || typeof raw !== "object") return { config: {}, sources: {} };
+  const presets = flattenExtends(raw.extends);
+  const layers = [
+    ...presets.map((p, idx) => ({
+      label: typeof p.__preset === "string" && p.__preset ? `preset:${p.__preset}` : `extends[${idx}]`,
+      data: normalizeSingleLayer(p),
+    })),
+    { label: "config", data: normalizeSingleLayer(raw) },
+  ];
+
+  const merged = {};
+  const sources = {};
+  const seenPresetKinds = new Set();
+
+  for (const { label, data } of layers) {
+    if (label !== "config" && data.kind) seenPresetKinds.add(data.kind);
+    for (const [key, val] of Object.entries(data)) {
+      if (val === undefined) continue;
+      if (key === "ignores") {
+        merged.ignores = dedupeStrings([...(merged.ignores ?? []), ...val]);
+        sources.ignores = label;
+      } else if (key === "lint") {
+        merged.lint = {
+          ...(merged.lint ?? {}),
+          ...val,
+          ...(merged.lint?.rules || val.rules
+            ? { rules: { ...(merged.lint?.rules ?? {}), ...(val.rules ?? {}) } }
+            : {}),
+          ...(merged.lint?.ignores || val.ignores
+            ? { ignores: dedupeStrings([...(merged.lint?.ignores ?? []), ...(val.ignores ?? [])]) }
+            : {}),
+        };
+        sources.lint = label;
+      } else if (key === "verify" || key === "integrity" || key === "agents" || key === "dirs" || key === "electronLayout") {
+        merged[key] = { ...(merged[key] ?? {}), ...val };
+        sources[key] = label;
+      } else {
+        merged[key] = val;
+        sources[key] = label;
+      }
+    }
+  }
+
+  // If presets combine UI and C++ and root config did not explicitly specify `kind`, promote to `fullstack`.
+  if (sources.kind !== "config" && seenPresetKinds.has("ui") && seenPresetKinds.has("cpp")) {
+    merged.kind = "fullstack";
+    sources.kind = "extends:combined";
+  }
+
+  // Sync grouped lint.level <-> strict flag when strict was not explicitly set.
+  if (merged.lint?.level === "strict" && merged.strict === undefined) {
+    merged.strict = true;
+  } else if (merged.lint?.level === "essential" && merged.strict === undefined) {
+    merged.strict = false;
+  }
+
+  return { config: merged, sources };
+}
+
+function normalizeLoadedConfig(raw) {
+  return resolveComposedConfig(raw).config;
 }
 
 let loadSeq = 0;
@@ -114,8 +252,13 @@ function stripJsComments(text) {
 }
 
 const KNOWN_CONFIG_KEYS = new Set([
+  "extends",
+  "__preset",
   "kind",
   "stack",
+  "ci",
+  "lint",
+  "agents",
   "tools",
   "burnIn",
   "strictReact",
@@ -154,6 +297,7 @@ function findClosestKey(key) {
   let bestDist = Infinity;
   const lower = key.toLowerCase();
   for (const candidate of KNOWN_CONFIG_KEYS) {
+    if (candidate === "__preset") continue;
     const dist = levenshtein(lower, candidate.toLowerCase());
     if (dist < bestDist) {
       bestDist = dist;
@@ -180,14 +324,25 @@ export function collectUnknownKeyWarnings(raw) {
 
 export async function loadUserConfig(root) {
   const rel = findConfigFile(root);
-  if (!rel) return { file: null, config: {}, warnings: [] };
+  if (!rel) return { file: null, config: {}, sources: {}, warnings: [] };
   const abs = path.join(root, rel);
   const stat = fs.statSync(abs);
   loadSeq += 1;
   const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}&n=${loadSeq}`;
-  const mod = await import(url);
+  let mod;
+  try {
+    mod = await import(url);
+  } catch (err) {
+    if (rel.endsWith(".ts") && err?.code === "ERR_UNKNOWN_FILE_EXTENSION") {
+      throw new Error(
+        `Loading ${rel} requires Node.js >= 22.18 (native TypeScript execution) or rename it to guard.config.mjs.`,
+      );
+    }
+    throw err;
+  }
   const raw = mod.default ?? mod;
-  return { file: rel, config: normalizeLoadedConfig(raw), warnings: collectUnknownKeyWarnings(raw) };
+  const { config, sources } = resolveComposedConfig(raw);
+  return { file: rel, config, sources, warnings: collectUnknownKeyWarnings(raw) };
 }
 
 function parseQuotedString(token) {
@@ -355,6 +510,7 @@ export function renderConfigSource({
   strictReact,
   explanatoryComments,
   multiProduct,
+  level,
   uiDir,
   cppDir,
   dirs,
@@ -375,6 +531,7 @@ export function renderConfigSource({
   const toolsJson = JSON.stringify(tools);
   const resolvedUrl = verify?.url || devUrl || "http://127.0.0.1:5173";
   const commonExtras = [];
+  if (level === "essential" || level === "strict") commonExtras.push(`  lint: { level: ${JSON.stringify(level)} },`);
   if (Array.isArray(ignores) && ignores.length) commonExtras.push(`  ignores: ${JSON.stringify(ignores)},`);
   if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);
   if (compactAgents) commonExtras.push(`  compactAgents: true,`);
@@ -452,27 +609,144 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? el
 `;
 }
 
+function findExportObjectOpenBrace(text) {
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 1;
+      while (i + 1 < text.length && text[i + 1] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 1;
+      while (i + 1 < text.length) {
+        i += 1;
+        if (text[i] === "*" && text[i + 1] === "/") {
+          i += 1;
+          break;
+        }
+      }
+      continue;
+    }
+    if (ch === "e" && text.slice(i, i + 6) === "export" && (i === 0 || !/[A-Za-z0-9_$]/.test(text[i - 1]))) {
+      const slice = text.slice(i);
+      const m = slice.match(/^export\s+default\s+(?:defineConfig\s*\(\s*)?\{/);
+      if (m) return i + m[0].length - 1;
+    }
+  }
+  return -1;
+}
+
+function findTopLevelBooleanValueSpan(text, openBraceIdx, key) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openBraceIdx; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 1;
+      while (i + 1 < text.length && text[i + 1] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 1;
+      while (i + 1 < text.length) {
+        i += 1;
+        if (text[i] === "*" && text[i + 1] === "/") {
+          i += 1;
+          break;
+        }
+      }
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth <= 0) return null;
+      continue;
+    }
+    if (depth === 1) {
+      if (ch === "'" || ch === '"') {
+        let j = i + 1;
+        let rawKey = "";
+        while (j < text.length && text[j] !== ch) {
+          if (text[j] === "\\" && j + 1 < text.length) j += 1;
+          rawKey += text[j];
+          j += 1;
+        }
+        if (j < text.length && text[j] === ch && rawKey === key) {
+          const rest = text.slice(j + 1);
+          const m = rest.match(/^(\s*:\s*)(true|false)\b/);
+          if (m) return { start: j + 1 + m[1].length, end: j + 1 + m[1].length + m[2].length };
+        }
+        i = j;
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(ch) && (i === openBraceIdx + 1 || !/[A-Za-z0-9_$]/.test(text[i - 1]))) {
+        let j = i;
+        while (j < text.length && /[A-Za-z0-9_$]/.test(text[j])) j += 1;
+        const ident = text.slice(i, j);
+        if (ident === key) {
+          const rest = text.slice(j);
+          const m = rest.match(/^(\s*:\s*)(true|false)\b/);
+          if (m) return { start: j + m[1].length, end: j + m[1].length + m[2].length };
+        }
+        i = j - 1;
+        continue;
+      }
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    }
+  }
+  return null;
+}
+
 export function patchConfigBooleans(text, updates) {
   let next = text;
   const changed = [];
   for (const [key, value] of Object.entries(updates)) {
     if (typeof value !== "boolean") continue;
-    const keyRe = new RegExp(`(["']?${key}["']?\\s*:\\s*)(?:true|false)\\b`);
-    if (keyRe.test(next)) {
-      const updated = next.replace(keyRe, `$1${value}`);
-      if (updated !== next) {
-        next = updated;
+    const openBrace = findExportObjectOpenBrace(next);
+    if (openBrace < 0) {
+      return { ok: false, text, changed: [], failedKey: key };
+    }
+    const span = findTopLevelBooleanValueSpan(next, openBrace, key);
+    if (span) {
+      const currentVal = next.slice(span.start, span.end);
+      if (currentVal !== String(value)) {
+        next = next.slice(0, span.start) + String(value) + next.slice(span.end);
         changed.push(key);
       }
       continue;
     }
-    const exportRe = /(export\s+default\s+(?:defineConfig\s*\(\s*)?\{)/;
-    if (exportRe.test(next)) {
-      next = next.replace(exportRe, `$1\n  ${key}: ${value},`);
-      changed.push(key);
-      continue;
-    }
-    return { ok: false, text, changed: [], failedKey: key };
+    next = next.slice(0, openBrace + 1) + `\n  ${key}: ${value},` + next.slice(openBrace + 1);
+    changed.push(key);
   }
   return { ok: true, text: next, changed };
 }

@@ -574,6 +574,7 @@ export function buildPlan(root, options = {}) {
     strictReact,
     explanatoryComments,
     multiProduct,
+    level: options.level ?? cfg.lint?.level,
     uiDir: info.uiDir,
     cppDir: info.cppDir,
     dirs: caps.cpp
@@ -634,26 +635,35 @@ export function buildPlan(root, options = {}) {
     }
   }
 
-  const agentsBlock = compactAgents
-    ? renderCompactAgents(info, strictReact, multiProduct, caps)
-    : renderAgents(info, strictReact, multiProduct, caps);
-  planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
-  planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
+  if (options.agent === false) {
+    plans.push({
+      rel: "AGENTS.md",
+      action: "skip-existing",
+      kind: "agent",
+      note: "skipped via --no-agent",
+    });
+  } else {
+    const agentsBlock = compactAgents
+      ? renderCompactAgents(info, strictReact, multiProduct, caps)
+      : renderAgents(info, strictReact, multiProduct, caps);
+    planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
+    planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
-  if (tools.includes("antigravity")) {
-    for (const skill of SKILLS) planWrite(plans, root, ".agents/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
-  }
-  if (tools.includes("cursor")) {
-    planWrite(plans, root, ".cursor/rules/ui-guardrails.mdc", cursorRule(info.packageManager), manifest, force);
-    for (const skill of SKILLS) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
-  }
-  if (tools.includes("claude")) {
-    planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force);
-    for (const skill of SKILLS) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
-  }
-  if (tools.includes("copilot")) {
-    planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(), manifest, force);
-    for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
+    if (tools.includes("antigravity")) {
+      for (const skill of SKILLS) planWrite(plans, root, ".agents/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+    }
+    if (tools.includes("cursor")) {
+      planWrite(plans, root, ".cursor/rules/ui-guardrails.mdc", cursorRule(info.packageManager), manifest, force);
+      for (const skill of SKILLS) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+    }
+    if (tools.includes("claude")) {
+      planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force);
+      for (const skill of SKILLS) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
+    }
+    if (tools.includes("copilot")) {
+      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(), manifest, force);
+      for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
+    }
   }
 
   const featureMapTemplate =
@@ -667,7 +677,7 @@ export function buildPlan(root, options = {}) {
     planWrite(plans, root, ".clang-tidy", template("templates/clang-tidy.yaml"), manifest, force);
     planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
     planWrite(plans, root, ".editorconfig", template("templates/editorconfig"), manifest, force);
-    if (!caps.js) {
+    if (!caps.js && options.verify !== false) {
       planWrite(plans, root, "docs/feature-map.md", template(featureMapTemplate), manifest, force);
     }
   }
@@ -687,7 +697,14 @@ export function buildPlan(root, options = {}) {
       planWrite(plans, root, eslintRel, eslintSource, manifest, force);
     }
     planEslintIntegration(plans, root, info);
-    if (cfg.verify?.doctorCmd) {
+    if (options.verify === false) {
+      plans.push({
+        rel: "scripts/verify.mjs",
+        action: "skip-existing",
+        kind: "verify",
+        note: "skipped via --no-verify",
+      });
+    } else if (cfg.verify?.doctorCmd) {
       plans.push({
         rel: "scripts/verify.mjs",
         action: "skip-existing",
@@ -708,12 +725,12 @@ export function buildPlan(root, options = {}) {
         const content = readText(path.join(workflowsDir, name));
         return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
       });
-    if (options.ci === false) {
+    if (options.ci === false || cfg.ci === "none") {
       plans.push({
         rel: ".github/workflows/ui-guardrails.yml",
         action: "skip-existing",
         kind: "ci",
-        note: "skipped via --no-ci",
+        note: options.ci === false ? "skipped via --no-ci" : 'skipped via config (ci: "none")',
       });
     } else if (gitRoot && path.resolve(root) !== path.resolve(gitRoot)) {
       const relSub = path.relative(gitRoot, path.resolve(root)).split(path.sep).join("/");

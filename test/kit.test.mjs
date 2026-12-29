@@ -681,9 +681,9 @@ test("doctor and check flag placeholder feature-map, reject fake evidence, and p
   assert.ok(firstDoc.text.includes("none recorded yet"), firstDoc.text);
 
   const firstCheck = await runCheck(dir);
-  assert.equal(firstCheck.exitCode, 1, firstCheck.text);
-  assert.ok(firstCheck.text.includes("FAIL  docs/feature-map.md"), firstCheck.text);
-  assert.ok(firstCheck.text.includes("FAIL  verification evidence"), firstCheck.text);
+  assert.equal(firstCheck.exitCode, 0, firstCheck.text);
+  assert.ok(firstCheck.text.includes("TODO  docs/feature-map.md"), firstCheck.text);
+  assert.ok(firstCheck.text.includes("TODO  verification evidence"), firstCheck.text);
 
   fs.writeFileSync(path.join(dir, "docs", "feature-map.md"), "# Feature Map\n\n## Home\nReal populated map.\n");
   fs.mkdirSync(path.join(dir, ".guardrails", "evidence"), { recursive: true });
@@ -1122,7 +1122,7 @@ test("generated CI uses repo-local gai and fails without it even if another gai 
     env,
   });
   const out = present.stdout + present.stderr;
-  assert.equal(present.status, 1, out);
+  assert.equal(present.status, 0, out);
   assert.ok(out.includes("gai v"), out);
   assert.ok(!out.includes("fake-global-gai"), out);
 });

@@ -20,6 +20,9 @@ export function parseArgs(argv) {
       compactAgents: undefined,
       burnIn: undefined,
       ci: undefined,
+      agent: undefined,
+      verify: undefined,
+      level: null,
       force: false,
       tools: null,
       stack: null,
@@ -45,6 +48,9 @@ export function parseArgs(argv) {
     compactAgents: undefined,
     burnIn: undefined,
     ci: undefined,
+    agent: undefined,
+    verify: undefined,
+    level: null,
     force: false,
     tools: null,
     stack: null,
@@ -69,7 +75,11 @@ export function parseArgs(argv) {
     else if (a === "--no-burn-in") opts.burnIn = false;
     else if (a === "--no-ci") opts.ci = false;
     else if (a === "--ci") opts.ci = true;
+    else if (a === "--no-agent") opts.agent = false;
+    else if (a === "--no-verify") opts.verify = false;
     else if (a === "--force") opts.force = true;
+    else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
+    else if (a.startsWith("--level=")) opts.level = a.slice("--level=".length);
     else if (a === "--tools" && i + 1 < args.length) opts.tools = args[++i];
     else if (a.startsWith("--tools=")) opts.tools = a.slice("--tools=".length);
     else if (a === "--stack" && i + 1 < args.length) opts.stack = args[++i];

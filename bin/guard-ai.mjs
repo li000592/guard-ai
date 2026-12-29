@@ -31,6 +31,7 @@ const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 Usage:
   gai                                    Open setup wizard in a TTY, print help otherwise
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
+  gai upgrade [dir] [--yes|--dry-run]    Refresh managed guard-ai templates safely (preserves edited files)
   gai check [dir] [--base <ref>]         All-in-one check (lint + integrity + doc refs + verify --doctor)
   gai lint [dir]                         Run guardrail lint (vp lint / eslint / ratchet baseline)
   gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
@@ -41,17 +42,20 @@ Usage:
   gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
   gai report [dir]                       Summarize burn-in telemetry from .guardrails/log.jsonl
 
-Options (init):
+Options (init / upgrade):
   -y, --yes                     Skip wizard (required in non-interactive shells to write files)
   --dry-run                     Print planned changes without writing files
   --stack <tauri|web|electron|drogon>  Override auto-detected stack
-  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: all)
+  --level <essential|recommended|strict>  Rule strictness tier (default: recommended)
+  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: detected)
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
   --multi-product               Inject Drogon multi-product hardware isolation rules
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
   --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
+  --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
+  --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
   --force                       Overwrite user-edited managed files
 
 Options (check / integrity):
@@ -77,20 +81,28 @@ async function main() {
   const startMs = Date.now();
   const isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
-  if (opts.cmd === "init") {
-    const mode = resolveInitMode(opts, isInteractive);
+  if (opts.cmd === "init" || opts.cmd === "upgrade") {
+    const isUpgrade = opts.cmd === "upgrade";
+    const mode = isUpgrade
+      ? opts.dryRun
+        ? "dry-run"
+        : opts.yes || isInteractive
+          ? "write"
+          : "refuse-non-tty"
+      : resolveInitMode(opts, isInteractive);
     if (mode === "help") {
       console.log(USAGE);
       return;
     }
     if (mode === "refuse-non-tty") {
       console.error(
-        "error: refusing to write files in a non-interactive shell without --yes. Re-run with `gai init --yes` (or `--dry-run` to preview).",
+        `error: refusing to write files in a non-interactive shell without --yes. Re-run with \`gai ${opts.cmd} --yes\` (or \`--dry-run\` to preview).`,
       );
       process.exit(1);
     }
 
     let stack = opts.stack;
+    let level = opts.level;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
     let multiProduct = opts.multiProduct;
@@ -100,11 +112,15 @@ async function main() {
     if (mode === "wizard") {
       const wiz = await runInitWizard(opts.dir, VERSION, {
         stack,
+        level,
         tools: toolsRaw,
         strictReact,
         multiProduct,
         compactAgents,
         burnIn,
+        ci: opts.ci,
+        agent: opts.agent,
+        verify: opts.verify,
         force,
       });
       if (wiz.cancelled) {
@@ -113,6 +129,7 @@ async function main() {
       }
       root = wiz.root;
       stack = wiz.stack;
+      level = wiz.level;
       toolsRaw = wiz.tools;
       strictReact = wiz.strictReact;
       multiProduct = wiz.multiProduct;
@@ -128,6 +145,9 @@ async function main() {
       compactAgents,
       burnIn,
       ci: opts.ci,
+      agent: opts.agent,
+      verify: opts.verify,
+      level,
       force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,
       stack,
@@ -138,7 +158,7 @@ async function main() {
     if (!opts.dryRun) {
       appendAutoLog(
         root,
-        { cmd: "init", exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
+        { cmd: opts.cmd, exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
         plan.burnIn,
       );
     }

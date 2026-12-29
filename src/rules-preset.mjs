@@ -105,11 +105,15 @@ export function buildEffectiveIgnores(root, extraIgnores = []) {
   return out;
 }
 
-export const DEFAULT_RULES = {
-  "no-empty": ["error", { allowEmptyCatch: false }],
+export const ESSENTIAL_RULES = {
   "no-eval": "error",
   "ui-guardrails/no-implied-eval": "error",
   "ui-guardrails/no-suppression-comments": "error",
+};
+
+export const DEFAULT_RULES = {
+  ...ESSENTIAL_RULES,
+  "no-empty": ["error", { allowEmptyCatch: false }],
   "ui-guardrails/ui-layer-boundary": "error",
   "ui-guardrails/no-danger": "error",
   "ui-guardrails/no-sync-ipc-and-exec": "error",
@@ -141,27 +145,46 @@ export function normalizeLayout(dirs = {}) {
 export function buildGuardrailsRules({
   stackKind = "web",
   dirs = {},
+  level = undefined,
   strictReact = false,
   strict = false,
   explanatoryComments = false,
   allowUseEffect = [],
+  ruleOverrides = undefined,
 } = {}) {
   const layout = normalizeLayout(dirs);
-  const rules = {
-    ...DEFAULT_RULES,
-    ...(strict ? STRICT_BANLIST_RULES : {}),
-  };
-  if (stackKind === "electron") {
+  const effectiveLevel =
+    level === "essential" || level === "recommended" || level === "strict"
+      ? level
+      : strict
+        ? "strict"
+        : "recommended";
+  const effectiveStrict = effectiveLevel === "strict" || Boolean(strict);
+
+  const rules =
+    effectiveLevel === "essential"
+      ? { ...ESSENTIAL_RULES }
+      : {
+          ...DEFAULT_RULES,
+          ...(effectiveStrict ? STRICT_BANLIST_RULES : {}),
+        };
+
+  if (effectiveLevel !== "essential" && stackKind === "electron") {
     rules["ui-guardrails/electron-boundary"] = ["error", layout];
   }
-  if (commentsRuleEnabled(strictReact, strict, explanatoryComments)) {
+  if (commentsRuleEnabled(strictReact, effectiveStrict, explanatoryComments)) {
     rules["ui-guardrails/no-explanatory-comments"] = "error";
   }
-  if (strictReact || strict) {
+  if (strictReact || effectiveStrict) {
     rules["ui-guardrails/no-product-use-effect"] = [
       "error",
       { ...layout, allow: Array.isArray(allowUseEffect) ? allowUseEffect : [] },
     ];
+  }
+  if (ruleOverrides && typeof ruleOverrides === "object") {
+    for (const [ruleId, spec] of Object.entries(ruleOverrides)) {
+      if (spec !== undefined) rules[ruleId] = spec;
+    }
   }
   return rules;
 }

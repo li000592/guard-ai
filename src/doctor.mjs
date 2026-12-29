@@ -269,7 +269,23 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
     }
   }
 
+  const changedUiFiles =
+    cfg?.verify?.screenshot !== false
+      ? findChangedUiFiles(root, { base: effectiveBase, env: options?.env })
+      : [];
+
   if (!hasAny) {
+    if (changedUiFiles.length > 0) {
+      const latestUi = changedUiFiles.reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a));
+      return {
+        status: "missing-image",
+        hasAny: false,
+        changedUiFiles,
+        latestUi,
+        evidenceDir: evRel,
+        detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`node scripts/verify.mjs --screenshot\` or Playwright`,
+      };
+    }
     return {
       status: "missing",
       hasAny: false,
@@ -280,7 +296,6 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
   }
 
   if (cfg?.verify?.screenshot !== false) {
-    const changedUiFiles = findChangedUiFiles(root, { base: effectiveBase, env: options?.env });
     if (changedUiFiles.length > 0) {
       const latestUi = changedUiFiles.reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a));
       if (!latestImage) {
@@ -921,9 +936,11 @@ export async function runLint(root, options = {}) {
     const requiredRules = buildGuardrailsRules({
       stackKind: info.stack.kind,
       dirs: info.dirs,
+      level: cfg.lint?.level,
       strictReact,
       strict: useStrict,
       explanatoryComments,
+      ruleOverrides: cfg.lint?.rules,
     });
     oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
   }
@@ -1043,6 +1060,7 @@ export async function runLint(root, options = {}) {
       useStrict,
       explanatoryComments,
       cfg.ignores,
+      { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1113,9 +1131,11 @@ export async function runBaseline(root, { strict = undefined, json = false, user
     const requiredRules = buildGuardrailsRules({
       stackKind: info.stack.kind,
       dirs: info.dirs,
+      level: cfg.lint?.level,
       strictReact,
       strict: useStrict,
       explanatoryComments,
+      ruleOverrides: cfg.lint?.rules,
     });
     const oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
     if (oxGate.used) {
@@ -1142,6 +1162,7 @@ export async function runBaseline(root, { strict = undefined, json = false, user
     useStrict,
     explanatoryComments,
     cfg.ignores,
+    { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules },
   );
   const eslint = new ESLint({
     cwd: root,
@@ -1221,8 +1242,7 @@ export async function runCheck(root, options = {}) {
   if (caps.js) {
     if (!cfg?.verify?.doctorCmd) {
       if (isFeatureMapPlaceholder(root)) {
-        parts.push("FAIL  docs/feature-map.md — template placeholders remain (populate via create-verification-skill)");
-        code = 1;
+        parts.push("TODO  docs/feature-map.md — template placeholders remain (next: populate via create-verification-skill)");
       } else {
         parts.push("PASS  docs/feature-map.md — populated");
       }
@@ -1231,6 +1251,9 @@ export async function runCheck(root, options = {}) {
     const ev = inspectEvidence(root, cfg, { base: effectiveBase, env: options?.env });
     if (ev.status === "ok" || ev.status === "fresh") {
       parts.push(`PASS  verification evidence — ${ev.detail}`);
+    } else if (ev.status === "missing") {
+      const nextCmd = cfg?.verify?.doctorCmd ? cfg.verify.doctorCmd : "node scripts/verify.mjs --screenshot";
+      parts.push(`TODO  verification evidence — ${ev.detail} (next: run ${nextCmd})`);
     } else {
       parts.push(`FAIL  verification evidence — ${ev.detail}`);
       rules.push({
