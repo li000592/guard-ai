@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-29
+
 ### Fixed
 
 - Stopped copying unused `.guardrails/eslint-plugin-ui-guardrails.mjs` during `gai init` (Bug 14) and excluded `.guardrails/**` from `gai integrity` untracked file scanning, fixing the `0.5.0` self-fail regression on fresh installs.
