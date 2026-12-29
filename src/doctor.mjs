@@ -537,7 +537,7 @@ function checkEntryAndTauriPaths(root, pkg, add) {
   }
 }
 
-export function runDoctor(root, userConfig = undefined) {
+export function runDoctor(root, userConfig = undefined, configWarnings = []) {
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const cfgFile = findConfigFile(root);
   const cfg = userConfig !== undefined ? (userConfig ?? {}) : (readConfigSync(root).config ?? {});
@@ -547,6 +547,10 @@ export function runDoctor(root, userConfig = undefined) {
 
   if (cfgFile) add("PASS", "config", cfgFile);
   else add("WARN", "config", "guard.config.mjs not found (using manifest/defaults)");
+
+  for (const w of configWarnings) {
+    add("WARN", "config key", w);
+  }
 
   if (manifest) {
     if (!manifest.cliVersion) {
@@ -1023,7 +1027,7 @@ export async function runLint(root, options = {}) {
   return { text: parts.join("\n"), exitCode: code, rules };
 }
 
-export async function runBaseline(root, { strict = true, json = false, userConfig = undefined } = {}) {
+export async function runBaseline(root, { strict = undefined, json = false, userConfig = undefined } = {}) {
   const cfg =
     userConfig !== undefined
       ? (userConfig ?? {})
@@ -1032,6 +1036,7 @@ export async function runBaseline(root, { strict = true, json = false, userConfi
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
+  const useStrict = strict !== undefined ? Boolean(strict) : Boolean(cfg.strict);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
 
   const runner = findOxlintRunner(root);
@@ -1040,12 +1045,12 @@ export async function runBaseline(root, { strict = true, json = false, userConfi
       stackKind: info.stack.kind,
       dirs: info.dirs,
       strictReact,
-      strict,
+      strict: useStrict,
       explanatoryComments,
     });
     const oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
     if (oxGate.used) {
-      const baseline = { ...buildBaselineMapFromDiagnostics(oxGate.diagnostics), strict: Boolean(strict) };
+      const baseline = { ...buildBaselineMapFromDiagnostics(oxGate.diagnostics), strict: useStrict };
       saveBaseline(root, baseline);
       if (json) {
         return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
@@ -1065,7 +1070,7 @@ export async function runBaseline(root, { strict = true, json = false, userConfi
     info,
     strictReact,
     undefined,
-    strict,
+    useStrict,
     explanatoryComments,
     cfg.ignores,
   );
@@ -1075,7 +1080,7 @@ export async function runBaseline(root, { strict = true, json = false, userConfi
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
   const results = filterUnknownRuleDisableResults(await eslint.lintFiles(["."]));
-  const baseline = { ...buildBaselineMap(root, results), strict: Boolean(strict) };
+  const baseline = { ...buildBaselineMap(root, results), strict: useStrict };
   saveBaseline(root, baseline);
 
   if (json) {

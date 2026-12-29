@@ -431,7 +431,7 @@ const LEGACY_GUARDRAILS_LINT_SCRIPTS = new Set([
   "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
 ]);
 
-function planPackageScripts(plans, root, pm) {
+function planPackageScripts(plans, root, pm, doctorCmd = null) {
   const rel = "package.json";
   const abs = path.join(root, rel);
   if (!exists(abs)) {
@@ -443,7 +443,7 @@ function planPackageScripts(plans, root, pm) {
   const scripts = { ...(pkg.scripts ?? {}) };
   const rp = runPrefix(pm);
   const wanted = {
-    "verify:doctor": "node scripts/verify.mjs --doctor",
+    "verify:doctor": doctorCmd || "node scripts/verify.mjs --doctor",
     "guardrails:lint": "gai lint",
     "guardrails:check": "gai check",
   };
@@ -616,7 +616,6 @@ export function buildPlan(root, options = {}) {
     }
   }
   if (caps.js) {
-    planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
     const eslintRel = "eslint.config.guardrails.mjs";
     const eslintAbs = path.join(root, eslintRel);
     const eslintSource = eslintConfigSource(info, strictReact, strict, explanatoryComments, cfg.ignores);
@@ -685,7 +684,7 @@ export function buildPlan(root, options = {}) {
     } else {
       planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
     }
-    planPackageScripts(plans, root, info.packageManager);
+    planPackageScripts(plans, root, info.packageManager, cfg.verify?.doctorCmd);
   }
 
   const gitignore = path.join(root, ".gitignore");

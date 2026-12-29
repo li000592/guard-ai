@@ -145,7 +145,7 @@ async function main() {
   } else if (opts.cmd === "baseline") {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const res = await runBaseline(root, { strict: true, json: opts.json, userConfig });
+    const res = await runBaseline(root, { json: opts.json, userConfig });
     console.log(opts.json ? res.text : formatStatusOutput(res.text, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "lint") {
@@ -200,8 +200,8 @@ async function main() {
     process.exit(res.exitCode);
   } else if (opts.cmd === "doctor") {
     console.log(BANNER);
-    const { config: userConfig } = await loadUserConfig(root);
-    const res = runDoctor(root, userConfig);
+    const { config: userConfig, warnings } = await loadUserConfig(root);
+    const res = runDoctor(root, userConfig, warnings);
     console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,

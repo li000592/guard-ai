@@ -500,6 +500,7 @@ export function runIntegrity(root, options = {}) {
   for (const rel of (ls.stdout ?? "").split("\0")) {
     if (!rel) continue;
     const normRel = rel.split(path.sep).join("/");
+    if (normRel === ".guardrails" || normRel.startsWith(".guardrails/")) continue;
     if (diffFiles.has(normRel)) continue;
     if (!isTestFile(normRel) && !isCoverageFile(normRel) && !isCppPath(normRel) && isDocOrConfigIgnored(normRel)) {
       continue;
@@ -512,6 +513,26 @@ export function runIntegrity(root, options = {}) {
 
   const combinedDiff = [diff.stdout ?? "", ...untrackedChunks].filter(Boolean).join("\n");
   const findings = analyzeDiffIntegrity(combinedDiff);
+
+  const inCi =
+    env.CI === "true" ||
+    env.CI === "1" ||
+    env.GITHUB_ACTIONS === "true" ||
+    env.GITLAB_CI === "true" ||
+    env.BUILDKITE === "true" ||
+    env.TF_BUILD === "True" ||
+    Boolean(env.bamboo_buildNumber) ||
+    Boolean(env.BITBUCKET_BUILD_NUMBER) ||
+    Boolean(env.JENKINS_URL);
+  if (!baseRef && inCi) {
+    findings.push({
+      severity: "WARN",
+      kind: "ci-base-missing",
+      file: ".git",
+      message:
+        "CI environment detected with no base commit — only uncommitted changes were checked. Pass `--base origin/<branch>` to catch committed test tampering.",
+    });
+  }
 
   for (const rel of [...touchedCpp].sort()) {
     const abs = path.join(root, rel);

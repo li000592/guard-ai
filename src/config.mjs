@@ -106,15 +106,80 @@ function stripJsComments(text) {
   return out;
 }
 
+const KNOWN_CONFIG_KEYS = new Set([
+  "kind",
+  "stack",
+  "tools",
+  "burnIn",
+  "strictReact",
+  "strict",
+  "explanatoryComments",
+  "multiProduct",
+  "compactAgents",
+  "uiDir",
+  "cppDir",
+  "lintCmd",
+  "ignores",
+  "dirs",
+  "electronLayout",
+  "verify",
+  "openwrt",
+]);
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function findClosestKey(key) {
+  let best = null;
+  let bestDist = Infinity;
+  const lower = key.toLowerCase();
+  for (const candidate of KNOWN_CONFIG_KEYS) {
+    const dist = levenshtein(lower, candidate.toLowerCase());
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = candidate;
+    }
+  }
+  return best && bestDist <= 3 ? best : null;
+}
+
+export function collectUnknownKeyWarnings(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const warnings = [];
+  for (const key of Object.keys(raw)) {
+    if (KNOWN_CONFIG_KEYS.has(key)) continue;
+    const suggestion = findClosestKey(key);
+    warnings.push(
+      suggestion
+        ? `unknown config key '${key}' (did you mean '${suggestion}'?)`
+        : `unknown config key '${key}'`,
+    );
+  }
+  return warnings;
+}
+
 export async function loadUserConfig(root) {
   const rel = findConfigFile(root);
-  if (!rel) return { file: null, config: {} };
+  if (!rel) return { file: null, config: {}, warnings: [] };
   const abs = path.join(root, rel);
   const stat = fs.statSync(abs);
   loadSeq += 1;
   const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}&n=${loadSeq}`;
   const mod = await import(url);
-  return { file: rel, config: normalizeLoadedConfig(mod.default ?? mod) };
+  const raw = mod.default ?? mod;
+  return { file: rel, config: normalizeLoadedConfig(raw), warnings: collectUnknownKeyWarnings(raw) };
 }
 
 function parseQuotedString(token) {

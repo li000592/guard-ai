@@ -8,6 +8,14 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopped copying unused `.guardrails/eslint-plugin-ui-guardrails.mjs` during `gai init` (Bug 14) and excluded `.guardrails/**` from `gai integrity` untracked file scanning, fixing the `0.5.0` self-fail regression on fresh installs.
+- `gai integrity` now emits a non-failing `WARN` when a CI environment (e.g. `CI=true`, Bamboo, Jenkins, Bitbucket, GitLab, Buildkite, Azure) is detected with no base commit, prompting `--base origin/<branch>`.
+- `gai init` now sets `package.json` `verify:doctor` to `verify.doctorCmd` when configured instead of pointing to a skipped `scripts/verify.mjs` (Bug 11).
+- `loadUserConfig()` and `gai doctor` now warn on unknown top-level `guard.config.mjs` keys with closest-match suggestions (e.g. `stirct` → `strict`) (Bug 8).
+- `gai baseline` now respects the repo's configured `strict` setting instead of hardcoding `strict: true` (Bug 15).
+
 ## [0.5.0] - 2026-12-29
 
 ### Added
