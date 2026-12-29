@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-29
+
 ### Added
 
 - `integrity.base` and `integrity.strictCi` in `guard.config.mjs`: configure a default base branch for `gai integrity`/`gai check`, and optionally fail (instead of warn) when CI has no detectable base commit.
