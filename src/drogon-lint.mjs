@@ -919,7 +919,10 @@ export function lintCppFile(rel, source, options = {}) {
 }
 
 function resolveLintOptions(root, options = {}) {
-  const cfg = readConfigSync(root).config ?? {};
+  const cfg =
+    options.userConfig !== undefined
+      ? (options.userConfig ?? {})
+      : (readConfigSync(root).config ?? {});
   const dirs = options.dirs ?? cfg.dirs;
   const multiProduct =
     options.multiProduct !== undefined

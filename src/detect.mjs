@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { loadGitignoreDirNames } from "./rules-preset.mjs";
 
 export function exists(p) {
@@ -391,17 +392,132 @@ export function detectStack(root, pkg, overrideStack = null) {
   };
 }
 
-export function detect(root, overrideStack = null) {
-  const pkg = readJson(path.join(root, "package.json")) ?? {};
+export function findGitRoot(root) {
+  const res = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const top = (res.stdout ?? "").trim();
+  return top ? path.resolve(top) : null;
+}
+
+export function detectGitRemoteHost(root) {
+  const res = spawnSync("git", ["config", "--get", "remote.origin.url"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const url = (res.stdout ?? "").trim().toLowerCase();
+  if (!url) return null;
+  if (url.includes("github.com")) return "github";
+  if (url.includes("bitbucket")) return "bitbucket";
+  if (url.includes("gitlab")) return "gitlab";
+  return "other";
+}
+
+export function detectExistingTools(root) {
+  const start = path.resolve(root);
+  const gitRoot = findGitRoot(start);
+  const found = [];
+  const add = (tool) => {
+    if (!found.includes(tool)) found.push(tool);
+  };
+  let cur = start;
+  while (true) {
+    if (exists(path.join(cur, ".agents"))) add("antigravity");
+    if (exists(path.join(cur, ".cursor"))) add("cursor");
+    if (exists(path.join(cur, ".claude")) || exists(path.join(cur, "CLAUDE.md"))) add("claude");
+    if (
+      exists(path.join(cur, ".github", "prompts")) ||
+      exists(path.join(cur, ".github", "copilot-instructions.md")) ||
+      exists(path.join(cur, ".github", "instructions"))
+    ) {
+      add("copilot");
+    }
+    if (!gitRoot || cur === gitRoot) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return found;
+}
+
+export function findNestedPackageJson(root, maxDepth = 3) {
+  const { exactPaths, anyNames } = loadGitignoreDirNames(root);
+  const queue = [{ dir: root, depth: 0 }];
+  while (queue.length) {
+    const { dir, depth } = queue.shift();
+    if (depth >= maxDepth) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.name.startsWith(".") || isSkippedScanDir(ent.name)) continue;
+      const child = path.join(dir, ent.name);
+      const rel = path.relative(root, child).split(path.sep).join("/");
+      if (anyNames.has(ent.name) || exactPaths.has(rel)) continue;
+      if (exists(path.join(child, "package.json"))) return rel;
+      queue.push({ dir: child, depth: depth + 1 });
+    }
+  }
+  return null;
+}
+
+function normalizeRelSubdir(value) {
+  if (typeof value !== "string") return null;
+  const norm = value.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  return norm || null;
+}
+
+export function detect(root, overrideStack = null, configDirs = {}) {
+  const explicitUiDir = normalizeRelSubdir(configDirs?.uiDir);
+  const explicitCppDir = normalizeRelSubdir(configDirs?.cppDir);
+  const rootPkgExists = exists(path.join(root, "package.json"));
+  const nestedUiDir = !explicitUiDir && !rootPkgExists ? findNestedPackageJson(root, 3) : null;
+  const uiDir = explicitUiDir ?? nestedUiDir ?? ".";
+  const uiRoot = uiDir === "." ? root : path.join(root, uiDir);
+  const pkg = readJson(path.join(uiRoot, "package.json")) ?? readJson(path.join(root, "package.json")) ?? {};
   const stack = detectStack(root, pkg, overrideStack);
+  const cppRoot = explicitCppDir ? path.join(root, explicitCppDir) : root;
+  const hasCpp = Boolean(
+    stack.drogon ||
+      stack.kind === "drogon" ||
+      hasCppSources(cppRoot) ||
+      (explicitCppDir && hasDrogonManifest(cppRoot)),
+  );
+  const hasJs =
+    stack.kind !== "drogon" ||
+    Boolean(explicitUiDir || nestedUiDir) ||
+    Boolean(stack.react || stack.vite || stack.typescript) ||
+    hasJsSources(uiRoot) ||
+    hasJsSources(root) ||
+    exists(path.join(root, "eslint.config.guardrails.mjs"));
+  const uiDirs = detectUiDirs(uiRoot, stack.kind, pkg);
+  if (uiDir !== ".") {
+    const prefix = (rel) => {
+      const clean = String(rel ?? "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (!clean || clean === ".") return uiDir;
+      return `${uiDir}/${clean}`;
+    };
+    uiDirs.main = (uiDirs.main ?? []).map(prefix);
+    uiDirs.preload = (uiDirs.preload ?? []).map(prefix);
+    uiDirs.renderer = (uiDirs.renderer ?? []).map(prefix);
+  }
   return {
     root,
-    packageManager: detectPackageManager(root, pkg),
-    linter: detectLinter(root, pkg),
-    dirs: detectUiDirs(root, stack.kind, pkg),
-    devUrl: detectViteDevUrl(root),
+    uiDir,
+    cppDir: explicitCppDir,
+    packageManager: detectPackageManager(uiRoot, pkg),
+    linter: detectLinter(uiRoot, pkg),
+    dirs: uiDirs,
+    devUrl: detectViteDevUrl(uiRoot),
     stack,
-    capabilities: detectCapabilities(root, pkg, stack),
+    capabilities: { js: hasJs, cpp: hasCpp },
     pkg,
   };
 }

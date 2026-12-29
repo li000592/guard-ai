@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const ROOT = process.cwd();
 const STATE_DIR = path.join(ROOT, ".guardrails");
@@ -143,22 +144,20 @@ function doctor() {
   process.exit(fail ? 1 : 0);
 }
 
-function readVerifyConfig() {
+async function readVerifyConfig() {
   for (const name of ["guard.config.mjs", "guard.config.js", "guardrails.config.mjs", "guardrails.config.js"]) {
     const p = path.join(ROOT, name);
     if (!fs.existsSync(p)) continue;
-    const text = fs.readFileSync(p, "utf8");
-    const block = text.match(/\bverify\s*:\s*\{([\s\S]*?)\}/);
-    if (!block) return {};
-    const cmdM = block[1].match(/\bcmd\s*:\s*["']([^"']+)["']/);
-    const urlM = block[1].match(/\burl\s*:\s*["']([^"']+)["']/);
-    return { cmd: cmdM?.[1], url: urlM?.[1] };
+    const stat = fs.statSync(p);
+    const mod = await import(`${pathToFileURL(p).href}?t=${stat.mtimeMs}`);
+    const cfg = mod.default ?? mod;
+    return cfg?.verify && typeof cfg.verify === "object" ? cfg.verify : {};
   }
   return {};
 }
 
-function launch() {
-  const cfg = readVerifyConfig();
+async function launch() {
+  const cfg = await readVerifyConfig();
   const url = process.env.VERIFY_URL || cfg.url || "http://127.0.0.1:5173";
   const devCmd = process.env.VERIFY_CMD || cfg.cmd || "pnpm dev";
   fs.mkdirSync(STATE_DIR, { recursive: true });
@@ -285,9 +284,62 @@ function captureWithChrome(bin, url, outFile, { waitMs, timeoutMs }) {
   return { ok: false, error: lastErr };
 }
 
+function findValidPng(dir, maxDepth = 3) {
+  if (!fs.existsSync(dir)) return null;
+  const queue = [{ cur: dir, depth: 0 }];
+  let newest = null;
+  while (queue.length) {
+    const { cur, depth } = queue.shift();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (ent.name.startsWith(".")) continue;
+      const abs = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        if (depth < maxDepth) queue.push({ cur: abs, depth: depth + 1 });
+        continue;
+      }
+      if (!ent.isFile() || !ent.name.toLowerCase().endsWith(".png")) continue;
+      if (!isValidPng(abs)) continue;
+      const mtimeMs = fs.statSync(abs).mtimeMs;
+      if (!newest || mtimeMs > newest.mtimeMs) newest = { abs, mtimeMs };
+    }
+  }
+  return newest?.abs ?? null;
+}
+
 async function screenshot(rest) {
   const opts = parseScreenshotArgs(rest);
-  const cfg = readVerifyConfig();
+  const cfg = await readVerifyConfig();
+  const evidenceRel =
+    typeof cfg.evidenceDir === "string" && cfg.evidenceDir.trim()
+      ? cfg.evidenceDir.trim().replace(/\\/g, "/").replace(/\/+$/, "")
+      : ".guardrails/evidence";
+  const evidenceAbs = path.resolve(ROOT, evidenceRel);
+  const screenshotCmd = process.env.VERIFY_SCREENSHOT_CMD || cfg.screenshotCmd || "";
+  if (screenshotCmd) {
+    fs.mkdirSync(evidenceAbs, { recursive: true });
+    const res = spawnSync(screenshotCmd, { cwd: ROOT, shell: true, encoding: "utf8" });
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+    if (res.status !== 0) {
+      console.error(`FAIL  screenshot — custom screenshotCmd exited with status ${res.status ?? "unknown"}`);
+      process.exit(1);
+    }
+    const pngPath = findValidPng(evidenceAbs, 3);
+    if (!pngPath) {
+      console.error(`FAIL  screenshot — custom screenshotCmd succeeded, but no valid PNG found in ${evidenceRel}/`);
+      process.exit(1);
+    }
+    const rel = path.relative(ROOT, pngPath).split(path.sep).join("/");
+    console.log(`PASS  screenshot — ${rel} (engine=screenshotCmd)`);
+    return;
+  }
+
   const state = readState();
   const url = opts.url || process.env.VERIFY_URL || state?.url || cfg.url || "http://127.0.0.1:5173";
   const devCmd = process.env.VERIFY_CMD || cfg.cmd || "";
@@ -297,7 +349,7 @@ async function screenshot(rest) {
   const browserBin = pw ? null : findBrowserBinary();
   if (!pw && !browserBin) {
     console.error("FAIL  screenshot — neither Playwright nor Chrome/Chromium is available.");
-    console.error("      Install Playwright (`npm i -D playwright && npx playwright install chromium`) or set CHROME_BIN.");
+    console.error("      Install Playwright (`npm i -D playwright && npx playwright install chromium`), set CHROME_BIN, or configure verify.screenshotCmd.");
     console.error("      Until captured, mark UI changes as Unverified in your completion Evidence.");
     process.exit(1);
   }
@@ -392,7 +444,12 @@ function cleanup() {
 }
 
 if (cmd === "--doctor") doctor();
-else if (cmd === "--launch") launch();
+else if (cmd === "--launch") {
+  launch().catch((err) => {
+    console.error("FAIL  launch —", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
 else if (cmd === "--screenshot") {
   screenshot(args.slice(1)).catch((err) => {
     console.error("FAIL  screenshot —", err instanceof Error ? err.message : String(err));

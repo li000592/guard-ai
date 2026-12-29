@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs, resolveInitMode } from "../src/cli-args.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
@@ -28,12 +29,12 @@ const BANNER = formatBanner(VERSION, styler);
 const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
 
 Usage:
-  gai                                    Interactive setup wizard (after local install: \`./node_modules/.bin/gai\`)
+  gai                                    Open setup wizard in a TTY, print help otherwise
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
-  gai check [dir]                        All-in-one check (lint + integrity + doc refs + verify --doctor)
+  gai check [dir] [--base <ref>]         All-in-one check (lint + integrity + doc refs + verify --doctor)
   gai lint [dir]                         Run guardrail lint (vp lint / eslint / ratchet baseline)
   gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
-  gai integrity [dir]                    Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
+  gai integrity [dir] [--base <ref>]     Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
   gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
   gai burn-in [dir] [on|off|status]      Toggle or inspect burn-in telemetry mode
@@ -41,7 +42,7 @@ Usage:
   gai report [dir]                       Summarize burn-in telemetry from .guardrails/log.jsonl
 
 Options (init):
-  -y, --yes                     Skip interactive wizard (use auto-detected defaults)
+  -y, --yes                     Skip wizard (required in non-interactive shells to write files)
   --dry-run                     Print planned changes without writing files
   --stack <tauri|web|electron|drogon>  Override auto-detected stack
   --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: all)
@@ -50,82 +51,16 @@ Options (init):
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
+  --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
   --force                       Overwrite user-edited managed files
+
+Options (check / integrity):
+  --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
+
+Global options:
   -v, --version                 Print version
   -h, --help                    Show this help
 `;
-
-function parseArgs(argv) {
-  const args = argv.slice(2);
-  if (args.includes("-h") || args.includes("--help")) return { help: true };
-  if (args.includes("-v") || args.includes("--version")) return { version: true };
-  if (!args.length) {
-    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, compactAgents: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
-  }
-  const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, compactAgents: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
-  const positionals = [];
-  for (let i = 1; i < args.length; i++) {
-    const a = args[i];
-    if (a === "-y" || a === "--yes") opts.yes = true;
-    else if (a === "--all") opts.all = true;
-    else if (a === "--json") opts.json = true;
-    else if (a === "--dry-run") { opts.dryRun = true; opts.explicitFlags = true; }
-    else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
-    else if (a === "--multi-product") { opts.multiProduct = true; opts.explicitFlags = true; }
-    else if (a === "--no-multi-product") { opts.multiProduct = false; opts.explicitFlags = true; }
-    else if (a === "--compact") { opts.compactAgents = true; opts.explicitFlags = true; }
-    else if (a === "--no-compact") { opts.compactAgents = false; opts.explicitFlags = true; }
-    else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
-    else if (a === "--no-burn-in") { opts.burnIn = false; opts.explicitFlags = true; }
-    else if (a === "--force") { opts.force = true; opts.explicitFlags = true; }
-    else if (a === "--tools" && i + 1 < args.length) { opts.tools = args[++i]; opts.explicitFlags = true; }
-    else if (a.startsWith("--tools=")) { opts.tools = a.slice("--tools=".length); opts.explicitFlags = true; }
-    else if (a === "--stack" && i + 1 < args.length) { opts.stack = args[++i]; opts.explicitFlags = true; }
-    else if (a.startsWith("--stack=")) { opts.stack = a.slice("--stack=".length); opts.explicitFlags = true; }
-    else if (a === "--event" && i + 1 < args.length) opts.event = args[++i];
-    else if (a.startsWith("--event=")) opts.event = a.slice("--event=".length);
-    else if (a === "--target" && i + 1 < args.length) opts.target = args[++i];
-    else if (a.startsWith("--target=")) opts.target = a.slice("--target=".length);
-    else if (a === "--msg" && i + 1 < args.length) opts.msg = args[++i];
-    else if (a.startsWith("--msg=")) opts.msg = a.slice("--msg=".length);
-    else if (!a.startsWith("-")) {
-      positionals.push(a);
-    } else {
-      throw new Error("Unknown argument: " + a);
-    }
-  }
-
-  if (cmd === "burn-in") {
-    const modes = new Set(["on", "off", "status"]);
-    if (positionals.length === 1 && modes.has(positionals[0])) {
-      opts.mode = positionals[0];
-    } else if (positionals.length === 1) {
-      opts.dir = positionals[0];
-      opts.mode = "status";
-    } else if (positionals.length === 2 && modes.has(positionals[1])) {
-      opts.dir = positionals[0];
-      opts.mode = positionals[1];
-    } else if (positionals.length === 0) {
-      opts.mode = "status";
-    } else {
-      throw new Error("Usage: gai burn-in [dir] [on|off|status]");
-    }
-  } else if (cmd === "verify-deps") {
-    if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {
-      opts.dir = positionals[0];
-      opts.packages = positionals.slice(1);
-    } else {
-      opts.packages = positionals;
-    }
-  } else if (positionals.length <= 1) {
-    if (positionals.length === 1) opts.dir = positionals[0];
-  } else {
-    throw new Error("Unknown argument: " + positionals[1]);
-  }
-
-  return opts;
-}
 
 async function main() {
   const opts = parseArgs(process.argv);
@@ -140,15 +75,38 @@ async function main() {
 
   let root = path.resolve(opts.dir);
   const startMs = Date.now();
+  const isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
   if (opts.cmd === "init") {
+    const mode = resolveInitMode(opts, isInteractive);
+    if (mode === "help") {
+      console.log(USAGE);
+      return;
+    }
+    if (mode === "refuse-non-tty") {
+      console.error(
+        "error: refusing to write files in a non-interactive shell without --yes. Re-run with `gai init --yes` (or `--dry-run` to preview).",
+      );
+      process.exit(1);
+    }
+
     let stack = opts.stack;
     let toolsRaw = opts.tools;
     let strictReact = opts.strictReact;
     let multiProduct = opts.multiProduct;
+    let compactAgents = opts.compactAgents;
     let burnIn = opts.burnIn;
-    if (!opts.yes && !opts.explicitFlags && process.stdin.isTTY) {
-      const wiz = await runInitWizard(opts.dir, VERSION);
+    let force = opts.force;
+    if (mode === "wizard") {
+      const wiz = await runInitWizard(opts.dir, VERSION, {
+        stack,
+        tools: toolsRaw,
+        strictReact,
+        multiProduct,
+        compactAgents,
+        burnIn,
+        force,
+      });
       if (wiz.cancelled) {
         console.log("Cancelled.");
         return;
@@ -158,16 +116,19 @@ async function main() {
       toolsRaw = wiz.tools;
       strictReact = wiz.strictReact;
       multiProduct = wiz.multiProduct;
+      compactAgents = wiz.compactAgents;
       burnIn = wiz.burnIn;
+      force = wiz.force;
     }
     const { config: userConfig } = await loadUserConfig(root);
     const { text, plan } = runInit(root, {
       dryRun: opts.dryRun,
       strictReact,
       multiProduct,
-      compactAgents: opts.compactAgents,
+      compactAgents,
       burnIn,
-      force: opts.force,
+      ci: opts.ci,
+      force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,
       stack,
       userConfig,
@@ -183,14 +144,15 @@ async function main() {
     }
   } else if (opts.cmd === "baseline") {
     if (!opts.json) console.log(BANNER);
-    const res = await runBaseline(root, { strict: true, json: opts.json });
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = await runBaseline(root, { strict: true, json: opts.json, userConfig });
     console.log(opts.json ? res.text : formatStatusOutput(res.text, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "lint") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
-    const res = await runLint(root);
+    const res = await runLint(root, { userConfig });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
@@ -204,7 +166,7 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
-    const res = runIntegrity(root);
+    const res = runIntegrity(root, { base: opts.base });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
@@ -251,7 +213,7 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
-    const res = await runCheck(root);
+    const res = await runCheck(root, { base: opts.base, userConfig });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,

@@ -105,16 +105,16 @@ Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > aut
 
 | Path | Purpose |
 | --- | --- |
-| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `multiProduct`, `dirs`, `verify`) |
+| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `multiProduct`, `uiDir`, `cppDir`, `dirs`, `verify` including `screenshotCmd`) |
 | `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (merged via markers) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
 | `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |
 | `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (also bans empty `catch {}`, `eval`, `implied-eval`) |
 | `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) |
-| `scripts/verify.mjs` | `--doctor` / `--launch` / `--evidence` / `--cleanup` verification scaffold (reads `guard.config.mjs`) |
-| `docs/feature-map.md` | User-facing sitemap template for runtime verification |
-| `.agents/`, `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**) + 6 workflows (`no-prose`, `no-comments`, `create-verification-skill`, `shift-left`, `intent-compete`, `statechart`) |
-| `.github/workflows/ui-guardrails.yml` | CI workflow running the repo-local `gai check` binary |
+| `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` verification scaffold |
+| `docs/feature-map.md` | Per-kind sitemap/contract template (`ui`, `cpp` routes/MQTT/UCI, or combined `fullstack`) |
+| `.agents/`, `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 6 workflows |
+| `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, or `--no-ci`) |
 
 ---
 

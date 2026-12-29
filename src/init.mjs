@@ -3,10 +3,23 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { detect, detectMultiProduct, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
+import {
+  detect,
+  detectExistingTools,
+  detectGitRemoteHost,
+  detectMultiProduct,
+  exists,
+  findGitRoot,
+  mergeUiDirs,
+  readJson,
+  resolveCapabilities,
+  resolveKind,
+} from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
+
+export { detectExistingTools };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI_VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version ?? "0.0.0";
@@ -235,23 +248,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 ${setup}      - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: ${install}
       - run: ${ciCmd}
 `;
-}
-
-export function detectExistingTools(root) {
-  const found = [];
-  if (exists(path.join(root, ".agents"))) found.push("antigravity");
-  if (exists(path.join(root, ".cursor"))) found.push("cursor");
-  if (exists(path.join(root, ".claude")) || exists(path.join(root, "CLAUDE.md"))) found.push("claude");
-  if (exists(path.join(root, ".github", "prompts")) || exists(path.join(root, ".github", "copilot-instructions.md"))) {
-    found.push("copilot");
-  }
-  return found;
 }
 
 export function parseTools(value) {
@@ -483,15 +487,16 @@ function planPackageScripts(plans, root, pm) {
 }
 
 export function buildPlan(root, options = {}) {
-  const loaded = options.userConfig
-    ? { file: findConfigFile(root), config: options.userConfig }
-    : readConfigSync(root);
+  const loaded =
+    options.userConfig !== undefined
+      ? { file: findConfigFile(root), config: options.userConfig ?? {} }
+      : readConfigSync(root);
   const cfg = loaded.config ?? {};
   const manifestPath = path.join(root, ".guardrails", "manifest.json");
   const manifest = readJson(manifestPath) ?? { files: {}, strictReact: false };
 
   const stackOverride = options.stack ?? cfg.stack ?? manifest.stack ?? null;
-  const info = detect(root, stackOverride);
+  const info = detect(root, stackOverride, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
 
   const strictReact =
@@ -545,6 +550,8 @@ export function buildPlan(root, options = {}) {
     strictReact,
     explanatoryComments,
     multiProduct,
+    uiDir: info.uiDir,
+    cppDir: info.cppDir,
     dirs: caps.cpp
       ? {
           core: ["core"],
@@ -593,10 +600,20 @@ export function buildPlan(root, options = {}) {
     for (const skill of SKILLS) planWrite(plans, root, ".github/prompts/" + skill.id + ".prompt.md", skillFile(skill), manifest, force);
   }
 
+  const featureMapTemplate =
+    kind === "cpp"
+      ? "feature-map-cpp-template.md"
+      : kind === "fullstack"
+        ? "feature-map-fullstack-template.md"
+        : "feature-map-template.md";
+
   if (caps.cpp) {
     planWrite(plans, root, ".clang-tidy", template("templates/clang-tidy.yaml"), manifest, force);
     planWrite(plans, root, ".clang-format", template("templates/clang-format.yaml"), manifest, force);
     planWrite(plans, root, ".editorconfig", template("templates/editorconfig"), manifest, force);
+    if (!caps.js) {
+      planWrite(plans, root, "docs/feature-map.md", template(featureMapTemplate), manifest, force);
+    }
   }
   if (caps.js) {
     planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
@@ -624,8 +641,10 @@ export function buildPlan(root, options = {}) {
       });
     } else {
       planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
-      planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
+      planWrite(plans, root, "docs/feature-map.md", template(featureMapTemplate), manifest, force);
     }
+    const gitRoot = findGitRoot(root);
+    const remoteHost = gitRoot ? detectGitRemoteHost(root) : null;
     const workflowsDir = path.join(root, ".github", "workflows");
     const existingCiRunsGuardrails =
       exists(workflowsDir) &&
@@ -634,7 +653,29 @@ export function buildPlan(root, options = {}) {
         const content = readText(path.join(workflowsDir, name));
         return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
       });
-    if (existingCiRunsGuardrails) {
+    if (options.ci === false) {
+      plans.push({
+        rel: ".github/workflows/ui-guardrails.yml",
+        action: "skip-existing",
+        kind: "ci",
+        note: "skipped via --no-ci",
+      });
+    } else if (gitRoot && path.resolve(root) !== path.resolve(gitRoot)) {
+      const relSub = path.relative(gitRoot, path.resolve(root)).split(path.sep).join("/");
+      plans.push({
+        rel: ".github/workflows/ui-guardrails.yml",
+        action: "skip-existing",
+        kind: "ci",
+        note: `subdirectory of git repo (${relSub}); GitHub Actions ignores nested .github/workflows/`,
+      });
+    } else if (remoteHost && remoteHost !== "github") {
+      plans.push({
+        rel: ".github/workflows/ui-guardrails.yml",
+        action: "skip-existing",
+        kind: "ci",
+        note: `git remote is not GitHub (${remoteHost}); skipping GitHub Actions workflow`,
+      });
+    } else if (existingCiRunsGuardrails) {
       plans.push({
         rel: ".github/workflows/ui-guardrails.yml",
         action: "skip-existing",

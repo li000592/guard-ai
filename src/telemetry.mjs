@@ -13,10 +13,7 @@ export function logFilePath(root) {
 }
 
 export function isBurnInEnabled(root, userConfig = undefined) {
-  if (userConfig && typeof userConfig.burnIn === "boolean") {
-    return userConfig.burnIn;
-  }
-  const { config } = readConfigSync(root);
+  const config = userConfig !== undefined ? (userConfig ?? {}) : readConfigSync(root).config;
   if (typeof config.burnIn === "boolean") {
     return config.burnIn;
   }

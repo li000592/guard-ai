@@ -35,6 +35,8 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
   if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
   if (typeof raw.compactAgents === "boolean") cfg.compactAgents = raw.compactAgents;
+  if (typeof raw.uiDir === "string" && raw.uiDir.trim()) cfg.uiDir = raw.uiDir.trim();
+  if (typeof raw.cppDir === "string" && raw.cppDir.trim()) cfg.cppDir = raw.cppDir.trim();
   if (typeof raw.lintCmd === "string" && raw.lintCmd.trim()) cfg.lintCmd = raw.lintCmd.trim();
   if (Array.isArray(raw.ignores)) cfg.ignores = raw.ignores.map((x) => String(x).trim()).filter(Boolean);
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
@@ -46,6 +48,7 @@ function normalizeLoadedConfig(raw) {
     if (typeof raw.verify.screenshot === "boolean") v.screenshot = raw.verify.screenshot;
     if (typeof raw.verify.evidenceDir === "string" && raw.verify.evidenceDir.trim()) v.evidenceDir = raw.verify.evidenceDir.trim();
     if (typeof raw.verify.doctorCmd === "string" && raw.verify.doctorCmd.trim()) v.doctorCmd = raw.verify.doctorCmd.trim();
+    if (typeof raw.verify.screenshotCmd === "string" && raw.verify.screenshotCmd.trim()) v.screenshotCmd = raw.verify.screenshotCmd.trim();
     if (typeof raw.verify.buildDir === "string") v.buildDir = raw.verify.buildDir;
     if (typeof raw.verify.clangTidy === "boolean") v.clangTidy = raw.verify.clangTidy;
     if (typeof raw.verify.testCmd === "string") v.testCmd = raw.verify.testCmd;
@@ -54,12 +57,62 @@ function normalizeLoadedConfig(raw) {
   return cfg;
 }
 
+let loadSeq = 0;
+
+function stripJsComments(text) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < text.length) {
+        out += next;
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 1;
+      while (i + 1 < text.length && text[i + 1] !== "\n" && text[i + 1] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 1;
+      let newlines = "";
+      while (i + 1 < text.length) {
+        i += 1;
+        if (text[i] === "\n") newlines += "\n";
+        if (text[i] === "*" && text[i + 1] === "/") {
+          i += 1;
+          break;
+        }
+      }
+      out += newlines || " ";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export async function loadUserConfig(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
   const abs = path.join(root, rel);
   const stat = fs.statSync(abs);
-  const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}`;
+  loadSeq += 1;
+  const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}&n=${loadSeq}`;
   const mod = await import(url);
   return { file: rel, config: normalizeLoadedConfig(mod.default ?? mod) };
 }
@@ -97,10 +150,11 @@ function readStringArrayProp(text, key) {
   return items;
 }
 
+/** @deprecated Prefer async loadUserConfig(root). */
 export function readConfigSync(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
-  const text = fs.readFileSync(path.join(root, rel), "utf8");
+  const text = stripJsComments(fs.readFileSync(path.join(root, rel), "utf8"));
   const cfg = {};
 
   const kindM = text.match(/["']?kind["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
@@ -126,6 +180,12 @@ export function readConfigSync(root) {
 
   const compactM = text.match(/["']?compactAgents["']?\s*:\s*(true|false)\b/);
   if (compactM) cfg.compactAgents = compactM[1] === "true";
+
+  const uiDir = readStringProp(text, "uiDir");
+  if (uiDir) cfg.uiDir = uiDir;
+
+  const cppDir = readStringProp(text, "cppDir");
+  if (cppDir) cfg.cppDir = cppDir;
 
   const lintCmd = readStringProp(text, "lintCmd");
   if (lintCmd) cfg.lintCmd = lintCmd;
@@ -164,6 +224,7 @@ export function readConfigSync(root) {
     const shotM = verifyBlock[1].match(/["']?screenshot["']?\s*:\s*(true|false)\b/);
     const evDir = readStringProp(verifyBlock[1], "evidenceDir");
     const docCmd = readStringProp(verifyBlock[1], "doctorCmd");
+    const shotCmd = readStringProp(verifyBlock[1], "screenshotCmd");
     const buildDir = readStringProp(verifyBlock[1], "buildDir");
     const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
     const testCmd = readStringProp(verifyBlock[1], "testCmd");
@@ -172,6 +233,7 @@ export function readConfigSync(root) {
     if (shotM) v.screenshot = shotM[1] === "true";
     if (evDir) v.evidenceDir = evDir;
     if (docCmd) v.doctorCmd = docCmd;
+    if (shotCmd) v.screenshotCmd = shotCmd;
     if (buildDir) v.buildDir = buildDir;
     if (tidyM) v.clangTidy = tidyM[1] === "true";
     if (testCmd) v.testCmd = testCmd;
@@ -207,6 +269,8 @@ export function renderConfigSource({
   strictReact,
   explanatoryComments,
   multiProduct,
+  uiDir,
+  cppDir,
   dirs,
   electronLayout,
   ignores,
@@ -251,6 +315,9 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBl
   }
 
   if (resolvedKind === "fullstack") {
+    const fullExtras = [];
+    if (uiDir && uiDir !== ".") fullExtras.push(`  uiDir: ${JSON.stringify(uiDir)},`);
+    if (cppDir && cppDir !== ".") fullExtras.push(`  cppDir: ${JSON.stringify(cppDir)},`);
     const verifyEntries = [
       ["cmd", verify?.cmd || devCmd || "pnpm dev"],
       ["url", resolvedUrl],
@@ -259,6 +326,7 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBl
     ];
     if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
     if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
+    if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
     const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
@@ -271,7 +339,7 @@ export default {
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
   multiProduct: ${Boolean(multiProduct)},
-${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${fullExtras.length ? fullExtras.join("\n") + "\n" : ""}${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
 };
 `;
   }
@@ -283,6 +351,7 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? el
   ];
   if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
   if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
+  if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
   const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
   return `/** @type {import("guard-ai").UiGuardConfig} */
 export default {

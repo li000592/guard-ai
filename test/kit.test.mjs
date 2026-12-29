@@ -1303,7 +1303,8 @@ test("guard.config.mjs separates ui, cpp, and fullstack config types and honors 
   assert.ok(!cppText.includes("screenshot"), cppText);
   assert.ok(!cppText.includes("http://127.0.0.1"), cppText);
   assert.equal(fs.existsSync(path.join(cppDir, "scripts", "verify.mjs")), false);
-  assert.equal(fs.existsSync(path.join(cppDir, "docs", "feature-map.md")), false);
+  assert.equal(fs.existsSync(path.join(cppDir, "docs", "feature-map.md")), true);
+  assert.ok(fs.readFileSync(path.join(cppDir, "docs", "feature-map.md"), "utf8").includes("MQTT topics"));
   const cppAgents = fs.readFileSync(path.join(cppDir, "AGENTS.md"), "utf8");
   assert.ok(!cppAgents.includes("## 5b. React Rules"), cppAgents);
   assert.equal((await loadUserConfig(cppDir)).config.kind, "cpp");

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { detect, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
-import { findConfigFile, readConfigSync } from "./config.mjs";
+import { findConfigFile, loadUserConfig, readConfigSync } from "./config.mjs";
 import { buildEslintConfigObject } from "./eslint-config.mjs";
 
 import {
@@ -39,6 +39,23 @@ export function isFeatureMapPlaceholder(root) {
   if (!exists(abs)) return true;
   const text = fs.readFileSync(abs, "utf8");
   return /_\(fill in|_\(\.\.\.\)_/.test(text);
+}
+
+const UNKNOWN_RULE_DEF_RE = /^Definition for rule '.+' was not found\.?$/;
+
+export function isUnknownRuleDisableMessage(msg) {
+  return Boolean(msg && UNKNOWN_RULE_DEF_RE.test(String(msg.message ?? "")));
+}
+
+export function filterUnknownRuleDisableResults(results) {
+  return results.map((fileRes) => {
+    const messages = (fileRes.messages ?? []).filter((m) => !isUnknownRuleDisableMessage(m));
+    if (messages.length === (fileRes.messages ?? []).length) return fileRes;
+    const errorCount = messages.filter((m) => m.severity === 2).length;
+    const warningCount = messages.filter((m) => m.severity === 1).length;
+    const fatalErrorCount = messages.filter((m) => m.fatal).length;
+    return { ...fileRes, messages, errorCount, warningCount, fatalErrorCount };
+  });
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -523,8 +540,8 @@ function checkEntryAndTauriPaths(root, pkg, add) {
 export function runDoctor(root, userConfig = undefined) {
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const cfgFile = findConfigFile(root);
-  const cfg = userConfig ?? readConfigSync(root).config ?? {};
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  const cfg = userConfig !== undefined ? (userConfig ?? {}) : (readConfigSync(root).config ?? {});
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   const rows = [];
   const add = (status, label, detail) => rows.push({ status, label, detail });
 
@@ -610,10 +627,18 @@ export function runDoctor(root, userConfig = undefined) {
       add("WARN", "verification evidence", ev.detail);
     }
 
-    const pkgDeps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
+    const rootPkg = readJson(path.join(root, "package.json")) ?? {};
+    const pkgDeps = {
+      ...(rootPkg.dependencies ?? {}),
+      ...(rootPkg.devDependencies ?? {}),
+      ...(info.pkg?.dependencies ?? {}),
+      ...(info.pkg?.devDependencies ?? {}),
+    };
+    const binName = process.platform === "win32" ? "gai.cmd" : "gai";
     const hasLocalGai =
       Boolean(pkgDeps["guard-ai"]) ||
-      exists(path.join(root, "node_modules", ".bin", process.platform === "win32" ? "gai.cmd" : "gai"));
+      exists(path.join(root, "node_modules", ".bin", binName)) ||
+      (info.uiDir && info.uiDir !== "." && exists(path.join(root, info.uiDir, "node_modules", ".bin", binName)));
     if (hasLocalGai) {
       add("PASS", "guard-ai dependency", pkgDeps["guard-ai"] ? `guard-ai ${pkgDeps["guard-ai"]}` : "node_modules/.bin/gai present");
     } else {
@@ -642,6 +667,15 @@ export function runDoctor(root, userConfig = undefined) {
   if (caps.cpp) {
     add(exists(path.join(root, ".clang-tidy")) ? "PASS" : "WARN", "clang-tidy config", exists(path.join(root, ".clang-tidy")) ? ".clang-tidy" : "missing — re-run gai init");
     add(exists(path.join(root, ".clang-format")) ? "PASS" : "WARN", "clang-format config", exists(path.join(root, ".clang-format")) ? ".clang-format" : "missing — re-run gai init");
+    if (!caps.js) {
+      if (!exists(path.join(root, "docs/feature-map.md"))) {
+        add("WARN", "docs/feature-map.md", "missing — re-run gai init to scaffold C++ contract map");
+      } else if (isFeatureMapPlaceholder(root)) {
+        add("WARN", "docs/feature-map.md", "template placeholders remain — populate routes, topics, and UCI keys");
+      } else {
+        add("PASS", "docs/feature-map.md", "populated");
+      }
+    }
     const dbDir = findCompileCommandsDir(root, cfg);
     if (dbDir) {
       const dbRel = path.relative(root, dbDir).split(path.sep).join("/") || ".";
@@ -789,14 +823,16 @@ function formatExternalRepoLint(root, runner, cfg) {
   };
 }
 
-export async function runLint(root) {
+export async function runLint(root, options = {}) {
   const parts = [];
   let code = 0;
   const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
-  const loaded = readConfigSync(root);
-  const cfg = loaded.config ?? {};
+  const cfg =
+    options?.userConfig !== undefined
+      ? (options.userConfig ?? {})
+      : ((await loadUserConfig(root)).config ?? {});
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
@@ -832,7 +868,7 @@ export async function runLint(root) {
   }
 
   if (caps.cpp) {
-    const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct });
+    const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct, userConfig: cfg });
     parts.push(cppRes.text);
     if (Array.isArray(cppRes.findings)) {
       for (const f of cppRes.findings) {
@@ -945,7 +981,7 @@ export async function runLint(root) {
     overrideConfigFile: true,
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
-  const results = await eslint.lintFiles(["."]);
+  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(["."]));
   const diagnostics = normalizeEslintResults(root, results);
   rules.push(...diagnosticsToTelemetryRules(diagnostics));
   const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
@@ -987,11 +1023,13 @@ export async function runLint(root) {
   return { text: parts.join("\n"), exitCode: code, rules };
 }
 
-export async function runBaseline(root, { strict = true, json = false } = {}) {
-  const loaded = readConfigSync(root);
-  const cfg = loaded.config ?? {};
+export async function runBaseline(root, { strict = true, json = false, userConfig = undefined } = {}) {
+  const cfg =
+    userConfig !== undefined
+      ? (userConfig ?? {})
+      : ((await loadUserConfig(root)).config ?? {});
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
@@ -1036,7 +1074,7 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
     overrideConfigFile: true,
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
-  const results = await eslint.lintFiles(["."]);
+  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(["."]));
   const baseline = { ...buildBaselineMap(root, results), strict: Boolean(strict) };
   saveBaseline(root, baseline);
 
@@ -1046,23 +1084,25 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
   return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
 }
 
-export async function runCheck(root) {
+export async function runCheck(root, options = {}) {
   const start = Date.now();
   const parts = [];
   let code = 0;
 
-  const loaded = readConfigSync(root);
-  const cfg = loaded.config ?? {};
+  const cfg =
+    options?.userConfig !== undefined
+      ? (options.userConfig ?? {})
+      : ((await loadUserConfig(root)).config ?? {});
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
+  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
 
-  const lintRes = await runLint(root);
+  const lintRes = await runLint(root, { userConfig: cfg });
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 
-  const integrityRes = runIntegrity(root);
+  const integrityRes = runIntegrity(root, { base: options?.base });
   parts.push(integrityRes.text);
   if (integrityRes.exitCode !== 0) code = 1;
 
@@ -1089,6 +1129,16 @@ export async function runCheck(root) {
     parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
   } else {
     parts.push("PASS  doc path refs — all referenced files exist");
+  }
+
+  if (caps.cpp && !caps.js) {
+    if (!exists(path.join(root, "docs/feature-map.md"))) {
+      parts.push("WARN  docs/feature-map.md — missing (re-run gai init to scaffold C++ contract map)");
+    } else if (isFeatureMapPlaceholder(root)) {
+      parts.push("WARN  docs/feature-map.md — template placeholders remain (populate routes, topics, and UCI keys)");
+    } else {
+      parts.push("PASS  docs/feature-map.md — populated");
+    }
   }
 
   if (caps.js) {

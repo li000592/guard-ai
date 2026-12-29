@@ -15,6 +15,8 @@ export interface UiVerifyConfig {
   evidenceDir?: string;
   /** Custom verify doctor command overriding `node scripts/verify.mjs --doctor` (e.g. `"npm run verify -- --doctor"`). */
   doctorCmd?: string;
+  /** Custom offline/Vitest-Browser/Playwright command run by `scripts/verify.mjs --screenshot` that writes PNGs into `.guardrails/evidence/`. */
+  screenshotCmd?: string;
 }
 
 export interface CppVerifyConfig {
@@ -104,6 +106,10 @@ export interface FullstackGuardConfig extends GuardBaseConfig {
   dirs?: GuardDirsConfig;
   /** Explicit Electron process layout override (takes precedence over auto-detection and `dirs`). */
   electronLayout?: UiDirsConfig;
+  /** Relative path to the UI package directory containing `package.json` (e.g. `"src/assets/vite"`). */
+  uiDir?: string;
+  /** Relative path to the C++ / Drogon backend directory (e.g. `"services/drogon-server"`). */
+  cppDir?: string;
   /** Combined UI and C++ verification settings. */
   verify?: UiVerifyConfig & CppVerifyConfig;
 }

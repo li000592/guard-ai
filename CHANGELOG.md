@@ -8,6 +8,27 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+
+- `gai integrity --base <ref>` and `gai check --base <ref>` comparing against `git merge-base <ref> HEAD`, with workspace-guarded CI base auto-detection (`GITHUB_ACTIONS`, `GITLAB_CI`, Azure Pipelines, Bitbucket Pipelines, Buildkite).
+- Generated GitHub Actions workflows now include `fetch-depth: 0` on `actions/checkout@v4` so `merge-base` integrity checks have history.
+- Extracted CLI argument parsing and safe init mode resolution into `src/cli-args.mjs`; exported `buildWizardDefaults` and `detectCiBaseRef`.
+- Per-kind `docs/feature-map.md` templates: `feature-map-cpp-template.md` for `kind: "cpp"` (build/test commands, `compile_commands.json`, HTTP/MQTT/UCI contracts, filters, event-loop/daemon gotchas), `feature-map-template.md` for `kind: "ui"`, and combined `feature-map-fullstack-template.md` for `kind: "fullstack"`.
+- `detectExistingTools()` now walks from `root` up to `git rev-parse --show-toplevel` (also checking `.github/instructions/`) so monorepo subdirectories inherit repo-level AI tool adapters.
+- Smart CI scaffolding: `gai init` skips `.github/workflows/ui-guardrails.yml` with an explanation when `--no-ci` is passed, when `root !== gitRoot`, or when `remote.origin.url` is not GitHub.
+- Offline / Vitest-Browser screenshot support via `verify.screenshotCmd` in `guard.config.mjs` and `scripts/verify.mjs --screenshot`.
+- Deep subdirectory `fullstack` layout: explicit `uiDir` / `cppDir` in `FullstackGuardConfig` plus automatic nested `package.json` discovery up to depth 3 (e.g. `src/assets/vite/`).
+
+### Fixed
+
+- `gai lint`, `gai check`, `gai baseline`, and `scripts/verify.mjs` now load `guard.config.mjs` via dynamic `import()` (with monotonic cache-busting query params) so imported/spread configs work instead of being ignored by regex parsing (Bug 1).
+- Deprecated `readConfigSync()` now strips `//` and `/* */` comments outside quoted strings so commented-out options like `// strict: true` never activate rules, while preserving URLs inside strings; fixed `userConfig` fallthrough when `{}` is passed explicitly (Bug 2).
+- `gai integrity` now scans untracked non-ignored files (tests, source, coverage configs, and C++ `NOLINT` checks) while skipping binary, empty, and oversized files (Bug 4).
+- `gai integrity` now fails loudly instead of silently passing when `git diff`, `git ls-files`, base ref lookup, or `git merge-base` fails (including shallow clones) (Bug 16).
+- Bare `gai` prints help in non-interactive shells without writing any files, and `gai init` refuses to write non-interactively unless `--yes` is passed (Bug 5).
+- In interactive terminals, CLI flags pre-fill wizard prompts instead of skipping confirmation; only `--yes` skips the wizard (Bug 6).
+- Standalone ESLint runs in `gai lint` / `gai baseline` now filter out `Definition for rule '...' was not found` errors caused by legacy disable comments referencing plugins from the repo's own ESLint config, while keeping `ui-guardrails/no-suppression-comments` active.
+
 ## [0.4.1] - 2026-12-29
 
 ### Added

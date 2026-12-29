@@ -265,13 +265,155 @@ export function analyzeDiffIntegrity(diffText) {
   return findings;
 }
 
-export function runIntegrity(root) {
-  const start = Date.now();
-  const gitCheck = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+function runGit(root, args, extra = {}) {
+  return spawnSync("git", ["-c", "core.quotepath=false", ...args], {
     cwd: root,
     encoding: "utf8",
+    ...extra,
   });
-  if (gitCheck.status !== 0) {
+}
+
+function gitErrorResult(start, message, baseLabel = null) {
+  const suffix = baseLabel ? `, base=${baseLabel}` : "";
+  return {
+    findings: [{ severity: "FAIL", kind: "integrity-git-error", file: ".git", message }],
+    fail: 1,
+    warn: 0,
+    exitCode: 1,
+    text: [`FAIL  integrity (${Date.now() - start}ms${suffix}) — 1 fail, 0 warn`, `  FAIL  ${message}`].join("\n"),
+  };
+}
+
+function isCommitRef(root, ref) {
+  return runGit(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).status === 0;
+}
+
+function isShallowRepo(root) {
+  return (runGit(root, ["rev-parse", "--is-shallow-repository"]).stdout ?? "").trim() === "true";
+}
+
+function isInsideWorkspace(root, workspaceDir) {
+  if (!workspaceDir) return true;
+  const rel = path.relative(path.resolve(workspaceDir), path.resolve(root));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function isNonZeroSha(sha) {
+  return typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && !/^0+$/.test(sha);
+}
+
+function readJsonSafe(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function pickBranchRef(root, rawBranch, source) {
+  const branch = String(rawBranch ?? "").trim().replace(/^refs\/heads\//, "");
+  if (!branch) return null;
+  if (isCommitRef(root, `origin/${branch}`)) return { ref: `origin/${branch}`, source };
+  if (isCommitRef(root, branch)) return { ref: branch, source };
+  return { ref: `origin/${branch}`, source };
+}
+
+/**
+ * Detect a CI pull-request or push base ref for `root`, guarded by the CI
+ * workspace path so tests running in temp dirs are not hijacked by CI env vars.
+ */
+export function detectCiBaseRef(root, env = process.env) {
+  if (env.GITHUB_ACTIONS === "true") {
+    if (env.GITHUB_WORKSPACE && !isInsideWorkspace(root, env.GITHUB_WORKSPACE)) return null;
+    if (env.GITHUB_BASE_REF?.trim()) {
+      const branch = env.GITHUB_BASE_REF.trim();
+      if (isCommitRef(root, `origin/${branch}`)) return { ref: `origin/${branch}`, source: "GITHUB_BASE_REF" };
+      if (isCommitRef(root, branch)) return { ref: branch, source: "GITHUB_BASE_REF" };
+      const ev = env.GITHUB_EVENT_PATH ? readJsonSafe(env.GITHUB_EVENT_PATH) : null;
+      if (isNonZeroSha(ev?.pull_request?.base?.sha) && isCommitRef(root, ev.pull_request.base.sha)) {
+        return { ref: ev.pull_request.base.sha, source: "GITHUB_EVENT_PATH" };
+      }
+      return { ref: `origin/${branch}`, source: "GITHUB_BASE_REF" };
+    }
+    if (env.GITHUB_EVENT_PATH) {
+      const ev = readJsonSafe(env.GITHUB_EVENT_PATH);
+      if (isNonZeroSha(ev?.before)) return { ref: ev.before, source: "GITHUB_EVENT_PATH" };
+    }
+  }
+
+  if (env.GITLAB_CI === "true") {
+    if (env.CI_PROJECT_DIR && !isInsideWorkspace(root, env.CI_PROJECT_DIR)) return null;
+    if (isNonZeroSha(env.CI_MERGE_REQUEST_DIFF_BASE_SHA)) {
+      return { ref: env.CI_MERGE_REQUEST_DIFF_BASE_SHA, source: "CI_MERGE_REQUEST_DIFF_BASE_SHA" };
+    }
+    if (env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME?.trim()) {
+      return pickBranchRef(root, env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME, "CI_MERGE_REQUEST_TARGET_BRANCH_NAME");
+    }
+    if (isNonZeroSha(env.CI_COMMIT_BEFORE_SHA)) {
+      return { ref: env.CI_COMMIT_BEFORE_SHA, source: "CI_COMMIT_BEFORE_SHA" };
+    }
+  }
+
+  if (env.SYSTEM_PULLREQUEST_TARGETBRANCH?.trim()) {
+    return pickBranchRef(root, env.SYSTEM_PULLREQUEST_TARGETBRANCH, "SYSTEM_PULLREQUEST_TARGETBRANCH");
+  }
+
+  if (env.BITBUCKET_PR_DESTINATION_BRANCH?.trim()) {
+    if (env.BITBUCKET_CLONE_DIR && !isInsideWorkspace(root, env.BITBUCKET_CLONE_DIR)) return null;
+    return pickBranchRef(root, env.BITBUCKET_PR_DESTINATION_BRANCH, "BITBUCKET_PR_DESTINATION_BRANCH");
+  }
+
+  if (
+    env.BUILDKITE_PULL_REQUEST &&
+    env.BUILDKITE_PULL_REQUEST !== "false" &&
+    env.BUILDKITE_PULL_REQUEST_BASE_BRANCH?.trim()
+  ) {
+    return pickBranchRef(root, env.BUILDKITE_PULL_REQUEST_BASE_BRANCH, "BUILDKITE_PULL_REQUEST_BASE_BRANCH");
+  }
+
+  return null;
+}
+
+const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024;
+
+function buildUntrackedDiffChunk(root, normRel) {
+  const abs = path.join(root, normRel);
+  let stat;
+  try {
+    stat = fs.lstatSync(abs);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
+  const buf = fs.readFileSync(abs);
+  if (buf.includes(0)) return null;
+  const text = buf.toString("utf8");
+  const lines = text.split(/\r?\n/);
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  if (!lines.length) return null;
+  return [
+    `diff --git a/${normRel} b/${normRel}`,
+    "--- /dev/null",
+    `+++ b/${normRel}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
+  ].join("\n");
+}
+
+export function runIntegrity(root, options = {}) {
+  const start = Date.now();
+  const explicitBase = options?.base;
+  const env = options?.env ?? process.env;
+
+  if (explicitBase !== undefined && explicitBase !== null && String(explicitBase).trim() === "") {
+    return gitErrorResult(start, "--base requires a non-empty git ref");
+  }
+
+  const gitCheck = runGit(root, ["rev-parse", "--is-inside-work-tree"]);
+  if (gitCheck.error || gitCheck.status !== 0) {
+    if (explicitBase) {
+      return gitErrorResult(start, `cannot compare against --base '${explicitBase}': not a git worktree`, explicitBase);
+    }
     return {
       findings: [],
       fail: 0,
@@ -281,29 +423,96 @@ export function runIntegrity(root) {
     };
   }
 
-  const headCheck = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  const diffArgs =
-    headCheck.status === 0
-      ? ["diff", "HEAD", "--unified=0", "--no-color"]
-      : ["diff", "--cached", "--unified=0", "--no-color"];
-  const diff = spawnSync("git", diffArgs, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const ciBase = explicitBase ? null : detectCiBaseRef(root, env);
+  const baseRef = explicitBase ? String(explicitBase).trim() : (ciBase?.ref ?? null);
 
-  const findings = analyzeDiffIntegrity(diff.stdout ?? "");
+  let diff;
+  if (baseRef) {
+    if (!isCommitRef(root, baseRef)) {
+      if (isShallowRepo(root)) {
+        return gitErrorResult(
+          start,
+          `base ref '${baseRef}' not found (shallow clone). Fetch full history (e.g. actions/checkout with fetch-depth: 0, or git fetch origin ${baseRef}).`,
+          baseRef,
+        );
+      }
+      return gitErrorResult(
+        start,
+        `base ref '${baseRef}' not found. Fetch it or pass a valid --base <ref>.`,
+        baseRef,
+      );
+    }
+    if (!isCommitRef(root, "HEAD")) {
+      return gitErrorResult(start, `HEAD does not point to a commit; cannot compare against base '${baseRef}'.`, baseRef);
+    }
+    const mb = runGit(root, ["merge-base", baseRef, "HEAD"]);
+    if (mb.error || mb.status !== 0 || !(mb.stdout ?? "").trim()) {
+      if (isShallowRepo(root)) {
+        return gitErrorResult(
+          start,
+          `cannot compute merge-base between '${baseRef}' and HEAD in a shallow clone. Fetch full history (e.g. actions/checkout with fetch-depth: 0, or git fetch --unshallow).`,
+          baseRef,
+        );
+      }
+      const reason = (mb.error?.message || mb.stderr || "no common ancestor").trim();
+      return gitErrorResult(start, `cannot compute merge-base between '${baseRef}' and HEAD: ${reason}`, baseRef);
+    }
+    diff = runGit(root, ["diff", mb.stdout.trim(), "--unified=0", "--no-color"], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (diff.error || diff.status !== 0) {
+      const reason = (diff.error?.message || diff.stderr || `exit ${diff.status}`).trim();
+      return gitErrorResult(start, `git diff failed against '${baseRef}': ${reason}`, baseRef);
+    }
+  } else {
+    const headCheck = runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    const diffArgs =
+      headCheck.status === 0
+        ? ["diff", "HEAD", "--unified=0", "--no-color"]
+        : ["diff", "--cached", "--unified=0", "--no-color"];
+    diff = runGit(root, diffArgs, { maxBuffer: 16 * 1024 * 1024 });
+    if (diff.error || diff.status !== 0) {
+      const reason = (diff.error?.message || diff.stderr || `exit ${diff.status}`).trim();
+      return gitErrorResult(start, `git diff failed: ${reason}`);
+    }
+  }
+
+  const diffFiles = new Set();
   const touchedCpp = new Set();
   for (const rawLine of String(diff.stdout ?? "").split(/\r?\n/)) {
     if (!rawLine.startsWith("+++ ")) continue;
     const target = rawLine.slice(4).trim();
     if (target === "/dev/null") continue;
     const rel = target.replace(/^b\//, "");
+    diffFiles.add(rel);
     if (isCppPath(rel)) touchedCpp.add(rel);
   }
+
+  const ls = runGit(root, ["ls-files", "--others", "--exclude-standard", "-z"], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (ls.error || ls.status !== 0) {
+    const reason = (ls.error?.message || ls.stderr || `exit ${ls.status}`).trim();
+    return gitErrorResult(start, `git ls-files failed: ${reason}`, baseRef);
+  }
+
+  const untrackedChunks = [];
+  for (const rel of (ls.stdout ?? "").split("\0")) {
+    if (!rel) continue;
+    const normRel = rel.split(path.sep).join("/");
+    if (diffFiles.has(normRel)) continue;
+    if (!isTestFile(normRel) && !isCoverageFile(normRel) && !isCppPath(normRel) && isDocOrConfigIgnored(normRel)) {
+      continue;
+    }
+    const chunk = buildUntrackedDiffChunk(root, normRel);
+    if (!chunk) continue;
+    untrackedChunks.push(chunk);
+    if (isCppPath(normRel)) touchedCpp.add(normRel);
+  }
+
+  const combinedDiff = [diff.stdout ?? "", ...untrackedChunks].filter(Boolean).join("\n");
+  const findings = analyzeDiffIntegrity(combinedDiff);
+
   for (const rel of [...touchedCpp].sort()) {
     const abs = path.join(root, rel);
     if (!fs.existsSync(abs)) continue;
@@ -319,7 +528,8 @@ export function runIntegrity(root) {
   const fail = findings.filter((f) => f.severity === "FAIL").length;
   const warn = findings.filter((f) => f.severity === "WARN").length;
   const status = fail ? "FAIL" : warn ? "WARN" : "PASS";
-  const header = `${status}  integrity (${Date.now() - start}ms) — ${
+  const baseSuffix = baseRef ? `, base=${baseRef}` : "";
+  const header = `${status}  integrity (${Date.now() - start}ms${baseSuffix}) — ${
     findings.length === 0
       ? "no test tampering, bare suppressions, or lowered thresholds in diff"
       : `${fail} fail, ${warn} warn`

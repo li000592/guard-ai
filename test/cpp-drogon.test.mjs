@@ -283,7 +283,7 @@ test("detects nested Drogon CMakeLists and ignores target/ during detection and 
   assert.ok(lint.text.includes("1 C++ files"), lint.text);
 });
 
-test("pure Drogon doctor and check pass without package.json, feature-map, or UI screenshot", async () => {
+test("pure Drogon doctor and check pass without package.json or UI screenshot while scaffolding C++ feature-map", async () => {
   const dir = makeTemp("ui-g-drogon-check-");
   fs.writeFileSync(path.join(dir, "CMakeLists.txt"), "find_package(Drogon REQUIRED)\n");
   fs.mkdirSync(path.join(dir, "controllers"), { recursive: true });
@@ -297,7 +297,7 @@ test("pure Drogon doctor and check pass without package.json, feature-map, or UI
   assert.ok(doc.text.includes("PASS  clang-format config"), doc.text);
   assert.ok(doc.text.includes("PASS  Drogon C++ rules"), doc.text);
   assert.ok(!doc.text.includes("guard-ai dependency"), doc.text);
-  assert.ok(!doc.text.includes("docs/feature-map.md"), doc.text);
+  assert.ok(doc.text.includes("WARN  docs/feature-map.md"), doc.text);
 
   const check = await runCheck(dir);
   assert.equal(check.exitCode, 0, check.text);
@@ -305,7 +305,7 @@ test("pure Drogon doctor and check pass without package.json, feature-map, or UI
   assert.ok(check.text.includes("integrity"), check.text);
   assert.ok(check.text.includes("clang-tidy"), check.text);
   assert.ok(check.text.includes("PASS  doc path refs"), check.text);
-  assert.ok(!check.text.includes("docs/feature-map.md"), check.text);
+  assert.ok(check.text.includes("WARN  docs/feature-map.md"), check.text);
   assert.ok(!check.text.includes("verification evidence"), check.text);
 });
 
