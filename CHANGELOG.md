@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 - **Stale managed file pruning in `gai upgrade`**: compare `.guardrails/manifest.json` against the current plan to automatically remove unmodified obsolete managed files (including legacy `.guardrails/eslint-plugin-ui-guardrails.mjs` and nested `.github/workflows/ui-guardrails.yml`) while preserving user-edited files with a `WARN`.
 - **`.npmrc` registry & `--base` support in `gai verify-deps`**: read `registry=` and `@scope:registry=` from `gitRoot`/`root` `.npmrc` (intentionally ignoring auth/token lines) and diff against `--base <ref>` via `git merge-base`.
