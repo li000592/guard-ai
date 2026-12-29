@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-29
+
 ### Fixed
 - **Node 18 CLI startup crash**: lazy-load `src/wizard.mjs` only when `mode === "wizard"` so `--help`, `--version`, `init --yes --dry-run`, `doctor`, and `integrity` work on Node 18.
 - **Orthogonal preset wiring**: add `parseStackPresets()` in `src/detect.mjs` to support `--stack react,drogon`, `openwrt`, `cpp`, and legacy aliases; forward wizard `presets` into `buildPlan()` and `runInit()`.
