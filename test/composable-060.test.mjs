@@ -146,7 +146,13 @@ test("0.6.0 lint.level (essential / recommended / strict) and lint.rules overrid
   }
 });
 
-test("0.6.0 native guard.config.ts loads cleanly via loadUserConfig and gai lint", async () => {
+const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+const supportsNativeTsConfig = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 18);
+
+test(
+  "0.6.0 native guard.config.ts loads cleanly via loadUserConfig and gai lint",
+  { skip: supportsNativeTsConfig ? false : "native TypeScript config requires Node.js >= 22.18" },
+  async () => {
   const dir = makeTemp("gai-060-ts-config-");
   try {
     fs.mkdirSync(path.join(dir, "src"), { recursive: true });

@@ -21,14 +21,38 @@ function normalizeSlashes(p) {
   return String(p ?? "").split("\\").join("/").replace(/^\.\//, "");
 }
 
-function expandBraces(pattern) {
+const MAX_BRACE_EXPANSIONS = 128;
+const MAX_REGEX_LENGTH = 512;
+const NESTED_QUANTIFIER_RE = /\([^()]*[+*][^()]*\)[+*?]/;
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "await",
+  "yield",
+  "new",
+  "else",
+  "do",
+]);
+
+function expandBraces(pattern, budget = { remaining: MAX_BRACE_EXPANSIONS }) {
+  if (budget.remaining <= 0) return [pattern];
   const m = pattern.match(/\{([^{}]+)\}/);
-  if (!m) return [pattern];
+  if (!m) {
+    budget.remaining -= 1;
+    return [pattern];
+  }
   const prefix = pattern.slice(0, m.index);
   const suffix = pattern.slice(m.index + m[0].length);
   const out = [];
   for (const part of m[1].split(",")) {
-    out.push(...expandBraces(prefix + part.trim() + suffix));
+    if (budget.remaining <= 0) break;
+    out.push(...expandBraces(prefix + part.trim() + suffix, budget));
   }
   return out;
 }
@@ -98,9 +122,15 @@ function lineOfOffset(starts, offset) {
   return lo + 1;
 }
 
+function isRegexStart(prevToken) {
+  if (!prevToken) return true;
+  if (REGEX_PRECEDING_KEYWORDS.has(prevToken)) return true;
+  return /^[({[,:;?=!&|%+\-*^~<>]$/.test(prevToken);
+}
+
 /**
- * Strip JS/TS comments and string literal interiors while preserving newlines
- * and character offsets so regex match line numbers stay exact.
+ * Strip JS/TS comments, regex literal interiors, and string literal interiors
+ * while preserving newlines and character offsets so line numbers stay exact.
  */
 export function stripJsCode(source, { stripStrings = true } = {}) {
   const text = String(source ?? "");
@@ -111,9 +141,14 @@ export function stripJsCode(source, { stripStrings = true } = {}) {
     }
   };
   let i = 0;
+  let prevToken = "";
   while (i < text.length) {
     const c = text[i];
     const next = text[i + 1];
+    if (/\s/.test(c)) {
+      i += 1;
+      continue;
+    }
     if (c === "/" && next === "/") {
       let j = i + 2;
       while (j < text.length && text[j] !== "\n") j += 1;
@@ -127,6 +162,32 @@ export function stripJsCode(source, { stripStrings = true } = {}) {
       blank(i, stop);
       i = stop;
       continue;
+    }
+    if (c === "/" && isRegexStart(prevToken)) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < text.length && text[j] !== "\n") {
+        if (text[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (text[j] === "[") inClass = true;
+        else if (text[j] === "]" && inClass) inClass = false;
+        else if (text[j] === "/" && !inClass) {
+          j += 1;
+          while (j < text.length && /[A-Za-z]/.test(text[j])) j += 1;
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        if (stripStrings) blank(i, j);
+        prevToken = "literal";
+        i = j;
+        continue;
+      }
     }
     if (c === "'" || c === '"' || c === "`") {
       let j = i + 1;
@@ -144,9 +205,18 @@ export function stripJsCode(source, { stripStrings = true } = {}) {
       if (stripStrings) {
         blank(i, j);
       }
+      prevToken = "literal";
       i = j;
       continue;
     }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i + 1;
+      while (j < text.length && /[A-Za-z0-9_$]/.test(text[j])) j += 1;
+      prevToken = text.slice(i, j);
+      i = j;
+      continue;
+    }
+    prevToken = c;
     i += 1;
   }
   return out.join("");
@@ -299,11 +369,24 @@ export function validateCustomRuleSchemas(raw) {
           (typeof rule.match === "string" && rule.match.length > 0);
         if (!validMatch) {
           warnings.push(`customRules[${idx}] ('${rule.id ?? "?"}') missing 'match' regex or string`);
-        } else if (typeof rule.match === "string") {
-          try {
-            new RegExp(rule.match, typeof rule.flags === "string" ? rule.flags : "");
-          } catch (err) {
-            warnings.push(`customRules[${idx}] ('${rule.id ?? "?"}') invalid regex: ${err.message}`);
+        } else {
+          const patternSrc = rule.match instanceof RegExp ? rule.match.source : rule.match;
+          if (patternSrc.length > MAX_REGEX_LENGTH) {
+            warnings.push(
+              `customRules[${idx}] ('${rule.id ?? "?"}') regex length ${patternSrc.length} exceeds safe limit (${MAX_REGEX_LENGTH})`,
+            );
+          }
+          if (NESTED_QUANTIFIER_RE.test(patternSrc)) {
+            warnings.push(
+              `customRules[${idx}] ('${rule.id ?? "?"}') regex may be vulnerable to catastrophic backtracking (nested quantifier)`,
+            );
+          }
+          if (typeof rule.match === "string") {
+            try {
+              new RegExp(rule.match, typeof rule.flags === "string" ? rule.flags : "");
+            } catch (err) {
+              warnings.push(`customRules[${idx}] ('${rule.id ?? "?"}') invalid regex: ${err.message}`);
+            }
           }
         }
         if (typeof rule.message !== "string" || !rule.message.trim()) {

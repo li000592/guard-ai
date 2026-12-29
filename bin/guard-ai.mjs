@@ -157,6 +157,7 @@ async function main() {
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,
       stack,
       presets,
+      prune: isUpgrade,
       userConfig,
     });
     console.log(BANNER);
@@ -223,7 +224,7 @@ async function main() {
   } else if (opts.cmd === "verify-deps") {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all });
+    const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all, base: opts.base ?? null });
     console.log(formatStatusOutput(res.text, styler));
     appendAutoLog(
       root,

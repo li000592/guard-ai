@@ -8,6 +8,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Stale managed file pruning in `gai upgrade`**: compare `.guardrails/manifest.json` against the current plan to automatically remove unmodified obsolete managed files (including legacy `.guardrails/eslint-plugin-ui-guardrails.mjs` and nested `.github/workflows/ui-guardrails.yml`) while preserving user-edited files with a `WARN`.
+- **`.npmrc` registry & `--base` support in `gai verify-deps`**: read `registry=` and `@scope:registry=` from `gitRoot`/`root` `.npmrc` (intentionally ignoring auth/token lines) and diff against `--base <ref>` via `git merge-base`.
+
+### Fixed
+- **Node 20 CI green**: skip the native `guard.config.ts` execution test on Node `< 22.18` in `test/composable-060.test.mjs`.
+- **Hardened `src/custom-rules.mjs`**: skip regex literals inside `stripJsCode()`, cap `expandBraces()` at 128 patterns, and warn in `validateCustomRuleSchemas()` on regexes longer than 512 chars or containing nested quantifiers (ReDoS guard).
+- **Clearer `gai doctor` upgrade hints**: warn on nested `.github/workflows/ui-guardrails.yml` below `gitRoot`, and unify upgrade hints to `run gai upgrade`.
+
 ## [0.7.3] - 2026-12-29
 
 ### Added

@@ -1,12 +1,65 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { findGitRoot } from "./detect.mjs";
 
+const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const LOCAL_SPEC_RE = /^(?:workspace:|file:|link:|portal:|patch:|git\+|github:|https?:\/\/)/i;
 const NEW_PKG_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 
 function isValidNpmName(name) {
   return /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/.test(name);
+}
+
+/**
+ * Read registry and `@scope:registry` mappings from `.npmrc` in `gitRoot` and `root`.
+ * Intentionally ignores auth keys (`_authToken`, `_auth`, passwords) so secrets are never read or logged.
+ */
+export function readNpmrcRegistries(root) {
+  const result = { defaultRegistry: DEFAULT_REGISTRY, scoped: {} };
+  const dirs = [];
+  const gitRoot = findGitRoot(root);
+  if (gitRoot && path.resolve(gitRoot) !== path.resolve(root)) dirs.push(gitRoot);
+  dirs.push(root);
+  for (const dir of dirs) {
+    const file = path.join(dir, ".npmrc");
+    if (!fs.existsSync(file)) continue;
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+      if (/auth|password|_token/i.test(line)) continue;
+      const scopedM = line.match(/^(@[a-z0-9-~][a-z0-9-._~]*):registry\s*=\s*(.+)$/i);
+      if (scopedM) {
+        const url = scopedM[2].trim().replace(/\/+$/, "");
+        if (/^https?:\/\//i.test(url)) result.scoped[scopedM[1].toLowerCase()] = url;
+        continue;
+      }
+      const defM = line.match(/^registry\s*=\s*(.+)$/i);
+      if (defM) {
+        const url = defM[1].trim().replace(/\/+$/, "");
+        if (/^https?:\/\//i.test(url)) result.defaultRegistry = url;
+      }
+    }
+  }
+  return result;
+}
+
+export function resolveRegistryForPackage(name, registries) {
+  if (!registries) return DEFAULT_REGISTRY;
+  if (name.startsWith("@")) {
+    const slash = name.indexOf("/");
+    if (slash > 1) {
+      const scope = name.slice(0, slash).toLowerCase();
+      if (registries.scoped?.[scope]) return registries.scoped[scope];
+    }
+  }
+  return registries.defaultRegistry || DEFAULT_REGISTRY;
 }
 
 /**
@@ -60,11 +113,12 @@ export function collectPackageJsonDeps(root) {
 
 export async function verifyNpmPackages(
   names,
-  { fetchImpl = globalThis.fetch, nowMs = Date.now(), registry = "https://registry.npmjs.org" } = {},
+  { fetchImpl = globalThis.fetch, nowMs = Date.now(), registry = DEFAULT_REGISTRY, registries = null } = {},
 ) {
   const unique = [...new Set(names.filter(Boolean))];
   const results = [];
   const concurrency = 6;
+  const effectiveRegistries = registries ?? { defaultRegistry: registry, scoped: {} };
 
   for (let i = 0; i < unique.length; i += concurrency) {
     const batch = unique.slice(i, i + concurrency);
@@ -77,8 +131,9 @@ export async function verifyNpmPackages(
             reason: `Invalid npm package name '${name}'.`,
           };
         }
+        const pkgRegistry = resolveRegistryForPackage(name, effectiveRegistries);
         const encoded = name.startsWith("@") ? `@${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name);
-        const url = `${registry.replace(/\/+$/, "")}/${encoded}`;
+        const url = `${pkgRegistry.replace(/\/+$/, "")}/${encoded}`;
         try {
           const res = await fetchImpl(url, {
             headers: { Accept: "application/json" },
@@ -142,20 +197,47 @@ export async function verifyNpmPackages(
   return results;
 }
 
-export async function runVerifyDeps(root, { packages = [], all = false, fetchImpl = globalThis.fetch } = {}) {
+export async function runVerifyDeps(
+  root,
+  { packages = [], all = false, base = null, fetchImpl = globalThis.fetch, registries = undefined } = {},
+) {
   const start = Date.now();
   let targets = [...packages];
   let sourceLabel = "explicit args";
 
   if (!targets.length && !all) {
-    const diff = spawnSync("git", ["diff", "HEAD", "--unified=0", "--no-color", "--", "package.json"], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    if (diff.status === 0 && diff.stdout) {
-      const known = new Set(collectPackageJsonDeps(root));
-      targets = extractAddedDepsFromDiff(diff.stdout).filter((n) => known.size === 0 || known.has(n));
-      if (targets.length) sourceLabel = "git diff package.json";
+    let baseRef = "HEAD";
+    if (base) {
+      const mb = spawnSync("git", ["merge-base", base, "HEAD"], { cwd: root, encoding: "utf8" });
+      baseRef = mb.status === 0 && mb.stdout.trim() ? mb.stdout.trim() : base;
+      sourceLabel = mb.status === 0 && mb.stdout.trim() ? `git diff ${base}...HEAD package.json` : `git diff ${base} package.json`;
+    }
+    const basePkgRes = spawnSync("git", ["show", `${baseRef}:package.json`], { cwd: root, encoding: "utf8" });
+    if (basePkgRes.status === 0 && basePkgRes.stdout) {
+      try {
+        const basePkg = JSON.parse(basePkgRes.stdout);
+        const baseDeps = new Set();
+        for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+          const map = basePkg[section];
+          if (!map || typeof map !== "object") continue;
+          for (const name of Object.keys(map)) baseDeps.add(name);
+        }
+        targets = collectPackageJsonDeps(root).filter((n) => !baseDeps.has(n));
+        if (targets.length && sourceLabel === "explicit args") sourceLabel = "git diff package.json";
+      } catch {
+        // Fall back to line diff if base package.json is not valid JSON
+      }
+    }
+    if (!targets.length && basePkgRes.status !== 0) {
+      const diff = spawnSync("git", ["diff", baseRef, "--unified=0", "--no-color", "--", "package.json"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      if (diff.status === 0 && diff.stdout) {
+        const known = new Set(collectPackageJsonDeps(root));
+        targets = extractAddedDepsFromDiff(diff.stdout).filter((n) => known.size === 0 || known.has(n));
+        if (targets.length && sourceLabel === "explicit args") sourceLabel = "git diff package.json";
+      }
     }
   }
 
@@ -174,7 +256,8 @@ export async function runVerifyDeps(root, { packages = [], all = false, fetchImp
     };
   }
 
-  const results = await verifyNpmPackages(targets, { fetchImpl });
+  const resolvedRegistries = registries ?? readNpmrcRegistries(root);
+  const results = await verifyNpmPackages(targets, { fetchImpl, registries: resolvedRegistries });
   const fail = results.filter((r) => r.status === "FAIL").length;
   const warn = results.filter((r) => r.status === "WARN").length;
   const lines = results.map((r) => `${r.status.padEnd(4)}  ${r.name} — ${r.reason}`);

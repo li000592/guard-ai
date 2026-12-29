@@ -928,6 +928,49 @@ export function buildPlan(root, options = {}) {
     }
   }
 
+  if (options.prune) {
+    const activeRels = new Set(plans.map((p) => p.rel));
+    const gitRootForPrune = findGitRoot(root);
+    const isNestedSubdir = Boolean(gitRootForPrune && realPath(gitRootForPrune) !== realPath(root));
+    const staleCandidates = new Set(Object.keys(manifest.files ?? {}));
+    if (exists(path.join(root, ".guardrails", "eslint-plugin-ui-guardrails.mjs"))) {
+      staleCandidates.add(".guardrails/eslint-plugin-ui-guardrails.mjs");
+    }
+    if (isNestedSubdir && exists(path.join(root, ".github", "workflows", "ui-guardrails.yml"))) {
+      staleCandidates.add(".github/workflows/ui-guardrails.yml");
+    }
+    for (const rel of staleCandidates) {
+      if (activeRels.has(rel)) continue;
+      const abs = path.join(root, rel);
+      if (!exists(abs)) {
+        plans.push({ rel, action: "prune-entry", note: "stale manifest entry (already absent)", kind: "stale" });
+        continue;
+      }
+      const rec = manifest.files?.[rel];
+      const diskHash = sha(readText(abs));
+      const isUnmodifiedManaged =
+        rec && (diskHash === rec.hash || (rec.formattedHash && diskHash === rec.formattedHash));
+      const isKnownLegacy =
+        rel === ".guardrails/eslint-plugin-ui-guardrails.mjs" ||
+        (isNestedSubdir && rel === ".github/workflows/ui-guardrails.yml");
+      if (isUnmodifiedManaged || (isKnownLegacy && !rec)) {
+        plans.push({
+          rel,
+          action: "prune",
+          note: "obsolete managed file removed by upgrade",
+          kind: "stale",
+        });
+      } else {
+        plans.push({
+          rel,
+          action: "warn-stale",
+          note: "WARN: obsolete managed file was edited — kept untouched (review manually)",
+          kind: "stale",
+        });
+      }
+    }
+  }
+
   return { info, caps, kind, presets, openwrt, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
 
@@ -998,6 +1041,16 @@ function applyPlan(root, plan, strictReact, tools) {
   };
   const writtenItems = [];
   for (const item of plan.plans) {
+    if (item.action === "prune") {
+      const abs = path.join(root, item.rel);
+      if (exists(abs)) fs.rmSync(abs, { force: true });
+      delete manifest.files[item.rel];
+      continue;
+    }
+    if (item.action === "prune-entry") {
+      delete manifest.files[item.rel];
+      continue;
+    }
     if (!["create", "overwrite", "merge"].includes(item.action)) continue;
     const abs = path.join(root, item.rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
