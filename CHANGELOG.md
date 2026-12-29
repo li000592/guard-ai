@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
 ### Added
 - **Extensible rule framework**:
   - Third-party plugin pass-through (`lint.plugins` and third-party `lint.rules`) for both ESLint flat config and Oxlint `jsPlugins`, including `extends` merging.
