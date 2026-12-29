@@ -52,17 +52,25 @@ Install guard-ai into this repository:
 # Official install (required so CI and npm scripts run pinned local `gai`)
 pnpm add -D guard-ai              # or: npm i -D guard-ai
 
-# Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
+# Interactive setup wizard (shows detected stack/layout/CI sources & previews file counts)
+./node_modules/.bin/gai init
+
+# Non-interactive scaffold (required in CI / agent shells)
 ./node_modules/.bin/gai init --yes   # preview first: ./node_modules/.bin/gai init --dry-run
+./node_modules/.bin/gai upgrade --yes  # refresh managed templates safely (preserves edited files)
 
 # Unified all-in-one check (lint + diff integrity + doc refs + feature-map + evidence + verify --doctor)
+# On a freshly initialized clean repo, untouched placeholders & initial missing evidence report TODO (exit 0).
 npm run guardrails:check          # runs local `gai check`
 
-# Individual commands (CI uses ./node_modules/.bin/gai check)
-./node_modules/.bin/gai lint         # runs vp lint (if present) + guard-ai custom ESLint rules
-./node_modules/.bin/gai integrity    # catches AI test cheating (.skip/.only, lowered coverage, bare suppressions)
+# Individual commands (CI uses ./node_modules/.bin/gai check --base origin/main)
+./node_modules/.bin/gai lint         # runs vp lint / oxlint (via parity gate) or guard-ai ESLint rules
+./node_modules/.bin/gai integrity --base origin/main  # catch committed .skip/.only, lowered coverage, bare suppressions
+./node_modules/.bin/gai integrity --staged            # pre-commit: check only staged index changes
+./node_modules/.bin/gai check --skip integrity        # single-commit staged exports (always prints SKIP)
 ./node_modules/.bin/gai verify-deps  # verifies package.json deps exist on npm (blocks 404 hallucinated packages)
-./node_modules/.bin/gai doctor       # checks install health, config, placeholder map & evidence
+./node_modules/.bin/gai doctor       # checks install health, config keys, Electron layout & stale doc refs
+./node_modules/.bin/gai baseline     # snapshots legacy violations at configured strictness level
 
 # 📊 Burn-in calibration mode
 ./node_modules/.bin/gai burn-in status
@@ -76,28 +84,56 @@ npx guard-ai@latest init . --dry-run
 
 ---
 
-## ⚙️ Configuration (`guard.config.mjs`)
+## ⚙️ Configuration (`guard.config.ts` / `guard.config.mjs`)
 
-Just like `vite.config.ts`, `gai init` scaffolds a clean `guard.config.mjs` with full TypeScript autocomplete:
+Author configs with composable presets from **`guard-ai/presets`** (`electron`, `react`, `tauri`, `web`, `drogon`), grouped blocks (`lint`, `verify`, `integrity`, `agents`, `ci`), or legacy flat keys (fully backward compatible):
 
 ```js
 import { defineConfig } from "guard-ai";
+import { electron, react } from "guard-ai/presets";
 
 export default defineConfig({
-  stack: "tauri", // "tauri" | "web" | "electron"
-  tools: ["antigravity", "cursor", "claude", "copilot"],
-  burnIn: true,
-  strictReact: false,
-  explanatoryComments: false,
-  verify: {
-    cmd: "pnpm dev",
-    url: "http://127.0.0.1:5173",
+  extends: [
+    electron({
+      main: "src/electron",
+      preload: "src/electron/preload.ts",
+      renderer: "src/renderer",
+    }),
+    react({ effects: "ban" }),
+  ],
+  lint: {
+    level: "recommended", // "essential" | "recommended" | "strict"
+    rules: { "ui-guardrails/no-product-use-effect": "warn" },
   },
+  verify: {
+    run: "npm run verify -- {feature}",
+    features: "features.yaml",
+    evidence: "artifacts",
+  },
+  integrity: {
+    base: "origin/main", // default base ref for CI
+    strictCi: true,      // fail (not warn) in CI if base ref cannot be resolved
+  },
+  agents: { tools: ["copilot", "claude"], compact: true },
+  ci: "none",
 });
 ```
 
-*(Also works zero-install via `/** @type {import("guard-ai").GuardConfig} */ export default { ... }`.)*
-Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > auto-detect**.
+### Vite+ / Oxlint Integration
+
+Pass the same config object directly to `createOxlintConfig()` from **`guard-ai/oxlint`**:
+
+```ts
+import { defineConfig } from "vite-plus";
+import { createOxlintConfig } from "guard-ai/oxlint";
+import guardConfig from "./guard.config.mjs";
+
+export default defineConfig({
+  lint: createOxlintConfig(guardConfig),
+});
+```
+
+*(Native `guard.config.ts` works on Node ≥ 22.18. Precedence: **CLI flags > `guard.config` > `.guardrails/manifest.json` > auto-detect**.)*
 
 ---
 
@@ -105,16 +141,16 @@ Precedence: **CLI flags > `guard.config.mjs` > `.guardrails/manifest.json` > aut
 
 | Path | Purpose |
 | --- | --- |
-| `guard.config.mjs` | Vite-style single source of configuration (`stack`, `tools`, `burnIn`, `strictReact`, `explanatoryComments`, `multiProduct`, `uiDir`, `cppDir`, `dirs`, `verify` including `screenshotCmd`) |
-| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (merged via markers) |
+| `guard.config.mjs` / `.ts` | Single source of configuration (`extends`, `lint`, `verify`, `integrity`, `agents`, `ci`, plus legacy flat keys) |
+| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (skip with `--no-agent`) |
 | `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
-| `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`) |
-| `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (also bans empty `catch {}`, `eval`, `implied-eval`) |
-| `src/templates/clang-tidy.yaml` | High-ROI C++20/23 `.clang-tidy` baseline (`cert-env33-c`, owning-memory, casts, concurrency) |
-| `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` verification scaffold |
+| `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`, `no-implied-eval`) |
+| `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (respects `.gitignore`, `.worktrees/`, `dist-*/`) |
+| `.clang-tidy` / `.clang-format` | High-ROI C++20/23 baseline (only scaffolded when C/C++ sources are detected) |
+| `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` (skip with `--no-verify` or `verify.run`) |
 | `docs/feature-map.md` | Per-kind sitemap/contract template (`ui`, `cpp` routes/MQTT/UCI, or combined `fullstack`) |
 | `.agents/`, `.cursor/`, `.claude/`, `.github/prompts/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 6 workflows |
-| `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, or `--no-ci`) |
+| `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, `ci: "none"`, or `--no-ci`) |
 
 ---
 
