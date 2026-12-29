@@ -72,6 +72,9 @@ export function formatBurnInOutput(text, styler = createStyler()) {
       if (line.startsWith("burn-in: 0 hits")) {
         return `✅ ${styler.green(line)}`;
       }
+      if (line.startsWith("burn-in: warn")) {
+        return `⚠️ ${styler.bold(styler.yellow(line))}`;
+      }
       if (line.startsWith("burn-in: hit")) {
         return `❌ ${styler.bold(styler.red(line))}`;
       }

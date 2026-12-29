@@ -8,6 +8,10 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Scoped `drogon/no-stdout-logging`**: skip non-Drogon CMake subprojects (e.g. standalone OpenWrt daemons without Drogon/Trantor headers or dependencies) when running `gai lint` from a shared `services/` directory.
+- **Burn-in hint severity icon**: show `⚠️ burn-in: warn` instead of `❌ burn-in: hit` when all findings are warnings.
+
 ## [0.6.1] - 2026-12-29
 
 ### Added

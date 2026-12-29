@@ -172,10 +172,16 @@ export function formatBurnInHint(root, enabled = undefined, rules = []) {
   if (byRule.size === 0) {
     return `burn-in: 0 hits · ${stats} -> ${LOG_REL}`;
   }
+  const hasError = rules.some((r) => {
+    if (!r || !r.ruleId) return false;
+    const sev = String(r.severity ?? "error").toLowerCase();
+    return sev === "error" || sev === "fail";
+  });
   const sorted = [...byRule.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const shown = sorted.slice(0, 5).map(([id, n]) => `${id} (${n})`);
   const more = sorted.length > 5 ? `, +${sorted.length - 5} more` : "";
-  return `burn-in: hit ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>`;
+  const label = hasError ? "hit" : "warn";
+  return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>`;
 }
 
 export function formatReport(root) {

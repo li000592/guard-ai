@@ -171,3 +171,58 @@ test("0.6.1 P1: gai check --skip integrity prints SKIP and gai integrity --stage
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("0.6.2: drogon/no-stdout-logging skips non-Drogon CMake subprojects while flagging Drogon targets", async () => {
+  const { runDrogonLint } = await import("../src/drogon-lint.mjs");
+  const dir = makeTemp("gai-062-drogon-scope-");
+  try {
+    fs.mkdirSync(path.join(dir, "mqtt-uci-cpp", "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "mqtt-uci-cpp", "CMakeLists.txt"),
+      "cmake_minimum_required(VERSION 3.16)\nproject(mqtt_uci)\nadd_executable(mqtt_uci src/uci.cpp)\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "mqtt-uci-cpp", "src", "uci.cpp"),
+      "#include <iostream>\nvoid log() { std::cerr << \"err\" << std::endl; }\n",
+    );
+
+    fs.mkdirSync(path.join(dir, "drogon-server", "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "drogon-server", "CMakeLists.txt"),
+      "cmake_minimum_required(VERSION 3.16)\nfind_package(Drogon REQUIRED)\nadd_executable(srv src/app.cpp)\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, "drogon-server", "src", "app.cpp"),
+      "#include <iostream>\nvoid log() { std::cout << \"hi\" << std::endl; }\n",
+    );
+
+    const res = runDrogonLint(dir);
+    assert.equal(res.exitCode, 0, res.text);
+    const hits = res.findings.filter((f) => f.rule === "drogon/no-stdout-logging");
+    assert.equal(hits.length, 1, res.text);
+    assert.equal(hits[0].file, "drogon-server/src/app.cpp");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("0.6.2: burn-in hint uses warning icon for warn-only findings and error icon when errors exist", async () => {
+  const { formatBurnInHint } = await import("../src/telemetry.mjs");
+  const { createStyler, formatBurnInOutput } = await import("../src/ui.mjs");
+  const dir = makeTemp("gai-062-burnin-icon-");
+  try {
+    const styler = createStyler({ env: { FORCE_COLOR: "1" }, isTTY: true });
+    const warnHint = formatBurnInHint(dir, true, [{ ruleId: "drogon/no-stdout-logging", severity: "warn" }]);
+    assert.ok(warnHint.startsWith("burn-in: warn "), warnHint);
+    const warnStyled = formatBurnInOutput(warnHint, styler);
+    assert.ok(warnStyled.includes("⚠️"), warnStyled);
+    assert.ok(!warnStyled.includes("❌"), warnStyled);
+
+    const errHint = formatBurnInHint(dir, true, [{ ruleId: "drogon/no-blocking-sleep", severity: "error" }]);
+    assert.ok(errHint.startsWith("burn-in: hit "), errHint);
+    const errStyled = formatBurnInOutput(errHint, styler);
+    assert.ok(errStyled.includes("❌"), errStyled);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

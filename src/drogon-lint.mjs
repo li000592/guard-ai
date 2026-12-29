@@ -296,7 +296,7 @@ function eachSyncCall(stripped, onCall) {
   }
 }
 
-function scanSyncApis(rel, source, scanned, findings) {
+function scanSyncApis(rel, source, scanned, findings, checkStdoutLogging = true) {
   const { stripped, scopes, lineOf } = scanned;
   const testFile = isCppTestPath(rel, source);
   const mainFile = isMainFile(rel);
@@ -352,7 +352,7 @@ function scanSyncApis(rel, source, scanned, findings) {
   });
 
   if (!testFile) {
-    scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings);
+    scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings, checkStdoutLogging);
   }
 }
 
@@ -415,7 +415,7 @@ function nameIsFuture(stripped, scopes, index, name) {
   return false;
 }
 
-function scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings) {
+function scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findings, checkStdoutLogging = true) {
   if (!mainFile) {
     SLEEP_NAME_RE.lastIndex = 0;
     let match;
@@ -485,17 +485,19 @@ function scanDrogonRuntimeSafety(rel, stripped, scopes, lineOf, mainFile, findin
       );
     }
 
-    STDOUT_LOG_RE.lastIndex = 0;
-    let logMatch;
-    while ((logMatch = STDOUT_LOG_RE.exec(stripped))) {
-      push(
-        findings,
-        "WARN",
-        "drogon/no-stdout-logging",
-        rel,
-        lineOf(logMatch.index),
-        "prefer Drogon/Trantor LOG_INFO / LOG_WARN / LOG_ERROR over std::cout / std::cerr",
-      );
+    if (checkStdoutLogging) {
+      STDOUT_LOG_RE.lastIndex = 0;
+      let logMatch;
+      while ((logMatch = STDOUT_LOG_RE.exec(stripped))) {
+        push(
+          findings,
+          "WARN",
+          "drogon/no-stdout-logging",
+          rel,
+          lineOf(logMatch.index),
+          "prefer Drogon/Trantor LOG_INFO / LOG_WARN / LOG_ERROR over std::cout / std::cerr",
+        );
+      }
     }
   }
 }
@@ -912,10 +914,37 @@ export function lintCppFile(rel, source, options = {}) {
       /\bDROGON_TEST\s*\(/.test(source);
     if (hasDrogonTest || !hasGtest) scanTests(rel, source, scanned, findings);
   } else {
-    scanSyncApis(rel, source, scanned, findings);
+    scanSyncApis(rel, source, scanned, findings, options.checkStdoutLogging !== false);
   }
   if (options.multiProduct) scanMultiProduct(rel, scanned, dirs, findings);
   return findings;
+}
+
+const DROGON_CMAKE_RE = /\b(?:drogon|trantor)\b/i;
+
+function resolveDrogonStdoutCheck(root, abs, source, cmakeCache) {
+  if (DROGON_INCLUDE_RE.test(source)) return true;
+  const resolvedRoot = path.resolve(root);
+  let cur = path.dirname(path.resolve(abs));
+  while (true) {
+    const cmakePath = path.join(cur, "CMakeLists.txt");
+    if (fs.existsSync(cmakePath)) {
+      if (!cmakeCache.has(cmakePath)) {
+        try {
+          const text = fs.readFileSync(cmakePath, "utf8");
+          cmakeCache.set(cmakePath, DROGON_CMAKE_RE.test(text));
+        } catch {
+          cmakeCache.set(cmakePath, true);
+        }
+      }
+      return cmakeCache.get(cmakePath);
+    }
+    if (cur === resolvedRoot) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return true;
 }
 
 function resolveLintOptions(root, options = {}) {
@@ -937,10 +966,15 @@ export function runDrogonLint(root, options = {}) {
   const start = Date.now();
   const findings = [];
   const lintOpts = resolveLintOptions(root, options);
+  const cmakeCache = new Map();
   const files = walkCppFiles(root);
   for (const file of files) {
     const source = fs.readFileSync(file.abs, "utf8");
-    findings.push(...lintCppFile(file.rel, source, lintOpts));
+    const checkStdoutLogging =
+      options.checkStdoutLogging !== undefined
+        ? Boolean(options.checkStdoutLogging)
+        : resolveDrogonStdoutCheck(root, file.abs, source, cmakeCache);
+    findings.push(...lintCppFile(file.rel, source, { ...lintOpts, checkStdoutLogging }));
   }
   const fail = findings.filter((f) => f.severity === "FAIL").length;
   const warn = findings.filter((f) => f.severity === "WARN").length;
