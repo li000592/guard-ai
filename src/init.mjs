@@ -17,7 +17,7 @@ import {
   resolveCapabilities,
   resolveKind,
 } from "./detect.mjs";
-import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSync, renderConfigSource } from "./config.mjs";
+import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSync, renderConfigSource, resolveCopilotSkillsDir } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILL_IDS, renderSkills } from "./prompts.mjs";
 import { electronInstructionFiles, electronInstructionRouteLines } from "./electron-instructions.mjs";
@@ -237,10 +237,11 @@ Slash commands in \`.claude/commands/\`: ${SKILL_IDS.map((id) => "/" + id).join(
 `;
 }
 
-function copilotPointer(tools) {
-  const skillHome = tools.includes("antigravity")
-    ? "Skills in `.agents/skills/` (shared with Copilot; do not duplicate under `.github/prompts/`)."
-    : "Skills in `.github/skills/`.";
+function copilotPointer(tools, skillsDir = ".github/skills") {
+  const skillHome =
+    skillsDir === ".agents/skills" && tools.includes("antigravity")
+      ? "Skills in `.agents/skills/` (shared with Copilot; do not duplicate under `.github/prompts/`)."
+      : `Skills in \`${skillsDir}/\`.`;
   return `# GitHub Copilot
 
 Follow \`AGENTS.md\`. For deeper rationale and case studies, read \`.guardrails/BACKGROUND.md\`.
@@ -676,6 +677,7 @@ export function buildPlan(root, options = {}) {
     lintCmd: cfg.lintCmd,
     compactAgents,
     allowTicketId: Boolean(cfg.allowTicketId),
+    agents: cfg.agents,
     devCmd,
     devUrl: info.devUrl,
     verify: cfg.verify,
@@ -767,8 +769,9 @@ export function buildPlan(root, options = {}) {
       for (const skill of skills) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
     }
     if (tools.includes("copilot")) {
-      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(tools), manifest, force);
-      if (tools.includes("antigravity")) {
+      const copilotSkillsDir = resolveCopilotSkillsDir(root, cfg, tools);
+      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(tools, copilotSkillsDir), manifest, force);
+      if (copilotSkillsDir === ".agents/skills" && tools.includes("antigravity")) {
         plans.push({
           rel: ".github/skills",
           action: "skip-existing",
@@ -777,7 +780,7 @@ export function buildPlan(root, options = {}) {
         });
       } else {
         for (const skill of skills) {
-          planWrite(plans, root, ".github/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
+          planWrite(plans, root, copilotSkillsDir + "/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
         }
       }
     }

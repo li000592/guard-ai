@@ -211,6 +211,7 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
   const allowTicketId = Boolean(options?.allowTicketId);
 
   let currentFile = null;
+  let pendingDeletedFile = null;
   let scan = createScanState();
   let delScan = createScanState();
   const assertStats = new Map();
@@ -220,12 +221,33 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
   const addedRules = new Map();
   const removedCustomIds = new Map();
   const addedCustomIds = new Map();
+  const removedCustomSevs = new Map();
+  const addedCustomSevs = new Map();
   const justifiedLines = new Map();
 
   for (const rawLine of diffText.split(/\r?\n/)) {
+    if (rawLine.startsWith("--- ")) {
+      const source = rawLine.slice(4).trim();
+      pendingDeletedFile = source === "/dev/null" ? null : source.replace(/^a\//, "");
+      continue;
+    }
     if (rawLine.startsWith("+++ ")) {
       const target = rawLine.slice(4).trim();
-      currentFile = target === "/dev/null" ? null : target.replace(/^b\//, "");
+      if (target === "/dev/null") {
+        if (pendingDeletedFile && isConfigRatchetFile(pendingDeletedFile)) {
+          const provenanceHint = allowTicketId ? "an https:// issue URL or ticket id" : "an https:// issue URL";
+          findings.push({
+            severity: "FAIL",
+            kind: "config-file-deleted",
+            file: pendingDeletedFile,
+            message: `${pendingDeletedFile}: guardrail config file was deleted. Keep config files locked or justify removal with ${provenanceHint}.`,
+          });
+        }
+        currentFile = null;
+      } else {
+        currentFile = target.replace(/^b\//, "");
+      }
+      pendingDeletedFile = null;
       scan = createScanState();
       delScan = createScanState();
       continue;
@@ -236,7 +258,7 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
       delScan = createScanState();
       continue;
     }
-    if (rawLine.startsWith("---") || rawLine.startsWith("diff --git")) {
+    if (rawLine.startsWith("diff --git")) {
       continue;
     }
 
@@ -333,6 +355,21 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
           } else {
             addedCustomIds.set(mapKey, { file: currentFile, id, sev, justified: hasProvenance });
           }
+        } else {
+          // Catch standalone multiline `severity: "warn" | "off"` edits in customRules/boundaries
+          const standaloneSevM = body.match(/^\s*["']?severity["']?\s*:\s*["'](error|warn|off)["']/i);
+          if (standaloneSevM) {
+            const sev =
+              standaloneSevM[1].toLowerCase() === "off"
+                ? 0
+                : standaloneSevM[1].toLowerCase() === "warn"
+                  ? 1
+                  : 2;
+            const bucket = isDel ? removedCustomSevs : addedCustomSevs;
+            const list = bucket.get(currentFile) ?? [];
+            list.push({ sev, justified: hasProvenance });
+            bucket.set(currentFile, list);
+          }
         }
       }
     }
@@ -340,7 +377,8 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
     if (isAdd && !isDocOrConfigIgnored(currentFile) && !isTestFile(currentFile)) {
       const trimmed = body.trim();
       const isStringLiteralRuleDef =
-        /^["'`].*["'`]\s*,?$/.test(trimmed) || /(?:RegExp|SUPPRESSION)/.test(body);
+        /^["'`].*["'`]\s*,?$/.test(trimmed) ||
+        /^(?:const|let|var)\s+[A-Z0-9_]+(?:_RE)?\s*=\s*(?:\/|new\s+RegExp\s*\()/.test(trimmed);
       const supM = !isStringLiteralRuleDef ? body.match(SUPPRESSION_RE) : null;
       if (supM && !hasSuppressionProvenance(body, allowTicketId)) {
         findings.push({
@@ -447,6 +485,30 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
         file: before.file,
         message: `${before.file}: customRule/boundary '${before.id}' was downgraded ('${severityLabel(before.sev)}' -> '${severityLabel(after.sev)}'). Keep existing rules locked or justify with ${provenanceHint}.`,
       });
+    }
+  }
+
+  for (const [file, removedList] of removedCustomSevs.entries()) {
+    const addedList = addedCustomSevs.get(file) ?? [];
+    for (let i = 0; i < Math.min(removedList.length, addedList.length); i += 1) {
+      const before = removedList[i];
+      const after = addedList[i];
+      if (after.justified) continue;
+      if (after.sev === 0 && before.sev > 0) {
+        findings.push({
+          severity: "FAIL",
+          kind: "rule-disabled",
+          file,
+          message: `${file}: rule severity was disabled ('${severityLabel(before.sev)}' -> 'off'). Keep existing rules locked or justify with ${provenanceHint}.`,
+        });
+      } else if (after.sev < before.sev) {
+        findings.push({
+          severity: "FAIL",
+          kind: "rule-downgraded",
+          file,
+          message: `${file}: rule severity was downgraded ('${severityLabel(before.sev)}' -> '${severityLabel(after.sev)}'). Keep existing rules locked or justify with ${provenanceHint}.`,
+        });
+      }
     }
   }
 

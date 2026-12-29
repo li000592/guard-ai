@@ -207,7 +207,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
       { value: "antigravity", label: "Antigravity", hint: "AGENTS.md + .agents/skills" },
       { value: "cursor", label: "Cursor", hint: ".cursor/rules + skills" },
       { value: "claude", label: "Claude Code", hint: "CLAUDE.md + commands" },
-      { value: "copilot", label: "GitHub Copilot", hint: ".github/skills or shared .agents/skills" },
+      { value: "copilot", label: "GitHub Copilot", hint: ".github/skills or .agents/skills" },
     ],
   });
   if (p.isCancel(toolsSelected)) {

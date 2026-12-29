@@ -8,6 +8,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Decoupled Copilot `skillsDir`**: add `agents.skillsDir` option, `normalizeSkillsDir()` (rejects absolute paths, Windows drive paths, and `..` traversal), and `resolveCopilotSkillsDir()` so Copilot-only repos can reuse `.agents/skills` without enabling Antigravity, while preserving `.github/skills` defaults, `antigravity + copilot` sharing, and legacy `.github/prompts`. Update `detectExistingTools()` and wizard copy.
+
+### Fixed
+- **Aligned Node engine requirement**: update `engines.node` in `package.json` (and README badge) from `>=18` to `>=20.19.0` to match locked dependencies and CI matrix (`[20, 22]`).
+- **Hardened `integrity` one-way ratchet**: fail when entire guardrail config files are deleted (`+++ /dev/null`), detect multiline standalone `severity` downgrades/disables in config files, and remove the overly broad `/(?:RegExp|SUPPRESSION)/` substring exemption on bare suppression checks.
+- **Cycle-safe `extends` flattening**: guard `flattenExtends()` with a `WeakSet` to prevent stack overflow on self-referencing config objects.
+- **Atomic burn-in log rotation**: write rotated `.guardrails/log.jsonl` via temp file + `fs.renameSync` to avoid truncation under concurrent CLI runs.
+
 ## [0.7.2] - 2026-12-29
 
 ### Fixed

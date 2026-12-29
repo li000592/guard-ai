@@ -286,6 +286,51 @@ test("integrity one-way ratchet allows additions/upgrades and fails removals/dow
     '+      "ui-guardrails/no-implied-eval": "error",',
   ].join("\n");
   assert.deepEqual(analyzeDiffIntegrity(scaffoldDiff), []);
+
+  // Deleting an entire guardrail config file MUST fail
+  const deletedCfgDiff = [
+    "diff --git a/guard.config.mjs b/guard.config.mjs",
+    "deleted file mode 100644",
+    "--- a/guard.config.mjs",
+    "+++ /dev/null",
+    "@@ -1,2 +0,0 @@",
+    '-export default { extends: ["web"] };',
+  ].join("\n");
+  const delFindings = analyzeDiffIntegrity(deletedCfgDiff);
+  assert.equal(delFindings.length, 1, JSON.stringify(delFindings));
+  assert.equal(delFindings[0].kind, "config-file-deleted");
+
+  // Multiline customRules/boundaries severity downgrade MUST fail unless justified
+  const multilineDiff = [
+    "diff --git a/guard.config.mjs b/guard.config.mjs",
+    "--- a/guard.config.mjs",
+    "+++ b/guard.config.mjs",
+    "@@ -3,1 +3,1 @@",
+    '-      severity: "error",',
+    '+      severity: "warn",',
+  ].join("\n");
+  const multiFindings = analyzeDiffIntegrity(multilineDiff);
+  assert.equal(multiFindings.length, 1, JSON.stringify(multiFindings));
+  assert.equal(multiFindings[0].kind, "rule-downgraded");
+
+  // Adding RegExp / SUPPRESSION substring in a comment MUST NOT bypass bare suppression check
+  const bypassDiff = [
+    "diff --git a/src/app.ts b/src/app.ts",
+    "--- a/src/app.ts",
+    "+++ b/src/app.ts",
+    "@@ -1,0 +1,2 @@",
+    "+// eslint-disable-next-line no-console -- RegExp check",
+    "+// eslint-disable-next-line no-alert -- SUPPRESSION note",
+  ].join("\n");
+  const bypassFindings = analyzeDiffIntegrity(bypassDiff);
+  assert.equal(bypassFindings.length, 2, JSON.stringify(bypassFindings));
+  assert.ok(bypassFindings.every((f) => f.kind === "bare-suppression"));
+
+  // Circular extends objects MUST NOT cause RangeError stack overflow
+  const cyclic = { lint: { level: "recommended" } };
+  cyclic.extends = [cyclic];
+  const resolvedCyclic = resolveComposedConfig(cyclic).config;
+  assert.equal(resolvedCyclic.lint.level, "recommended");
 });
 
 test("burn-in catch events trigger rule promotion suggestions in telemetry", () => {

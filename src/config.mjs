@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import { isKnownGuardrailsRule, normalizeRuleId } from "./rules-preset.mjs";
 import { validateCustomRuleSchemas } from "./custom-rules.mjs";
 import { PRESET_NAMES, resolvePreset } from "./presets.mjs";
+import { exists, findGitRoot, realPath } from "./detect.mjs";
+import { SKILL_IDS } from "./prompts.mjs";
 
 export const CONFIG_FILES = [
   "guard.config.ts",
@@ -25,6 +27,45 @@ const VALID_KINDS = new Set(["ui", "cpp", "fullstack"]);
 const VALID_LEVELS = new Set(["essential", "recommended", "strict"]);
 const VALID_CI_MODES = new Set(["github", "none"]);
 
+export function normalizeSkillsDir(value) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  if (path.isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw)) {
+    throw new Error(`Invalid agents.skillsDir '${raw}': must be a relative path inside the repository.`);
+  }
+  const norm = raw.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  if (!norm || norm === ".") {
+    throw new Error(`Invalid agents.skillsDir '${raw}': must point to a subdirectory inside the repository.`);
+  }
+  const parts = norm.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..")) {
+    throw new Error(`Invalid agents.skillsDir '${raw}': path traversal ('..') is not allowed.`);
+  }
+  return norm;
+}
+
+function hasDirInRepoOrGitRoot(root, rel) {
+  const start = realPath(root);
+  if (exists(path.join(start, rel))) return true;
+  const gitRoot = findGitRoot(start);
+  if (gitRoot && gitRoot !== start && exists(path.join(gitRoot, rel))) return true;
+  return false;
+}
+
+export function resolveCopilotSkillsDir(root, cfg = {}, tools = []) {
+  const explicit = normalizeSkillsDir(cfg?.agents?.skillsDir);
+  if (explicit) return explicit;
+  if (Array.isArray(tools) && tools.includes("antigravity")) return ".agents/skills";
+  if (hasDirInRepoOrGitRoot(root, ".agents/skills")) {
+    const githubHasGuardSkills = SKILL_IDS.some((id) =>
+      exists(path.join(root, ".github/skills", id, "SKILL.md")),
+    );
+    if (!githubHasGuardSkills) return ".agents/skills";
+  }
+  return ".github/skills";
+}
+
 function dedupeStrings(items) {
   const out = [];
   const seen = new Set();
@@ -38,18 +79,22 @@ function dedupeStrings(items) {
   return out;
 }
 
-function flattenExtends(entries, out = []) {
+function flattenExtends(entries, out = [], seen = new WeakSet()) {
   if (!entries) return out;
   const list = Array.isArray(entries) ? entries : [entries];
   for (const entry of list) {
     if (!entry) continue;
     if (Array.isArray(entry)) {
-      flattenExtends(entry, out);
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      flattenExtends(entry, out, seen);
     } else if (typeof entry === "string") {
       const resolved = resolvePreset(entry);
       if (resolved) out.push(resolved);
     } else if (typeof entry === "object") {
-      if (entry.extends) flattenExtends(entry.extends, out);
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      if (entry.extends) flattenExtends(entry.extends, out, seen);
       out.push(entry);
     }
   }
@@ -78,6 +123,9 @@ function normalizeSingleLayer(raw) {
       ag.tools = raw.agents.tools.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
     }
     if (typeof raw.agents.compact === "boolean") ag.compact = raw.agents.compact;
+    if (typeof raw.agents.skillsDir === "string" && raw.agents.skillsDir.trim()) {
+      ag.skillsDir = normalizeSkillsDir(raw.agents.skillsDir);
+    }
     if (Object.keys(ag).length) cfg.agents = ag;
     if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
     if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
@@ -364,7 +412,7 @@ const NESTED_KNOWN_KEYS = {
   lint: new Set(["level", "plugins", "rules", "ignores", "cmd"]),
   verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "buildDir", "clangTidy", "testCmd"]),
   integrity: new Set(["base", "strictCi"]),
-  agents: new Set(["tools", "compact"]),
+  agents: new Set(["tools", "compact", "skillsDir"]),
   dirs: new Set(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
   electronLayout: new Set(["main", "preload", "renderer"]),
 };
@@ -598,6 +646,22 @@ export function readConfigSync(root) {
     cfg.tools = [...toolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
   }
 
+  const agentsBlock = text.match(/["']?agents["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (agentsBlock) {
+    const ag = {};
+    const agToolsM = agentsBlock[1].match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
+    if (agToolsM) {
+      ag.tools = [...agToolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
+    }
+    const agCompactM = agentsBlock[1].match(/["']?compact["']?\s*:\s*(true|false)\b/);
+    if (agCompactM) ag.compact = agCompactM[1] === "true";
+    const agSkillsDir = readStringProp(agentsBlock[1], "skillsDir");
+    if (agSkillsDir) ag.skillsDir = normalizeSkillsDir(agSkillsDir);
+    if (Object.keys(ag).length) cfg.agents = ag;
+    if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
+    if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
+  }
+
   const verifyBlock = text.match(/["']?verify["']?\s*:\s*\{([\s\S]*?)\}/);
   if (verifyBlock) {
     const v = {};
@@ -678,6 +742,7 @@ export function renderConfigSource({
   lintCmd,
   compactAgents,
   allowTicketId,
+  agents,
   devCmd,
   devUrl,
   verify,
@@ -718,6 +783,7 @@ export function renderConfigSource({
   if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);
   if (compactAgents) commonExtras.push(`  compactAgents: true,`);
   if (allowTicketId) commonExtras.push(`  allowTicketId: true,`);
+  if (agents?.skillsDir) commonExtras.push(`  agents: { skillsDir: ${JSON.stringify(agents.skillsDir)} },`);
   const electronBlock =
     electronLayout && typeof electronLayout === "object"
       ? formatDirsLines(electronLayout).replace(/^  dirs:/, "  electronLayout:")

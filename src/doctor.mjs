@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { detect, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
-import { findConfigFile, loadUserConfig, readConfigSync } from "./config.mjs";
+import { findConfigFile, loadUserConfig, readConfigSync, resolveCopilotSkillsDir } from "./config.mjs";
 import { SKILL_IDS } from "./prompts.mjs";
 import { resolveVerifyHarness } from "./verify-harness.mjs";
 import { buildEslintConfigObject } from "./eslint-config.mjs";
@@ -53,19 +53,18 @@ function featureDocRels(cfg) {
   return harness.features ? ["AGENTS.md", harness.features] : ["AGENTS.md"];
 }
 
-function copilotSkillStatus(root, tools) {
-  const githubSkills = SKILL_IDS.filter((id) => !exists(path.join(root, ".github/skills", id, "SKILL.md")));
-  if (!githubSkills.length) return { ok: true, detail: `${SKILL_IDS.length} workflows in .github/skills` };
-  if (tools.includes("antigravity")) {
-    const shared = SKILL_IDS.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")));
-    if (!shared.length) return { ok: true, detail: `${SKILL_IDS.length} workflows reused from .agents/skills` };
+function copilotSkillStatus(root, tools, cfg = {}) {
+  const skillsDir = resolveCopilotSkillsDir(root, cfg, tools);
+  const missingPrimary = SKILL_IDS.filter((id) => !exists(path.join(root, skillsDir, id, "SKILL.md")));
+  if (!missingPrimary.length) {
+    if (skillsDir === ".agents/skills" && tools.includes("antigravity")) {
+      return { ok: true, detail: `${SKILL_IDS.length} workflows reused from .agents/skills` };
+    }
+    return { ok: true, detail: `${SKILL_IDS.length} workflows in ${skillsDir}` };
   }
   const prompts = SKILL_IDS.filter((id) => !exists(path.join(root, ".github/prompts", id + ".prompt.md")));
   if (!prompts.length) return { ok: true, detail: `${SKILL_IDS.length} legacy prompt workflows` };
-  const missing = tools.includes("antigravity")
-    ? SKILL_IDS.filter((id) => !exists(path.join(root, ".agents/skills", id, "SKILL.md")))
-    : githubSkills;
-  return { ok: false, detail: "missing " + missing.join(", ") };
+  return { ok: false, detail: "missing " + missingPrimary.join(", ") };
 }
 
 const UNKNOWN_RULE_DEF_RE = /^Definition for rule '.+' was not found\.?$/;
@@ -720,7 +719,7 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     add(missing.length ? "FAIL" : "PASS", "Claude commands", missing.length ? "missing " + missing.join(", ") : skillCount);
   }
   if (tools.includes("copilot")) {
-    const status = copilotSkillStatus(root, tools);
+    const status = copilotSkillStatus(root, tools, cfg);
     add(status.ok ? "PASS" : "FAIL", "Copilot skills", status.detail);
   }
 

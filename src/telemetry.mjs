@@ -99,7 +99,9 @@ function rotateLogIfNeeded(file, maxBytes = MAX_LOG_BYTES) {
       bytes += lineBytes;
     }
     kept.reverse();
-    fs.writeFileSync(file, kept.length ? kept.join("\n") + "\n" : "");
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, kept.length ? kept.join("\n") + "\n" : "");
+    fs.renameSync(tmp, file);
   } catch {
     return;
   }

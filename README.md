@@ -5,7 +5,7 @@
 ![CI](https://github.com/li000592/guard-ai/actions/workflows/ci.yml/badge.svg)
 [![npm version](https://img.shields.io/npm/v/guard-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guard-ai)
 ![CLI](https://img.shields.io/badge/CLI-gai_%283_chars%29-7C3AED)
-![Node](https://img.shields.io/badge/Node-%E2%89%A518-339933?logo=nodedotjs&logoColor=white)
+![Node](https://img.shields.io/badge/Node-%E2%89%A520.19-339933?logo=nodedotjs&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
 ---

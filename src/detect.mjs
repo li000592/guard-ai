@@ -470,17 +470,17 @@ export function detectExistingTools(root) {
   };
   let cur = start;
   while (true) {
-    if (exists(path.join(cur, ".agents"))) add("antigravity");
-    if (exists(path.join(cur, ".cursor"))) add("cursor");
-    if (exists(path.join(cur, ".claude")) || exists(path.join(cur, "CLAUDE.md"))) add("claude");
-    if (
+    const hasCopilotInstructions =
+      exists(path.join(cur, ".github", "copilot-instructions.md")) ||
+      exists(path.join(cur, ".github", "instructions"));
+    const hasCopilot =
       exists(path.join(cur, ".github", "prompts")) ||
       exists(path.join(cur, ".github", "skills")) ||
-      exists(path.join(cur, ".github", "copilot-instructions.md")) ||
-      exists(path.join(cur, ".github", "instructions"))
-    ) {
-      add("copilot");
-    }
+      hasCopilotInstructions;
+    if (exists(path.join(cur, ".agents")) && !hasCopilotInstructions) add("antigravity");
+    if (exists(path.join(cur, ".cursor"))) add("cursor");
+    if (exists(path.join(cur, ".claude")) || exists(path.join(cur, "CLAUDE.md"))) add("claude");
+    if (hasCopilot) add("copilot");
     if (!gitRoot || cur === gitRoot) break;
     const parent = path.dirname(cur);
     if (parent === cur) break;

@@ -28,6 +28,8 @@ export interface GuardAgentsConfig {
   tools?: GuardTool[];
   /** Inject compact `AGENTS.md` block (enforcement matrix + CLI commands only). */
   compact?: boolean;
+  /** Relative POSIX path for Copilot skill files (e.g. `".agents/skills"` or `".github/skills"`). */
+  skillsDir?: string;
 }
 
 export interface UiVerifyConfig {
@@ -132,7 +134,7 @@ export interface GuardBaseConfig {
   kind?: GuardKind;
   /** Grouped lint configuration (`level`, `rules`, `ignores`, `cmd`). */
   lint?: GuardLintConfig;
-  /** Grouped AI agent adapter configuration (`tools`, `compact`). */
+  /** Grouped AI agent adapter configuration (`tools`, `compact`, `skillsDir`). */
   agents?: GuardAgentsConfig;
   /** CI workflow scaffolding mode (`"github"` or `"none"`). */
   ci?: GuardCiMode;
