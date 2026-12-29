@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-29
+
 ### Added
 - **`gai check --skip <list>` & `gai integrity --staged`**: explicitly skip checks (e.g. `--skip integrity`) with visible `SKIP` output for single-commit staged exports, and run `gai integrity --staged` in pre-commit hooks to inspect only staged index changes even when `integrity.base` is configured.
 
