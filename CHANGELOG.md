@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
 ### Added
 
 - `gai init` records `cliVersion` in `.guardrails/manifest.json` and runs the repo's local formatter (`vp fmt --write` or configured `prettier --write`) solely on files it created or modified (skipped in `--dry-run`), tracking `formattedHash` to keep `init` idempotent and preserve user-edit detection.
