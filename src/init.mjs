@@ -15,7 +15,7 @@ import {
   resolveCapabilities,
   resolveKind,
 } from "./detect.mjs";
-import { findConfigFile, patchConfigBooleans, readConfigSync, renderConfigSource } from "./config.mjs";
+import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
 
@@ -124,14 +124,20 @@ export function renderDrogonRules(multiProduct) {
     .replace("{{GATE_SECTION}}", multiProduct ? "5" : "4");
 }
 
-export function renderAgents(info, strictReact, multiProduct = false, caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" }) {
+export function renderAgents(
+  info,
+  strictReact,
+  multiProduct = false,
+  caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" },
+  featuresPath = "docs/feature-map.md",
+) {
   const rp = runPrefix(info.packageManager);
   const reactRule = strictReact
     ? "- Forbidden: calling `useEffect` in UI product code. Derive values during render, run work in event handlers, or isolate external subscriptions in `hooks/use*.ts`.\n- Enforced by `ui-guardrails/no-product-use-effect` (`--strict-react`)."
     : "- `useEffect` ban is off by default. Enable `strictReact: true` in `guard.config.mjs` (or run `gai init --strict-react`) to enforce it in UI product code.";
   const reactSection = caps.js ? `## 5b. React Rules\n${reactRule}` : "";
   const docsPathsCheck = caps.js
-    ? "`AGENTS.md` / `docs/feature-map.md` (`./node_modules/.bin/gai doctor`)"
+    ? `\`AGENTS.md\` / \`${featuresPath}\` (\`./node_modules/.bin/gai doctor\`)`
     : "`AGENTS.md` (`gai doctor`)";
 
   const base = template("agents-template.md")
@@ -616,19 +622,39 @@ export function buildPlan(root, options = {}) {
       cliBoolOverrides.burnIn = Boolean(options.burnIn);
     }
     const overrideKeys = Object.keys(cliBoolOverrides);
-    if (overrideKeys.length) {
-      const patched = patchConfigBooleans(currentCfgText, cliBoolOverrides);
-      if (!patched.ok) {
-        throw new Error(
-          `Cannot persist CLI flag override (${overrideKeys.join(", ")}) into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
-        );
+    const wantsLevelPatch =
+      typeof options.level === "string" &&
+      ["essential", "recommended", "strict"].includes(options.level) &&
+      options.level !== cfg.lint?.level;
+    if (overrideKeys.length || wantsLevelPatch) {
+      let nextText = currentCfgText;
+      const changedLabels = [];
+      if (overrideKeys.length) {
+        const patched = patchConfigBooleans(nextText, cliBoolOverrides);
+        if (!patched.ok) {
+          throw new Error(
+            `Cannot persist CLI flag override (${overrideKeys.join(", ")}) into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
+          );
+        }
+        nextText = patched.text;
+        changedLabels.push(...patched.changed);
+      }
+      if (wantsLevelPatch) {
+        const lvlPatched = patchConfigLintLevel(nextText, options.level);
+        if (!lvlPatched.ok) {
+          throw new Error(
+            `Cannot persist --level=${options.level} into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
+          );
+        }
+        nextText = lvlPatched.text;
+        if (lvlPatched.changed) changedLabels.push(`lint.level=${options.level}`);
       }
       plans.push({
         rel: configRel,
         action: "merge",
-        contents: patched.text,
+        contents: nextText,
         kind: "config",
-        note: `updated ${patched.changed.join(", ")} from CLI flags`,
+        note: `updated ${changedLabels.join(", ")} from CLI flags`,
       });
     } else {
       plans.push({ rel: configRel, action: "unchanged", contents: currentCfgText, kind: "config" });
@@ -645,7 +671,7 @@ export function buildPlan(root, options = {}) {
   } else {
     const agentsBlock = compactAgents
       ? renderCompactAgents(info, strictReact, multiProduct, caps)
-      : renderAgents(info, strictReact, multiProduct, caps);
+      : renderAgents(info, strictReact, multiProduct, caps, cfg.verify?.features || "docs/feature-map.md");
     planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
     planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 

@@ -8,9 +8,16 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-29
+
 ### Fixed
 - **Scoped `drogon/no-stdout-logging`**: skip non-Drogon CMake subprojects (e.g. standalone OpenWrt daemons without Drogon/Trantor headers or dependencies) when running `gai lint` from a shared `services/` directory.
 - **Burn-in hint severity icon**: show `⚠️ burn-in: warn` instead of `❌ burn-in: hit` when all findings are warnings.
+- **Short `lint.rules` names & unknown rule warnings**: accept short `ui-guardrails` names (e.g. `"no-raw-timers"`) in `lint.rules` and warn on unrecognized rule IDs.
+- **Nested config & enum validation**: warn on misspelled keys inside `lint`, `verify`, `integrity`, and `agents`, plus invalid `kind`, `ci`, and `lint.level` values.
+- **`verify.run` with `{feature}`**: keep parameterized `verify.run` separate from `verify.doctorCmd` and emit a `WARN` instead of passing literal `{feature}` to the shell.
+- **`--skip` validation**: reject unknown `--skip` check names with the list of allowed values (`integrity, lint, verify, docs`), and support skipping `lint`, `verify`, and `docs` in `gai check`.
+- **Persist `init --level` & `verify.features` in `AGENTS.md`**: persist `--level` into existing `guard.config.*` files, and reference configured `verify.features` instead of hardcoded `docs/feature-map.md`.
 
 ## [0.6.1] - 2026-12-29
 

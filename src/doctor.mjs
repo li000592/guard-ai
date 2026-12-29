@@ -1235,7 +1235,9 @@ export async function runCheck(root, options = {}) {
   const effectiveBase = options?.base ?? cfg?.integrity?.base;
   const strictCi = Boolean(options?.strictCi ?? cfg?.integrity?.strictCi);
 
-  const lintRes = await runLint(root, { userConfig: cfg });
+  const lintRes = skipSet.has("lint")
+    ? { text: "SKIP  lint — skipped via --skip", exitCode: 0, rules: [] }
+    : await runLint(root, { userConfig: cfg });
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 
@@ -1264,21 +1266,25 @@ export async function runCheck(root, options = {}) {
       : []),
   ];
 
-  if (caps.cpp) {
+  if (caps.cpp && !skipSet.has("lint")) {
     const tidyRes = runClangTidyCheck(root, { cfg });
     parts.push(tidyRes.text);
     if (Array.isArray(tidyRes.findings)) rules.push(...tidyRes.findings);
     if (tidyRes.exitCode !== 0) code = 1;
   }
 
-  const stale = findStaleDocPaths(root);
-  if (stale.length) {
-    parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+  if (skipSet.has("docs")) {
+    parts.push("SKIP  doc path refs — skipped via --skip");
   } else {
-    parts.push("PASS  doc path refs — all referenced files exist");
+    const stale = findStaleDocPaths(root);
+    if (stale.length) {
+      parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+    } else {
+      parts.push("PASS  doc path refs — all referenced files exist");
+    }
   }
 
-  if (caps.cpp && !caps.js) {
+  if (caps.cpp && !caps.js && !skipSet.has("docs")) {
     if (!exists(path.join(root, "docs/feature-map.md"))) {
       parts.push("WARN  docs/feature-map.md — missing (re-run gai init to scaffold C++ contract map)");
     } else if (isFeatureMapPlaceholder(root)) {
@@ -1288,8 +1294,10 @@ export async function runCheck(root, options = {}) {
     }
   }
 
-  if (caps.js) {
-    if (!cfg?.verify?.doctorCmd) {
+  if (caps.js && skipSet.has("verify")) {
+    parts.push("SKIP  verify — skipped via --skip");
+  } else if (caps.js) {
+    if (!cfg?.verify?.doctorCmd && !cfg?.verify?.run) {
       if (isFeatureMapPlaceholder(root)) {
         parts.push("TODO  docs/feature-map.md — template placeholders remain (next: populate via create-verification-skill)");
       } else {
@@ -1320,6 +1328,10 @@ export async function runCheck(root, options = {}) {
       parts.push((v.status === 0 ? "PASS" : "FAIL") + `  verify doctorCmd (${Date.now() - vStart}ms)`);
       if (out) parts.push(out);
       if (v.status !== 0) code = 1;
+    } else if (cfg?.verify?.run && cfg.verify.run.includes("{feature}")) {
+      parts.push(
+        `WARN  verify — verify.run ('${cfg.verify.run}') requires {feature}; set verify.doctorCmd for automated health checks`,
+      );
     } else {
       const verify = path.join(root, "scripts", "verify.mjs");
       if (!exists(verify)) {

@@ -270,3 +270,74 @@ export default {
   assert.ok(patched.text.includes("nested: {\n    strictReact: false,\n  },"), patched.text);
   assert.ok(patched.text.includes("// strictReact: false\n  strictReact: true,"), patched.text);
 });
+
+test("0.6.2 feedback: verify.run with {feature}, short rule names, nested warnings, --skip validation, init --level, and verify.features in AGENTS.md", async () => {
+  const dir = makeTemp("gai-062-feedback-");
+  try {
+    initGitRepo(dir);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fb-demo", type: "module" }, null, 2));
+    fs.writeFileSync(path.join(dir, "src", "app.js"), "setTimeout(() => {}, 10);\n");
+
+    // 1. Short rule name works (no-raw-timers -> ui-guardrails/no-raw-timers) and unknown rule / nested typos warn
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      `export default {
+  kind: "ui",
+  stack: "web",
+  burnIn: false,
+  lint: {
+    level: "strcit",
+    lebel: "recommended",
+    rules: { "no-raw-timers": "error", "no-such-rule": "warn" },
+  },
+  verify: {
+    run: "npm run verify -- {feature}",
+    features: "features.yaml",
+    evidense: "artifacts",
+  },
+};
+`,
+    );
+    const loaded = await loadUserConfig(dir);
+    assert.ok(loaded.warnings.some((w) => w.includes("lint.lebel")), loaded.warnings.join("; "));
+    assert.ok(loaded.warnings.some((w) => w.includes("invalid lint.level")), loaded.warnings.join("; "));
+    assert.ok(loaded.warnings.some((w) => w.includes("unknown lint rule 'no-such-rule'")), loaded.warnings.join("; "));
+    assert.ok(loaded.warnings.some((w) => w.includes("verify.evidense")), loaded.warnings.join("; "));
+    assert.equal(loaded.config.verify.doctorCmd, undefined);
+    assert.equal(loaded.config.verify.run, "npm run verify -- {feature}");
+
+    // 2. Short rule name actually enforces
+    runInit(dir, { dryRun: false, stack: "web", burnIn: false, userConfig: loaded.config });
+    const lintRes = await runLint(dir, { userConfig: loaded.config });
+    assert.equal(lintRes.exitCode, 1, lintRes.text);
+    assert.ok(lintRes.text.includes("no-raw-timers"), lintRes.text);
+
+    // 3. AGENTS.md points to features.yaml instead of docs/feature-map.md
+    const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+    assert.ok(agents.includes("features.yaml"), agents);
+    assert.ok(!agents.includes("docs/feature-map.md"), agents);
+
+    // 4. verify.run with {feature} warns instead of passing literal {feature} to shell
+    const checkRes = await runCheck(dir, { skip: ["lint", "integrity"], userConfig: loaded.config });
+    assert.equal(checkRes.exitCode, 0, checkRes.text);
+    assert.ok(checkRes.text.includes("requires {feature}"), checkRes.text);
+
+    // 5. Unknown --skip name exits non-zero and lists allowed values
+    const badSkip = spawnSync(process.execPath, [binPath, "check", dir, "--skip", "bogus"], { encoding: "utf8" });
+    assert.notEqual(badSkip.status, 0);
+    assert.ok((badSkip.stderr + badSkip.stdout).includes("Allowed values: integrity, lint, verify, docs"), badSkip.stderr + badSkip.stdout);
+
+    // 6. init --level strict persists into existing guard.config.mjs
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      'export default {\n  kind: "ui",\n  stack: "web",\n  burnIn: false,\n};\n',
+    );
+    const loaded2 = await loadUserConfig(dir);
+    runInit(dir, { dryRun: false, stack: "web", level: "strict", userConfig: loaded2.config });
+    const updated = fs.readFileSync(path.join(dir, "guard.config.mjs"), "utf8");
+    assert.ok(updated.includes('level: "strict"'), updated);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

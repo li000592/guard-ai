@@ -83,15 +83,17 @@ export function parseArgs(argv) {
     else if (a === "--no-verify") opts.verify = false;
     else if (a === "--staged") opts.staged = true;
     else if (a === "--force") opts.force = true;
-    else if (a === "--skip") {
-      const val = args[i + 1];
-      if (!val || val.startsWith("-")) throw new Error("--skip requires a check name");
-      i += 1;
-      for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) opts.skip.push(s);
-    } else if (a.startsWith("--skip=")) {
-      const val = a.slice("--skip=".length);
-      if (!val) throw new Error("--skip requires a check name");
-      for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) opts.skip.push(s);
+    else if (a === "--skip" || a.startsWith("--skip=")) {
+      const val = a === "--skip" ? args[i + 1] : a.slice("--skip=".length);
+      if (!val || (a === "--skip" && val.startsWith("-"))) throw new Error("--skip requires a check name");
+      if (a === "--skip") i += 1;
+      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs"]);
+      for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+        if (!ALLOWED_SKIP.has(s)) {
+          throw new Error(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
+        }
+        opts.skip.push(s);
+      }
     } else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
     else if (a.startsWith("--level=")) opts.level = a.slice("--level=".length);
     else if (a === "--tools" && i + 1 < args.length) opts.tools = args[++i];

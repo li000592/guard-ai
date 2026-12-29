@@ -142,6 +142,44 @@ export function normalizeLayout(dirs = {}) {
   };
 }
 
+export const KNOWN_PLUGIN_RULES = new Set([
+  "no-implied-eval",
+  "no-suppression-comments",
+  "ui-layer-boundary",
+  "electron-boundary",
+  "no-danger",
+  "no-sync-ipc-and-exec",
+  "no-unsafe-type-escape",
+  "no-math-random",
+  "no-raw-timers",
+  "no-raw-json-parse",
+  "no-raw-local-storage",
+  "no-raw-fetch",
+  "no-bare-date",
+  "no-array-index-key",
+  "no-explanatory-comments",
+  "no-product-use-effect",
+]);
+
+export const KNOWN_BUILTIN_RULES = new Set(["no-empty", "no-eval", "no-implied-eval"]);
+
+export function normalizeRuleId(ruleId) {
+  if (typeof ruleId !== "string") return ruleId;
+  const trimmed = ruleId.trim();
+  if (!trimmed || trimmed.includes("/")) return trimmed;
+  if (KNOWN_PLUGIN_RULES.has(trimmed)) return `ui-guardrails/${trimmed}`;
+  return trimmed;
+}
+
+export function isKnownGuardrailsRule(ruleId) {
+  const norm = normalizeRuleId(ruleId);
+  if (KNOWN_BUILTIN_RULES.has(norm)) return true;
+  if (norm.startsWith("ui-guardrails/")) {
+    return KNOWN_PLUGIN_RULES.has(norm.slice("ui-guardrails/".length));
+  }
+  return false;
+}
+
 export function buildGuardrailsRules({
   stackKind = "web",
   dirs = {},
@@ -183,7 +221,10 @@ export function buildGuardrailsRules({
   }
   if (ruleOverrides && typeof ruleOverrides === "object") {
     for (const [ruleId, spec] of Object.entries(ruleOverrides)) {
-      if (spec !== undefined) rules[ruleId] = spec;
+      if (spec === undefined) continue;
+      const norm = normalizeRuleId(ruleId);
+      if (!isKnownGuardrailsRule(norm)) continue;
+      rules[norm] = spec;
     }
   }
   return rules;

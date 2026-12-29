@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isKnownGuardrailsRule } from "./rules-preset.mjs";
 
 export const CONFIG_FILES = [
   "guard.config.ts",
@@ -119,10 +120,13 @@ function normalizeSingleLayer(raw) {
     } else if (typeof raw.verify.evidence === "string" && raw.verify.evidence.trim()) {
       v.evidenceDir = raw.verify.evidence.trim();
     }
+    if (typeof raw.verify.run === "string" && raw.verify.run.trim()) {
+      v.run = raw.verify.run.trim();
+    }
     if (typeof raw.verify.doctorCmd === "string" && raw.verify.doctorCmd.trim()) {
       v.doctorCmd = raw.verify.doctorCmd.trim();
-    } else if (typeof raw.verify.run === "string" && raw.verify.run.trim()) {
-      v.doctorCmd = raw.verify.run.trim();
+    } else if (v.run && !v.run.includes("{feature}")) {
+      v.doctorCmd = v.run;
     }
     if (typeof raw.verify.features === "string" && raw.verify.features.trim()) {
       v.features = raw.verify.features.trim();
@@ -307,17 +311,72 @@ function findClosestKey(key) {
   return best && bestDist <= 3 ? best : null;
 }
 
+const NESTED_KNOWN_KEYS = {
+  lint: new Set(["level", "rules", "ignores", "cmd"]),
+  verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "buildDir", "clangTidy", "testCmd"]),
+  integrity: new Set(["base", "strictCi"]),
+  agents: new Set(["tools", "compact"]),
+};
+
+function findClosestInSet(key, candidates) {
+  let best = null;
+  let bestDist = Infinity;
+  const lower = key.toLowerCase();
+  for (const candidate of candidates) {
+    if (candidate === "__preset") continue;
+    const dist = levenshtein(lower, candidate.toLowerCase());
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = candidate;
+    }
+  }
+  return best && bestDist <= 3 ? best : null;
+}
+
 export function collectUnknownKeyWarnings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   const warnings = [];
   for (const key of Object.keys(raw)) {
-    if (KNOWN_CONFIG_KEYS.has(key)) continue;
-    const suggestion = findClosestKey(key);
-    warnings.push(
-      suggestion
-        ? `unknown config key '${key}' (did you mean '${suggestion}'?)`
-        : `unknown config key '${key}'`,
-    );
+    if (!KNOWN_CONFIG_KEYS.has(key)) {
+      const suggestion = findClosestKey(key);
+      warnings.push(
+        suggestion
+          ? `unknown config key '${key}' (did you mean '${suggestion}'?)`
+          : `unknown config key '${key}'`,
+      );
+      continue;
+    }
+    const nested = NESTED_KNOWN_KEYS[key];
+    if (nested && raw[key] && typeof raw[key] === "object" && !Array.isArray(raw[key])) {
+      for (const subKey of Object.keys(raw[key])) {
+        if (!nested.has(subKey)) {
+          const suggestion = findClosestInSet(subKey, nested);
+          warnings.push(
+            suggestion
+              ? `unknown config key '${key}.${subKey}' (did you mean '${key}.${suggestion}'?)`
+              : `unknown config key '${key}.${subKey}'`,
+          );
+        }
+      }
+    }
+  }
+  if (raw.kind !== undefined && (typeof raw.kind !== "string" || !VALID_KINDS.has(raw.kind.toLowerCase()))) {
+    warnings.push(`invalid kind '${String(raw.kind)}' (expected: ui, cpp, fullstack)`);
+  }
+  if (raw.ci !== undefined && (typeof raw.ci !== "string" || !VALID_CI_MODES.has(raw.ci.toLowerCase()))) {
+    warnings.push(`invalid ci '${String(raw.ci)}' (expected: github, none)`);
+  }
+  if (raw.lint && typeof raw.lint === "object") {
+    if (raw.lint.level !== undefined && (typeof raw.lint.level !== "string" || !VALID_LEVELS.has(raw.lint.level.toLowerCase()))) {
+      warnings.push(`invalid lint.level '${String(raw.lint.level)}' (expected: essential, recommended, strict)`);
+    }
+    if (raw.lint.rules && typeof raw.lint.rules === "object" && !Array.isArray(raw.lint.rules)) {
+      for (const ruleId of Object.keys(raw.lint.rules)) {
+        if (!isKnownGuardrailsRule(ruleId)) {
+          warnings.push(`unknown lint rule '${ruleId}'`);
+        }
+      }
+    }
   }
   return warnings;
 }
@@ -749,6 +808,28 @@ export function patchConfigBooleans(text, updates) {
     changed.push(key);
   }
   return { ok: true, text: next, changed };
+}
+
+export function patchConfigLintLevel(text, level) {
+  if (!VALID_LEVELS.has(level)) return { ok: false, text, changed: false };
+  const openBrace = findExportObjectOpenBrace(text);
+  if (openBrace < 0) return { ok: false, text, changed: false };
+  const levelRe = /(\blint\s*:\s*\{[^}]*?\blevel\s*:\s*)(["'])(?:essential|recommended|strict)\2/;
+  if (levelRe.test(text.slice(openBrace))) {
+    const head = text.slice(0, openBrace);
+    const tail = text.slice(openBrace);
+    const nextTail = tail.replace(levelRe, `$1${JSON.stringify(level)}`);
+    return { ok: true, text: head + nextTail, changed: nextTail !== tail };
+  }
+  const lintObjRe = /(\blint\s*:\s*\{)/;
+  if (lintObjRe.test(text.slice(openBrace))) {
+    const head = text.slice(0, openBrace);
+    const tail = text.slice(openBrace);
+    const nextTail = tail.replace(lintObjRe, `$1 level: ${JSON.stringify(level)},`);
+    return { ok: true, text: head + nextTail, changed: true };
+  }
+  const next = text.slice(0, openBrace + 1) + `\n  lint: { level: ${JSON.stringify(level)} },` + text.slice(openBrace + 1);
+  return { ok: true, text: next, changed: true };
 }
 
 export function updateConfigBurnIn(root, enabled) {
