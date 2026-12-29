@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-29
+
 ### Added
 - **Decoupled Copilot `skillsDir`**: add `agents.skillsDir` option, `normalizeSkillsDir()` (rejects absolute paths, Windows drive paths, and `..` traversal), and `resolveCopilotSkillsDir()` so Copilot-only repos can reuse `.agents/skills` without enabling Antigravity, while preserving `.github/skills` defaults, `antigravity + copilot` sharing, and legacy `.github/prompts`. Update `detectExistingTools()` and wizard copy.
 
