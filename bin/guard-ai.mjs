@@ -26,7 +26,7 @@ const VERSION = pkg.version ?? "0.1.0";
 const styler = createStyler();
 const BANNER = formatBanner(VERSION, styler);
 
-const USAGE = `${BANNER} — Vite+ style unified AI engineering guardrails
+const USAGE = `${BANNER} — unified AI engineering guardrails
 
 Usage:
   gai                                    Open setup wizard in a TTY, print help otherwise

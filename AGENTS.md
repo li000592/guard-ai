@@ -1,6 +1,6 @@
 # AGENTS.md — guard-ai (`gai`)
 
-This repository is the **Vite+ style unified AI engineering guardrails CLI** (`guard-ai`, short command `gai`) that scaffolds `guard.config.mjs`, compact hard rules, background rationale, workflows, ESLint/oxlint/clang-tidy checks, and verification harnesses into repositories.
+This repository is the **unified AI engineering guardrails CLI** (`guard-ai`, short command `gai`) that scaffolds `guard.config.mjs`, compact hard rules, background rationale, workflows, ESLint/oxlint/clang-tidy checks, and verification harnesses into repositories.
 
 ## Where the Generated Instructions Live
 - `bin/guard-ai.mjs` — unified `gai` CLI (`init`, `check`, `lint`, `integrity`, `verify-deps`, `doctor`, `burn-in`, `log`, `report`)

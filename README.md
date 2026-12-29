@@ -1,6 +1,6 @@
 # 🛡️ guard-ai (`gai`)
 
-> **Vite+ style unified AI engineering guardrails** — one short `gai` CLI + `guard.config.mjs` (`defineConfig`) to keep AI coding agents deterministic, self-verifying, and continuously calibrated across **Desktop Apps, Web UI, and beyond**.
+> **Unified AI engineering guardrails** — one short `gai` CLI + `guard.config.mjs` (`defineConfig`) to keep AI coding agents deterministic, self-verifying, and continuously calibrated across **Desktop Apps, Web UI, and beyond**.
 
 ![CI](https://github.com/li000592/guard-ai/actions/workflows/ci.yml/badge.svg)
 [![npm version](https://img.shields.io/npm/v/guard-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guard-ai)
