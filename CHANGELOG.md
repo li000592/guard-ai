@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - Separated `guard.config.mjs` and TypeScript types into `UiGuardConfig` (`kind: "ui"`), `DrogonGuardConfig` (`kind: "cpp"`), and `FullstackGuardConfig` (`kind: "fullstack"`) with dedicated `verify` (`cmd`/`url`/`screenshot` vs `buildDir`/`clangTidy`/`testCmd`) and `dirs` shapes.
@@ -24,12 +26,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 - Recursive evidence scanning (depth 3) plus configurable `verify.evidenceDir`, `verify.doctorCmd`, and `lintCmd` (with automatic `vpr lint` reuse when `scripts.lint` exists).
 - Compact `AGENTS.md` injection (`--compact` / `compactAgents: true`, default when an existing unmanaged `AGENTS.md` is present).
 - Compact per-rule/per-directory check summary saved alongside full output in `.guardrails/last-check.log`, plus brownfield `gai baseline` hint on failures.
+- OpenWrt C/C++ checks (`src/openwrt-lint.mjs`) catching missing `-Werror`, `system()`/`popen()`, direct `/etc/config` writes, and retained `uci` commands.
+- `gai doctor` checks for `package.json` `main` entry existence, Tauri assets, and Tauri major version alignment.
 
 ### Changed
 
 - Pure C++ Drogon repos (`kind: "cpp"`) no longer scaffold or require `scripts/verify.mjs`, `docs/feature-map.md`, `package.json`, or UI screenshot evidence during `gai init`, `gai doctor`, and `gai check`.
 - Interactive setup wizard asks for `multiProduct` instead of `strictReact` on pure Drogon repos.
 - `hasDrogonManifest` scans nested subdirectories up to depth 2 (e.g. `services/drogon-server/CMakeLists.txt`) while ignoring `target/`, `vendor/`, `dist/`, `dist-*/`, `.worktrees/`, and `cmake-build-*`.
+- Burn-in summary now shows pass/fail counts with simplified check/cross status icons, and Drogon lint zero-findings output includes the scanned C++ file count.
 
 ### Fixed
 
