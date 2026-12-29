@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 - **Composable presets (`guard-ai/presets`) & `extends`**: export `electron()`, `react()`, `tauri()`, `web()`, and `drogon()` preset factories; `guard.config` now supports `extends` (flattening nested arrays, skipping falsy entries, right-to-left merging with root overrides, appending `ignores`, tracking config provenance `sources`, and auto-promoting combined UI + C++ presets to `kind: "fullstack"`).
 - **Grouped config schema**: support `lint: { level, rules, ignores, cmd }`, `agents: { tools, compact }`, `ci: "github" | "none"`, and `verify: { run, evidence, features }` aliases alongside full backward compatibility with flat keys.
