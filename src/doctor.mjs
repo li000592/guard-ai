@@ -22,8 +22,8 @@ import {
   normalizeEslintResults,
 } from "./diagnostics.mjs";
 import { buildGuardrailsRules } from "./rules-preset.mjs";
-import { findOxlintRunner, tryRunOxlintGuardrails } from "./oxlint-gate.mjs";
-import { runIntegrity } from "./integrity.mjs";
+import { findOxlintRunner, tryRunOxlintGuardrails, validateElectronLayoutPaths } from "./oxlint-gate.mjs";
+import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
 import { runOpenWrtLint } from "./openwrt-lint.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
@@ -158,40 +158,87 @@ const UI_IGNORE_RE = /(?:^|\/)(?:__tests__|tests?|e2e|dist|dist-[^/]+|build|node
 const CPP_SRC_RE = /\.(?:c|cc|cpp|cxx)$/i;
 const CPP_IGNORE_SCAN_DIRS = new Set(["node_modules", ".git", "target", "third_party", "vendor", "dist", ".worktrees"]);
 
-function listGitChangedFiles(root) {
+function getGitCommitTimeMs(root, rel) {
+  const res = spawnSync("git", ["log", "-1", "--format=%ct", "--", rel], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const sec = Number((res.stdout ?? "").trim());
+  return Number.isFinite(sec) && sec > 0 ? sec * 1000 : null;
+}
+
+function listGitChangedFiles(root, { base = null, env = process.env } = {}) {
   const gitCheck = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
     cwd: root,
     encoding: "utf8",
   });
-  if (gitCheck.status !== 0) return [];
+  if (gitCheck.status !== 0) return { files: [], uncommitted: new Set() };
+
+  const uncommitted = new Set();
   const res = spawnSync("git", ["status", "--porcelain", "-z", "--untracked-files=all"], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
-  if (res.status !== 0 || !res.stdout) return [];
-  const tokens = res.stdout.split("\0").filter(Boolean);
-  const out = [];
-  for (let i = 0; i < tokens.length; i += 1) {
-    const entry = tokens[i];
-    if (entry.length < 4) continue;
-    const xy = entry.slice(0, 2);
-    const rel = entry.slice(3).split("\\").join("/");
-    if (xy.includes("R") || xy.includes("C")) i += 1;
-    if (xy[0] === "D" || xy[1] === "D") continue;
-    out.push(rel);
+  const byPath = new Map();
+  if (res.status === 0 && res.stdout) {
+    const tokens = res.stdout.split("\0").filter(Boolean);
+    for (let i = 0; i < tokens.length; i += 1) {
+      const entry = tokens[i];
+      if (entry.length < 4) continue;
+      const xy = entry.slice(0, 2);
+      const rel = entry.slice(3).split("\\").join("/");
+      if (xy.includes("R") || xy.includes("C")) i += 1;
+      if (xy[0] === "D" || xy[1] === "D") continue;
+      uncommitted.add(rel);
+      byPath.set(rel, { rel, committed: false });
+    }
   }
-  return out;
+
+  const effectiveBase = base ?? detectCiBaseRef(root, env)?.ref ?? null;
+  if (effectiveBase) {
+    const mb = spawnSync("git", ["merge-base", effectiveBase, "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    const mergeBase = mb.status === 0 ? (mb.stdout ?? "").trim() : "";
+    if (mergeBase) {
+      const diffRes = spawnSync(
+        "git",
+        ["-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACMR", "-z", mergeBase, "HEAD"],
+        { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+      );
+      if (diffRes.status === 0 && diffRes.stdout) {
+        for (const raw of diffRes.stdout.split("\0").filter(Boolean)) {
+          const rel = raw.split("\\").join("/");
+          if (!byPath.has(rel)) {
+            byPath.set(rel, { rel, committed: true });
+          }
+        }
+      }
+    }
+  }
+
+  return { files: [...byPath.values()], uncommitted };
 }
 
-export function findChangedUiFiles(root) {
+export function findChangedUiFiles(root, options = {}) {
+  const { files } = listGitChangedFiles(root, options);
   const out = [];
-  for (const rel of listGitChangedFiles(root)) {
+  for (const item of files) {
+    const { rel, committed } = item;
     if (!UI_FILE_RE.test(rel) || UI_IGNORE_RE.test(rel)) continue;
     const abs = path.join(root, rel);
     try {
       const stat = fs.statSync(abs);
-      if (stat.isFile()) out.push({ rel, mtimeMs: stat.mtimeMs });
+      if (!stat.isFile()) continue;
+      const commitTimeMs = committed ? getGitCommitTimeMs(root, rel) : null;
+      out.push({
+        rel,
+        committed,
+        mtimeMs: committed && commitTimeMs !== null ? commitTimeMs : stat.mtimeMs,
+      });
     } catch {
       continue;
     }
@@ -199,8 +246,10 @@ export function findChangedUiFiles(root) {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-export function inspectEvidence(root, cfg = {}) {
+export function inspectEvidence(root, cfg = {}, options = {}) {
   const { rel: evRel, abs: dir } = resolveEvidenceDir(root, cfg);
+  const effectiveBase = options?.base ?? cfg?.integrity?.base ?? null;
+  const { uncommitted } = listGitChangedFiles(root, { base: effectiveBase, env: options?.env });
   let hasAny = false;
   let latestAny = null;
   let latestImage = null;
@@ -209,7 +258,10 @@ export function inspectEvidence(root, cfg = {}) {
     for (const entry of walkEvidenceFiles(dir)) {
       if (!isValidEvidenceFile(entry.abs, entry.name, entry.size)) continue;
       hasAny = true;
-      const item = { name: entry.rel, abs: entry.abs, mtimeMs: entry.mtimeMs };
+      const relFromRoot = path.relative(root, entry.abs).split(path.sep).join("/");
+      const imgCommitMs = !uncommitted.has(relFromRoot) ? getGitCommitTimeMs(root, relFromRoot) : null;
+      const effectiveTimeMs = imgCommitMs !== null ? imgCommitMs : entry.mtimeMs;
+      const item = { name: entry.rel, abs: entry.abs, mtimeMs: effectiveTimeMs };
       if (!latestAny || item.mtimeMs > latestAny.mtimeMs) latestAny = item;
       if (IMAGE_EXT_RE.test(entry.name) && (!latestImage || item.mtimeMs > latestImage.mtimeMs)) {
         latestImage = item;
@@ -228,7 +280,7 @@ export function inspectEvidence(root, cfg = {}) {
   }
 
   if (cfg?.verify?.screenshot !== false) {
-    const changedUiFiles = findChangedUiFiles(root);
+    const changedUiFiles = findChangedUiFiles(root, { base: effectiveBase, env: options?.env });
     if (changedUiFiles.length > 0) {
       const latestUi = changedUiFiles.reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a));
       if (!latestImage) {
@@ -310,7 +362,7 @@ export function findCompileCommandsDir(root, cfg = {}) {
 
 function findChangedCppFiles(root) {
   const out = [];
-  for (const rel of listGitChangedFiles(root)) {
+  for (const { rel } of listGitChangedFiles(root).files) {
     if (!CPP_SRC_RE.test(rel)) continue;
     if (/(?:^|\/)(?:build|target|vendor|models|views|third_party|node_modules|cmake-build-[^/]+)\//.test(rel)) continue;
     const abs = path.join(root, rel);
@@ -597,6 +649,15 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
   const caps = resolveCapabilities(info, cfg);
   const kind = resolveKind(caps, cfg);
   if (caps.js) {
+    if (info.stack.kind === "electron" && (cfg.electronLayout || cfg.dirs)) {
+      const explicitLayout = cfg.electronLayout ?? cfg.dirs;
+      const layoutIssues = validateElectronLayoutPaths(root, explicitLayout);
+      if (layoutIssues.length) {
+        add("FAIL", "electron layout", layoutIssues.join("; "));
+      } else {
+        add("PASS", "electron layout", "configured paths exist");
+      }
+    }
     add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
     const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
     if (!exists(eslintCfgPath)) {
@@ -844,6 +905,14 @@ export async function runLint(root, options = {}) {
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const baseline = loadBaseline(root);
   const useStrict = strict || Boolean(baseline?.strict);
+
+  if (caps.js && info.stack.kind === "electron" && (cfg.electronLayout || cfg.dirs)) {
+    const layoutIssues = validateElectronLayoutPaths(root, cfg.electronLayout ?? cfg.dirs);
+    if (layoutIssues.length) {
+      parts.push(`FAIL  electron layout — ${layoutIssues.join("; ")}`);
+      code = 1;
+    }
+  }
 
   const rules = [];
   const runner = caps.js ? findOxlintRunner(root) : null;
@@ -1103,11 +1172,14 @@ export async function runCheck(root, options = {}) {
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
 
+  const effectiveBase = options?.base ?? cfg?.integrity?.base;
+  const strictCi = Boolean(options?.strictCi ?? cfg?.integrity?.strictCi);
+
   const lintRes = await runLint(root, { userConfig: cfg });
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 
-  const integrityRes = runIntegrity(root, { base: options?.base });
+  const integrityRes = runIntegrity(root, { base: effectiveBase, strictCi, env: options?.env });
   parts.push(integrityRes.text);
   if (integrityRes.exitCode !== 0) code = 1;
 
@@ -1156,7 +1228,7 @@ export async function runCheck(root, options = {}) {
       }
     }
 
-    const ev = inspectEvidence(root, cfg);
+    const ev = inspectEvidence(root, cfg, { base: effectiveBase, env: options?.env });
     if (ev.status === "ok" || ev.status === "fresh") {
       parts.push(`PASS  verification evidence — ${ev.detail}`);
     } else {

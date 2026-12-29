@@ -34,6 +34,7 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
   if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
+  if (typeof raw.openwrt === "boolean") cfg.openwrt = raw.openwrt;
   if (typeof raw.compactAgents === "boolean") cfg.compactAgents = raw.compactAgents;
   if (typeof raw.uiDir === "string" && raw.uiDir.trim()) cfg.uiDir = raw.uiDir.trim();
   if (typeof raw.cppDir === "string" && raw.cppDir.trim()) cfg.cppDir = raw.cppDir.trim();
@@ -41,6 +42,12 @@ function normalizeLoadedConfig(raw) {
   if (Array.isArray(raw.ignores)) cfg.ignores = raw.ignores.map((x) => String(x).trim()).filter(Boolean);
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
   if (raw.electronLayout && typeof raw.electronLayout === "object") cfg.electronLayout = raw.electronLayout;
+  if (raw.integrity && typeof raw.integrity === "object") {
+    const ig = {};
+    if (typeof raw.integrity.base === "string" && raw.integrity.base.trim()) ig.base = raw.integrity.base.trim();
+    if (typeof raw.integrity.strictCi === "boolean") ig.strictCi = raw.integrity.strictCi;
+    if (Object.keys(ig).length) cfg.integrity = ig;
+  }
   if (raw.verify && typeof raw.verify === "object") {
     const v = {};
     if (typeof raw.verify.cmd === "string") v.cmd = raw.verify.cmd;
@@ -123,6 +130,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "dirs",
   "electronLayout",
   "verify",
+  "integrity",
   "openwrt",
 ]);
 
@@ -243,8 +251,21 @@ export function readConfigSync(root) {
   const multiM = text.match(/["']?multiProduct["']?\s*:\s*(true|false)\b/);
   if (multiM) cfg.multiProduct = multiM[1] === "true";
 
+  const openwrtM = text.match(/["']?openwrt["']?\s*:\s*(true|false)\b/);
+  if (openwrtM) cfg.openwrt = openwrtM[1] === "true";
+
   const compactM = text.match(/["']?compactAgents["']?\s*:\s*(true|false)\b/);
   if (compactM) cfg.compactAgents = compactM[1] === "true";
+
+  const integrityBlock = text.match(/["']?integrity["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (integrityBlock) {
+    const ig = {};
+    const base = readStringProp(integrityBlock[1], "base");
+    const strictCiM = integrityBlock[1].match(/["']?strictCi["']?\s*:\s*(true|false)\b/);
+    if (base) ig.base = base;
+    if (strictCiM) ig.strictCi = strictCiM[1] === "true";
+    if (Object.keys(ig).length) cfg.integrity = ig;
+  }
 
   const uiDir = readStringProp(text, "uiDir");
   if (uiDir) cfg.uiDir = uiDir;
@@ -431,23 +452,38 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? el
 `;
 }
 
+export function patchConfigBooleans(text, updates) {
+  let next = text;
+  const changed = [];
+  for (const [key, value] of Object.entries(updates)) {
+    if (typeof value !== "boolean") continue;
+    const keyRe = new RegExp(`(["']?${key}["']?\\s*:\\s*)(?:true|false)\\b`);
+    if (keyRe.test(next)) {
+      const updated = next.replace(keyRe, `$1${value}`);
+      if (updated !== next) {
+        next = updated;
+        changed.push(key);
+      }
+      continue;
+    }
+    const exportRe = /(export\s+default\s+(?:defineConfig\s*\(\s*)?\{)/;
+    if (exportRe.test(next)) {
+      next = next.replace(exportRe, `$1\n  ${key}: ${value},`);
+      changed.push(key);
+      continue;
+    }
+    return { ok: false, text, changed: [], failedKey: key };
+  }
+  return { ok: true, text: next, changed };
+}
+
 export function updateConfigBurnIn(root, enabled) {
   const rel = findConfigFile(root);
   if (!rel) return false;
   const abs = path.join(root, rel);
   const text = fs.readFileSync(abs, "utf8");
-  if (/["']?burnIn["']?\s*:\s*(?:true|false)\b/.test(text)) {
-    const next = text.replace(/(["']?burnIn["']?\s*:\s*)(?:true|false)\b/, `$1${Boolean(enabled)}`);
-    fs.writeFileSync(abs, next);
-    return true;
-  }
-  if (/export\s+default\s+(?:defineConfig\s*\(\s*)?\{/.test(text)) {
-    const next = text.replace(
-      /(export\s+default\s+(?:defineConfig\s*\(\s*)?\{)/,
-      `$1\n  burnIn: ${Boolean(enabled)},`,
-    );
-    fs.writeFileSync(abs, next);
-    return true;
-  }
-  return false;
+  const patched = patchConfigBooleans(text, { burnIn: Boolean(enabled) });
+  if (!patched.ok) return false;
+  if (patched.text !== text) fs.writeFileSync(abs, patched.text);
+  return true;
 }

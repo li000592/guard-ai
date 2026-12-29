@@ -8,6 +8,20 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+
+- `integrity.base` and `integrity.strictCi` in `guard.config.mjs`: configure a default base branch for `gai integrity`/`gai check`, and optionally fail (instead of warn) when CI has no detectable base commit.
+- `createOxlintConfig()` now accepts a `guard.config.mjs` object directly, honoring `electronLayout` and `ignores` without duplicating layout paths.
+
+### Fixed
+
+- Fixed `fullstack` deep-`uiDir` `gai init` crashing with `ENOENT` on `eslint.config.js` when `eslint.config.*` and `package.json` live under a nested UI directory (e.g. `src/assets/vite/`), computing relative import paths cleanly.
+- `inspectEvidence()` / `gai check --base` now checks committed UI changes against the base ref and uses git commit timestamps for committed files so stale screenshots are caught even after commit or CI mtime resets.
+- Oxlint parity gate (`evaluateOxlintConfig`), `gai doctor`, and `gai lint` now compare `ui-guardrails/electron-boundary` layout options and fail when explicitly configured Electron layout paths match no files on disk.
+- `gai init` now persists explicit CLI boolean overrides (e.g. `--strict-react`, `--multi-product`, `--compact`, `--burn-in`) into an existing `guard.config.mjs` (or fails clearly if the file cannot be safely patched).
+- `openwrt: false` is now preserved by `loadUserConfig()`, `readConfigSync()`, and `src/index.d.ts`, allowing OpenWrt checks to be disabled via config.
+- Excluded `.guardrails/**` in `analyzeDiffIntegrity()` as well as untracked file scans.
+
 ## [0.5.1] - 2026-12-29
 
 ### Fixed

@@ -7,6 +7,8 @@ export interface OxlintPresetOptions {
   layout?: UiDirsConfig;
   /** Alias for `layout` matching `guard.config.mjs`. */
   dirs?: UiDirsConfig;
+  /** Explicit Electron layout matching `guard.config.mjs` (takes precedence over `dirs`/`layout`). */
+  electronLayout?: UiDirsConfig;
   /** Ban `useEffect`/`useLayoutEffect` in UI product code (default: `false`). */
   strictReact?: boolean;
   /** Enable full strict API banlist preset (default: `false`). */
@@ -15,7 +17,9 @@ export interface OxlintPresetOptions {
   explanatoryComments?: boolean;
   /** Optional allowlist prefixes for `ui-guardrails/no-product-use-effect`. */
   allowUseEffect?: string[];
-  /** Custom ignore patterns (defaults to `GUARDRAILS_IGNORES`). */
+  /** Extra ignore globs matching `guard.config.mjs` (appended to `GUARDRAILS_IGNORES`). */
+  ignores?: string[];
+  /** Custom ignore patterns (replaces `GUARDRAILS_IGNORES`). */
   ignorePatterns?: string[];
 }
 

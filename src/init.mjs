@@ -15,7 +15,7 @@ import {
   resolveCapabilities,
   resolveKind,
 } from "./detect.mjs";
-import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
+import { findConfigFile, patchConfigBooleans, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
 
@@ -345,7 +345,7 @@ function planBlock(plans, root, rel, block, manifest, force) {
   plans.push({ rel, action: "merge", contents: current + sep + wrapped, kind: "block" });
 }
 
-function insertFlatConfig(source, rel) {
+function insertFlatConfig(source, rel, importPath = "./eslint.config.guardrails.mjs") {
   if (source.includes("eslint.config.guardrails.mjs") || source.includes("ui-guardrails:start")) {
     return { ok: true, already: true, source };
   }
@@ -383,19 +383,27 @@ function insertFlatConfig(source, rel) {
   const insertion = (needsComma ? "," : "") + "\n  " + JS_START + "\n  ...uiGuardrailsConfig,\n  " + JS_END + "\n";
   let next = source.slice(0, close) + insertion + source.slice(close);
   if (rel.endsWith(".cjs") || source.includes("module.exports")) {
-    next = 'const uiGuardrailsConfig = require("./eslint.config.guardrails.mjs");\n' + next;
+    next = `const uiGuardrailsConfig = require(${JSON.stringify(importPath)});\n` + next;
   } else {
-    next = 'import uiGuardrailsConfig from "./eslint.config.guardrails.mjs";\n' + next;
+    next = `import uiGuardrailsConfig from ${JSON.stringify(importPath)};\n` + next;
   }
   return { ok: true, already: false, source: next };
 }
 
 function planEslintIntegration(plans, root, info) {
+  const uiPrefix = info.uiDir && info.uiDir !== "." ? info.uiDir : null;
   const flat = info.linter.flat;
+  const guardrailsImportPath = uiPrefix
+    ? (() => {
+        const r = path.posix.relative(uiPrefix, "eslint.config.guardrails.mjs");
+        return r.startsWith(".") ? r : "./" + r;
+      })()
+    : "./eslint.config.guardrails.mjs";
   if (!flat) {
     if (info.linter.legacy) {
+      const legacyRel = uiPrefix ? `${uiPrefix}/${info.linter.legacy}` : info.linter.legacy;
       plans.push({
-        rel: info.linter.legacy,
+        rel: legacyRel,
         action: "note",
         note: "legacy eslintrc left untouched. Run rules via: npx eslint -c eslint.config.guardrails.mjs .",
       });
@@ -410,19 +418,29 @@ function planEslintIntegration(plans, root, info) {
     }
     return;
   }
-  if (!/\.(mjs|js|cjs)$/.test(flat)) {
+  const flatRel = uiPrefix ? `${uiPrefix}/${flat}` : flat;
+  const flatAbs = path.join(root, flatRel);
+  if (!exists(flatAbs)) {
     plans.push({
-      rel: flat,
+      rel: flatRel,
       action: "note",
-      note: 'TS ESLint config left untouched. Import "./eslint.config.guardrails.mjs" and spread it.',
+      note: `ESLint config not found at ${flatRel}; left untouched`,
     });
     return;
   }
-  const current = readText(path.join(root, flat));
-  const result = insertFlatConfig(current, flat);
-  if (result.already) plans.push({ rel: flat, action: "unchanged", kind: "integration" });
-  else if (!result.ok) plans.push({ rel: flat, action: "note", note: "could not safely merge into " + flat });
-  else plans.push({ rel: flat, action: "merge", contents: result.source, kind: "integration" });
+  if (!/\.(mjs|js|cjs)$/.test(flat)) {
+    plans.push({
+      rel: flatRel,
+      action: "note",
+      note: `TS ESLint config left untouched. Import ${JSON.stringify(guardrailsImportPath)} and spread it.`,
+    });
+    return;
+  }
+  const current = readText(flatAbs);
+  const result = insertFlatConfig(current, flatRel, guardrailsImportPath);
+  if (result.already) plans.push({ rel: flatRel, action: "unchanged", kind: "integration" });
+  else if (!result.ok) plans.push({ rel: flatRel, action: "note", note: "could not safely merge into " + flatRel });
+  else plans.push({ rel: flatRel, action: "merge", contents: result.source, kind: "integration" });
 }
 
 const LEGACY_GUARDRAILS_LINT_SCRIPTS = new Set([
@@ -431,8 +449,14 @@ const LEGACY_GUARDRAILS_LINT_SCRIPTS = new Set([
   "eslint --no-error-on-unmatched-pattern -c eslint.config.guardrails.mjs .",
 ]);
 
-function planPackageScripts(plans, root, pm, doctorCmd = null) {
-  const rel = "package.json";
+function planPackageScripts(plans, root, pm, doctorCmd = null, uiDir = ".") {
+  const rootPkgRel = "package.json";
+  const nestedPkgRel = uiDir && uiDir !== "." ? `${uiDir}/package.json` : null;
+  const rel = exists(path.join(root, rootPkgRel))
+    ? rootPkgRel
+    : nestedPkgRel && exists(path.join(root, nestedPkgRel))
+      ? nestedPkgRel
+      : rootPkgRel;
   const abs = path.join(root, rel);
   if (!exists(abs)) {
     plans.push({ rel, action: "note", note: "package.json not found; scripts were not added" });
@@ -570,12 +594,44 @@ export function buildPlan(root, options = {}) {
     devUrl: info.devUrl,
     verify: cfg.verify,
   });
-  if (!exists(path.join(root, configRel))) {
+  const configAbs = path.join(root, configRel);
+  if (!exists(configAbs)) {
     plans.push({ rel: configRel, action: "create", contents: renderedConfig, kind: "config" });
-  } else if (force && readText(path.join(root, configRel)) !== renderedConfig) {
+  } else if (force && readText(configAbs) !== renderedConfig) {
     plans.push({ rel: configRel, action: "overwrite", contents: renderedConfig, kind: "config" });
   } else {
-    plans.push({ rel: configRel, action: "unchanged", contents: readText(path.join(root, configRel)), kind: "config" });
+    const currentCfgText = readText(configAbs);
+    const cliBoolOverrides = {};
+    if (options.strictReact !== undefined && Boolean(options.strictReact) !== Boolean(cfg.strictReact)) {
+      cliBoolOverrides.strictReact = Boolean(options.strictReact);
+    }
+    if (options.multiProduct !== undefined && Boolean(options.multiProduct) !== Boolean(cfg.multiProduct)) {
+      cliBoolOverrides.multiProduct = Boolean(options.multiProduct);
+    }
+    if (options.compactAgents !== undefined && Boolean(options.compactAgents) !== Boolean(cfg.compactAgents)) {
+      cliBoolOverrides.compactAgents = Boolean(options.compactAgents);
+    }
+    if (options.burnIn !== undefined && Boolean(options.burnIn) !== Boolean(cfg.burnIn)) {
+      cliBoolOverrides.burnIn = Boolean(options.burnIn);
+    }
+    const overrideKeys = Object.keys(cliBoolOverrides);
+    if (overrideKeys.length) {
+      const patched = patchConfigBooleans(currentCfgText, cliBoolOverrides);
+      if (!patched.ok) {
+        throw new Error(
+          `Cannot persist CLI flag override (${overrideKeys.join(", ")}) into non-standard ${configRel}. Edit ${configRel} directly or pass --force.`,
+        );
+      }
+      plans.push({
+        rel: configRel,
+        action: "merge",
+        contents: patched.text,
+        kind: "config",
+        note: `updated ${patched.changed.join(", ")} from CLI flags`,
+      });
+    } else {
+      plans.push({ rel: configRel, action: "unchanged", contents: currentCfgText, kind: "config" });
+    }
   }
 
   const agentsBlock = compactAgents
@@ -684,7 +740,7 @@ export function buildPlan(root, options = {}) {
     } else {
       planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
     }
-    planPackageScripts(plans, root, info.packageManager, cfg.verify?.doctorCmd);
+    planPackageScripts(plans, root, info.packageManager, cfg.verify?.doctorCmd, info.uiDir);
   }
 
   const gitignore = path.join(root, ".gitignore");

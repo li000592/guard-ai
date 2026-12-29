@@ -45,6 +45,13 @@ export interface CppDirsConfig {
 
 export type GuardDirsConfig = UiDirsConfig & CppDirsConfig;
 
+export interface GuardIntegrityConfig {
+  /** Base git ref compared via `git merge-base` (e.g. `"origin/main"`). */
+  base?: string;
+  /** When true, fail `gai integrity` in CI if no base commit can be resolved (default: `false`, warns). */
+  strictCi?: boolean;
+}
+
 export interface GuardBaseConfig {
   /** Explicit project kind overriding auto-detected JS/C++ capabilities. */
   kind?: GuardKind;
@@ -58,6 +65,8 @@ export interface GuardBaseConfig {
   lintCmd?: string;
   /** Inject compact `AGENTS.md` block (enforcement matrix + CLI commands only). */
   compactAgents?: boolean;
+  /** Git diff integrity settings (base branch and strict CI enforcement). */
+  integrity?: GuardIntegrityConfig;
 }
 
 export interface UiGuardConfig extends GuardBaseConfig {
@@ -84,6 +93,8 @@ export interface DrogonGuardConfig extends GuardBaseConfig {
   stack?: CppStack;
   /** Enable Drogon multi-product isolation rules (auto-detected from `platforms/` when omitted). */
   multiProduct?: boolean;
+  /** Enable or disable OpenWrt C/C++ checks (default: auto-detected when `true` / omitted; set `false` to disable). */
+  openwrt?: boolean;
   /** Optional custom directory layout overrides (`core` / `hal` / `infra` / `platforms` / `unitTests` / `httpTests`). */
   dirs?: CppDirsConfig;
   /** C++ verification settings consumed by `gai doctor` and `gai check`. */
@@ -102,6 +113,8 @@ export interface FullstackGuardConfig extends GuardBaseConfig {
   explanatoryComments?: boolean;
   /** Enable Drogon multi-product isolation rules (auto-detected from `platforms/` when omitted). */
   multiProduct?: boolean;
+  /** Enable or disable OpenWrt C/C++ checks (default: auto-detected when `true` / omitted; set `false` to disable). */
+  openwrt?: boolean;
   /** Optional custom directory layout overrides for UI and C++ layers. */
   dirs?: GuardDirsConfig;
   /** Explicit Electron process layout override (takes precedence over auto-detection and `dirs`). */

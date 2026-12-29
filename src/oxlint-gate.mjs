@@ -88,6 +88,25 @@ function hasGuardAiPlugin(jsPlugins) {
   });
 }
 
+function normalizePathList(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((p) => String(p ?? "").trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "")).filter(Boolean))].sort();
+}
+
+export function validateElectronLayoutPaths(root, layout) {
+  if (!root || !layout || typeof layout !== "object") return [];
+  const issues = [];
+  for (const role of ["main", "preload", "renderer"]) {
+    const entries = normalizePathList(layout[role]);
+    if (!entries.length) continue;
+    const missing = entries.filter((rel) => !fs.existsSync(path.join(root, rel)));
+    if (missing.length === entries.length) {
+      issues.push(`electron layout '${role}' path(s) match no files on disk: ${missing.join(", ")}`);
+    }
+  }
+  return issues;
+}
+
 function checkRuleOptions(ruleName, actualOpts, expectedOpts) {
   if (ruleName === "no-empty") {
     const opt = actualOpts[0];
@@ -105,13 +124,29 @@ function checkRuleOptions(ruleName, actualOpts, expectedOpts) {
       }
     }
   }
+  if (ruleName === "ui-guardrails/electron-boundary") {
+    const actualLayout = actualOpts[0];
+    const expectedLayout = expectedOpts[0];
+    if (expectedLayout && typeof expectedLayout === "object") {
+      if (!actualLayout || typeof actualLayout !== "object") {
+        return "ui-guardrails/electron-boundary is missing layout options";
+      }
+      for (const role of ["main", "preload", "renderer"]) {
+        const exp = normalizePathList(expectedLayout[role]);
+        const act = normalizePathList(actualLayout[role]);
+        if (exp.length !== act.length || exp.some((v, i) => v !== act[i])) {
+          return `ui-guardrails/electron-boundary '${role}' layout mismatch (got ${JSON.stringify(act)}, expected ${JSON.stringify(exp)})`;
+        }
+      }
+    }
+  }
   return null;
 }
 
 /**
  * Strictly validate an Oxlint / `vp lint --print-config` object before allowing ESLint to be skipped.
  */
-export function evaluateOxlintConfig(printedConfig, requiredRules, surface = null) {
+export function evaluateOxlintConfig(printedConfig, requiredRules, surface = null, root = null) {
   const reasons = [];
   if (!printedConfig || typeof printedConfig !== "object") {
     return { ok: false, reasons: ["invalid --print-config JSON"] };
@@ -136,8 +171,12 @@ export function evaluateOxlintConfig(printedConfig, requiredRules, surface = nul
       reasons.push(`rule '${ruleName}' is downgraded (${JSON.stringify(Array.isArray(actualVal) ? actualVal[0] : actualVal)})`);
       continue;
     }
-    const optIssue = checkRuleOptions(ruleName, extractOptions(actualVal), extractOptions(expectedVal));
+    const actualOpts = extractOptions(actualVal);
+    const optIssue = checkRuleOptions(ruleName, actualOpts, extractOptions(expectedVal));
     if (optIssue) reasons.push(optIssue);
+    if (ruleName === "ui-guardrails/electron-boundary" && root) {
+      reasons.push(...validateElectronLayoutPaths(root, actualOpts[0]));
+    }
   }
 
   if (Array.isArray(printedConfig.overrides)) {
@@ -211,7 +250,7 @@ export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintR
   if (!parsedCfg.ok) {
     return { used: false, reasons: [`${runner.label} --print-config did not return valid JSON`] };
   }
-  const evalRes = evaluateOxlintConfig(parsedCfg.value, requiredRules, surface);
+  const evalRes = evaluateOxlintConfig(parsedCfg.value, requiredRules, surface, root);
   if (!evalRes.ok) {
     return { used: false, reasons: evalRes.reasons };
   }

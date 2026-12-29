@@ -33,6 +33,7 @@ function isCoverageFile(file) {
 }
 
 function isDocOrConfigIgnored(file) {
+  if (file === ".guardrails" || file.startsWith(".guardrails/")) return true;
   return /\.(?:md|mdx|txt|json|lock|yaml|yml)$/.test(file) && !isCoverageFile(file);
 }
 
@@ -525,12 +526,14 @@ export function runIntegrity(root, options = {}) {
     Boolean(env.BITBUCKET_BUILD_NUMBER) ||
     Boolean(env.JENKINS_URL);
   if (!baseRef && inCi) {
+    const strictCi = Boolean(options?.strictCi);
     findings.push({
-      severity: "WARN",
+      severity: strictCi ? "FAIL" : "WARN",
       kind: "ci-base-missing",
       file: ".git",
-      message:
-        "CI environment detected with no base commit — only uncommitted changes were checked. Pass `--base origin/<branch>` to catch committed test tampering.",
+      message: strictCi
+        ? "CI environment detected with no base commit and integrity.strictCi=true — pass `--base origin/<branch>` or configure `integrity.base` in guard.config.mjs."
+        : "CI environment detected with no base commit — only uncommitted changes were checked. Pass `--base origin/<branch>` or set `integrity.base` in guard.config.mjs to catch committed test tampering.",
     });
   }
 

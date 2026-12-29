@@ -166,7 +166,9 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
-    const res = runIntegrity(root, { base: opts.base });
+    const effectiveBase = opts.base ?? userConfig?.integrity?.base;
+    const strictCi = Boolean(userConfig?.integrity?.strictCi);
+    const res = runIntegrity(root, { base: effectiveBase, strictCi });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
@@ -213,7 +215,8 @@ async function main() {
     console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
-    const res = await runCheck(root, { base: opts.base, userConfig });
+    const effectiveBase = opts.base ?? userConfig?.integrity?.base;
+    const res = await runCheck(root, { base: effectiveBase, userConfig });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
