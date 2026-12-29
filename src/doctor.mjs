@@ -246,6 +246,38 @@ export function findChangedUiFiles(root, options = {}) {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
+function loadTrackedEvidenceCommitTimes(root, evRel) {
+  const ls = spawnSync("git", ["ls-files", "-z", "--", evRel], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const tracked = new Set(ls.status === 0 && ls.stdout ? ls.stdout.split("\0").filter(Boolean) : []);
+  const commitTimes = new Map();
+  if (!tracked.size) return { tracked, commitTimes };
+
+  const logRes = spawnSync(
+    "git",
+    ["-c", "core.quotepath=false", "log", "--format=__GAI_CT__%ct", "--name-only", "-z", "--", evRel],
+    { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (logRes.status === 0 && logRes.stdout) {
+    let currentMs = null;
+    for (const token of logRes.stdout.split("\0")) {
+      if (!token) continue;
+      const cleaned = token.replace(/^\n+/, "");
+      if (!cleaned) continue;
+      if (cleaned.startsWith("__GAI_CT__")) {
+        const sec = Number(cleaned.slice("__GAI_CT__".length));
+        currentMs = Number.isFinite(sec) ? sec * 1000 : null;
+      } else if (currentMs !== null && tracked.has(cleaned) && !commitTimes.has(cleaned)) {
+        commitTimes.set(cleaned, currentMs);
+      }
+    }
+  }
+  return { tracked, commitTimes };
+}
+
 export function inspectEvidence(root, cfg = {}, options = {}) {
   const { rel: evRel, abs: dir } = resolveEvidenceDir(root, cfg);
   const effectiveBase = options?.base ?? cfg?.integrity?.base ?? null;
@@ -255,11 +287,15 @@ export function inspectEvidence(root, cfg = {}, options = {}) {
   let latestImage = null;
 
   if (exists(dir)) {
+    const { tracked, commitTimes } = loadTrackedEvidenceCommitTimes(root, evRel);
     for (const entry of walkEvidenceFiles(dir)) {
       if (!isValidEvidenceFile(entry.abs, entry.name, entry.size)) continue;
       hasAny = true;
       const relFromRoot = path.relative(root, entry.abs).split(path.sep).join("/");
-      const imgCommitMs = !uncommitted.has(relFromRoot) ? getGitCommitTimeMs(root, relFromRoot) : null;
+      const imgCommitMs =
+        tracked.has(relFromRoot) && !uncommitted.has(relFromRoot)
+          ? (commitTimes.get(relFromRoot) ?? null)
+          : null;
       const effectiveTimeMs = imgCommitMs !== null ? imgCommitMs : entry.mtimeMs;
       const item = { name: entry.rel, abs: entry.abs, mtimeMs: effectiveTimeMs };
       if (!latestAny || item.mtimeMs > latestAny.mtimeMs) latestAny = item;
@@ -1193,6 +1229,9 @@ export async function runCheck(root, options = {}) {
   info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
 
+  const skipSet = new Set(
+    (Array.isArray(options?.skip) ? options.skip : []).map((s) => String(s).trim().toLowerCase()).filter(Boolean),
+  );
   const effectiveBase = options?.base ?? cfg?.integrity?.base;
   const strictCi = Boolean(options?.strictCi ?? cfg?.integrity?.strictCi);
 
@@ -1200,9 +1239,19 @@ export async function runCheck(root, options = {}) {
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 
-  const integrityRes = runIntegrity(root, { base: effectiveBase, strictCi, env: options?.env });
-  parts.push(integrityRes.text);
-  if (integrityRes.exitCode !== 0) code = 1;
+  let integrityRes = { findings: [], exitCode: 0 };
+  if (skipSet.has("integrity")) {
+    parts.push("SKIP  integrity — skipped via --skip");
+  } else {
+    integrityRes = runIntegrity(root, {
+      base: effectiveBase,
+      staged: Boolean(options?.staged),
+      strictCi,
+      env: options?.env,
+    });
+    parts.push(integrityRes.text);
+    if (integrityRes.exitCode !== 0) code = 1;
+  }
 
   const rules = [
     ...(Array.isArray(lintRes.rules) ? lintRes.rules : []),

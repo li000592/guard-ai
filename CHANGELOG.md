@@ -8,6 +8,13 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **`gai check --skip <list>` & `gai integrity --staged`**: explicitly skip checks (e.g. `--skip integrity`) with visible `SKIP` output for single-commit staged exports, and run `gai integrity --staged` in pre-commit hooks to inspect only staged index changes even when `integrity.base` is configured.
+
+### Fixed
+- **`gai check` evidence git-call storm**: `inspectEvidence()` now runs one `git ls-files` and at most one batched `git log` for the evidence directory instead of spawning `git log` per evidence file (0 `git log` calls for ignored evidence directories).
+- **Idempotent formatted `.guardrails/manifest.json`**: `applyPlan()` skips rewriting `manifest.json` when semantically unchanged and always formats it when written, even if no other generated files changed.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

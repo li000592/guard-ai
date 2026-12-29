@@ -888,11 +888,28 @@ function applyPlan(root, plan, strictReact, tools) {
       }
     }
   }
-  fs.mkdirSync(path.join(root, ".guardrails"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".guardrails", "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  if (formatted) {
-    const manifestFmt = formatGeneratedFiles(root, [{ rel: ".guardrails/manifest.json", kind: "manifest" }], plan.info.pkg);
-    if (manifestFmt?.ok) formatted.count += manifestFmt.count;
+  const manifestAbs = path.join(root, ".guardrails", "manifest.json");
+  const nextManifestText = JSON.stringify(manifest, null, 2) + "\n";
+  const prevManifestText = exists(manifestAbs) ? readText(manifestAbs) : null;
+  let prevManifestJson = null;
+  if (prevManifestText !== null) {
+    try {
+      prevManifestJson = JSON.stringify(JSON.parse(prevManifestText));
+    } catch {
+      prevManifestJson = null;
+    }
+  }
+  const manifestUnchanged = prevManifestJson !== null && prevManifestJson === JSON.stringify(manifest);
+  if (!manifestUnchanged) {
+    fs.mkdirSync(path.join(root, ".guardrails"), { recursive: true });
+    fs.writeFileSync(manifestAbs, nextManifestText);
+    const manifestFmt = formatGeneratedFiles(
+      root,
+      [{ rel: ".guardrails/manifest.json", kind: "manifest" }],
+      plan.info.pkg,
+    );
+    if (formatted && manifestFmt?.ok) formatted.count += manifestFmt.count;
+    else if (!formatted && manifestFmt?.ok) return { formatted: manifestFmt };
   }
   return { formatted };
 }

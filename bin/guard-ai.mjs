@@ -60,6 +60,8 @@ Options (init / upgrade):
 
 Options (check / integrity):
   --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
+  --staged                      Check only staged index changes (ideal for pre-commit hooks)
+  --skip <list>                 Explicitly skip checks (e.g. --skip integrity); always printed as SKIP
 
 Global options:
   -v, --version                 Print version
@@ -188,7 +190,7 @@ async function main() {
     const burnOn = isBurnInEnabled(root, userConfig);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     const strictCi = Boolean(userConfig?.integrity?.strictCi);
-    const res = runIntegrity(root, { base: effectiveBase, strictCi });
+    const res = runIntegrity(root, { base: effectiveBase, staged: opts.staged, strictCi });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
@@ -236,7 +238,7 @@ async function main() {
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
-    const res = await runCheck(root, { base: effectiveBase, userConfig });
+    const res = await runCheck(root, { base: effectiveBase, staged: opts.staged, skip: opts.skip, userConfig });
     console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,

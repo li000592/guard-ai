@@ -27,6 +27,8 @@ export function parseArgs(argv) {
       tools: null,
       stack: null,
       base: null,
+      staged: false,
+      skip: [],
       event: null,
       target: null,
       msg: null,
@@ -55,6 +57,8 @@ export function parseArgs(argv) {
     tools: null,
     stack: null,
     base: null,
+    staged: false,
+    skip: [],
     event: null,
     target: null,
     msg: null,
@@ -77,8 +81,18 @@ export function parseArgs(argv) {
     else if (a === "--ci") opts.ci = true;
     else if (a === "--no-agent") opts.agent = false;
     else if (a === "--no-verify") opts.verify = false;
+    else if (a === "--staged") opts.staged = true;
     else if (a === "--force") opts.force = true;
-    else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
+    else if (a === "--skip") {
+      const val = args[i + 1];
+      if (!val || val.startsWith("-")) throw new Error("--skip requires a check name");
+      i += 1;
+      for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) opts.skip.push(s);
+    } else if (a.startsWith("--skip=")) {
+      const val = a.slice("--skip=".length);
+      if (!val) throw new Error("--skip requires a check name");
+      for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) opts.skip.push(s);
+    } else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
     else if (a.startsWith("--level=")) opts.level = a.slice("--level=".length);
     else if (a === "--tools" && i + 1 < args.length) opts.tools = args[++i];
     else if (a.startsWith("--tools=")) opts.tools = a.slice("--tools=".length);

@@ -403,10 +403,11 @@ function buildUntrackedDiffChunk(root, normRel) {
 
 export function runIntegrity(root, options = {}) {
   const start = Date.now();
-  const explicitBase = options?.base;
+  const staged = Boolean(options?.staged);
+  const explicitBase = staged ? null : options?.base;
   const env = options?.env ?? process.env;
 
-  if (explicitBase !== undefined && explicitBase !== null && String(explicitBase).trim() === "") {
+  if (!staged && explicitBase !== undefined && explicitBase !== null && String(explicitBase).trim() === "") {
     return gitErrorResult(start, "--base requires a non-empty git ref");
   }
 
@@ -424,11 +425,19 @@ export function runIntegrity(root, options = {}) {
     };
   }
 
-  const ciBase = explicitBase ? null : detectCiBaseRef(root, env);
-  const baseRef = explicitBase ? String(explicitBase).trim() : (ciBase?.ref ?? null);
+  const ciBase = staged || explicitBase ? null : detectCiBaseRef(root, env);
+  const baseRef = staged ? null : (explicitBase ? String(explicitBase).trim() : (ciBase?.ref ?? null));
 
   let diff;
-  if (baseRef) {
+  if (staged) {
+    diff = runGit(root, ["diff", "--cached", "--unified=0", "--no-color"], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (diff.error || diff.status !== 0) {
+      const reason = (diff.error?.message || diff.stderr || `exit ${diff.status}`).trim();
+      return gitErrorResult(start, `git diff --cached failed: ${reason}`);
+    }
+  } else if (baseRef) {
     if (!isCommitRef(root, baseRef)) {
       if (isShallowRepo(root)) {
         return gitErrorResult(
@@ -489,9 +498,11 @@ export function runIntegrity(root, options = {}) {
     if (isCppPath(rel)) touchedCpp.add(rel);
   }
 
-  const ls = runGit(root, ["ls-files", "--others", "--exclude-standard", "-z"], {
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const ls = staged
+    ? { status: 0, stdout: "" }
+    : runGit(root, ["ls-files", "--others", "--exclude-standard", "-z"], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
   if (ls.error || ls.status !== 0) {
     const reason = (ls.error?.message || ls.stderr || `exit ${ls.status}`).trim();
     return gitErrorResult(start, `git ls-files failed: ${reason}`, baseRef);
