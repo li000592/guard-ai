@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { detect, detectMultiProduct, exists, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
+import { detect, detectMultiProduct, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, readConfigSync, renderConfigSource } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILLS } from "./prompts.mjs";
@@ -79,7 +79,7 @@ function buildMatrixRows(info, strictReact, caps) {
     rows.push("| No explanatory comments without URL (opt-in) | `ui-guardrails/no-explanatory-comments` via `strict`, `strictReact`, or `explanatoryComments` |");
     rows.push(`| No lint/type suppression without \`https://\` URL | \`ui-guardrails/no-suppression-comments\` (\`${rp} guardrails:lint\`) |`);
     rows.push(`| Pure \`components/ui/\` layer (no store/page imports) | \`ui-guardrails/ui-layer-boundary\` (\`${rp} guardrails:lint\`) |`);
-    rows.push(`| No silent empty \`catch {}\` or \`eval\` | \`no-empty\`, \`no-eval\`, \`no-implied-eval\` (\`${rp} guardrails:lint\`) |`);
+    rows.push(`| No silent empty \`catch {}\` or \`eval\` | \`no-empty\`, \`no-eval\`, \`ui-guardrails/no-implied-eval\` (\`${rp} guardrails:lint\`) |`);
     if (info.stack.kind === "electron") {
       rows.push(`| Main / preload / renderer isolation | \`ui-guardrails/electron-boundary\` (\`${rp} guardrails:lint\`) |`);
     }
@@ -131,8 +131,27 @@ export function renderAgents(info, strictReact, multiProduct = false, caps = inf
   return base.trimEnd() + "\n\n" + renderDrogonRules(multiProduct).trimEnd() + "\n";
 }
 
-function eslintConfigSource(info, strictReact, strict, explanatoryComments) {
-  return renderEslintConfigSource(info, strictReact, strict, explanatoryComments);
+export function renderCompactAgents(info, strictReact, multiProduct = false, caps = info.capabilities ?? { js: info.stack.kind !== "drogon", cpp: info.stack.kind === "drogon" }) {
+  const rp = runPrefix(info.packageManager);
+  const lines = [
+    `# Guardrails — ${stackLabel(info.stack.kind)} (compact)`,
+    "",
+    "Managed by `guard-ai` (`gai`). Full protocol, inverse pyramid, and case studies live in `.guardrails/BACKGROUND.md`.",
+    "",
+    "| Rule | Enforced by |",
+    "| --- | --- |",
+    buildMatrixRows(info, strictReact, caps),
+    "",
+    `Checks: \`${rp} guardrails:check\` (\`gai check\`) · \`${rp} guardrails:lint\` (\`gai lint\`) · \`gai doctor\` · \`gai baseline\`.`,
+  ];
+  if (caps.cpp) {
+    lines.push("", renderDrogonRules(multiProduct).trimEnd());
+  }
+  return lines.join("\n") + "\n";
+}
+
+function eslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores = []) {
+  return renderEslintConfigSource(info, strictReact, strict, explanatoryComments, extraIgnores);
 }
 
 function isLegacyGuardrailsEslintConfig(source) {
@@ -366,7 +385,7 @@ function planEslintIntegration(plans, root, info) {
       plans.push({
         rel: "eslint.config.guardrails.mjs",
         action: "note",
-        note: "oxlint/biome left untouched. Run rules via: npx eslint -c eslint.config.guardrails.mjs .",
+        note: 'oxlint/vite-plus left untouched (never auto-edits vite.config.ts). Optional native speed-up: `import { createOxlintConfig } from "guard-ai/oxlint";` and set `lint: createOxlintConfig({ stack: "' + info.stack.kind + '" })`.',
       });
     }
     return;
@@ -457,9 +476,7 @@ export function buildPlan(root, options = {}) {
 
   const stackOverride = options.stack ?? cfg.stack ?? manifest.stack ?? null;
   const info = detect(root, stackOverride);
-  if (cfg.dirs && typeof cfg.dirs === "object") {
-    info.dirs = { ...info.dirs, ...cfg.dirs };
-  }
+  info.dirs = mergeUiDirs(info.dirs, cfg);
 
   const strictReact =
     options.strictReact !== undefined
@@ -491,6 +508,15 @@ export function buildPlan(root, options = {}) {
       (detectedTools.length ? detectedTools : ["antigravity"]),
   );
   const force = Boolean(options.force);
+  const agentsAbs = path.join(root, "AGENTS.md");
+  const hasExistingUnmanagedAgents =
+    exists(agentsAbs) && !readText(agentsAbs).includes(START);
+  const compactAgents =
+    options.compactAgents !== undefined
+      ? Boolean(options.compactAgents)
+      : cfg.compactAgents !== undefined
+        ? Boolean(cfg.compactAgents)
+        : hasExistingUnmanagedAgents;
   const plans = [];
 
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
@@ -513,7 +539,12 @@ export function buildPlan(root, options = {}) {
           ...(cfg.dirs ?? {}),
         }
       : cfg.dirs,
+    electronLayout: cfg.electronLayout,
+    ignores: cfg.ignores,
+    lintCmd: cfg.lintCmd,
+    compactAgents,
     devCmd,
+    devUrl: info.devUrl,
     verify: cfg.verify,
   });
   if (!exists(path.join(root, configRel))) {
@@ -524,7 +555,10 @@ export function buildPlan(root, options = {}) {
     plans.push({ rel: configRel, action: "unchanged", contents: readText(path.join(root, configRel)), kind: "config" });
   }
 
-  planBlock(plans, root, "AGENTS.md", renderAgents(info, strictReact, multiProduct, caps), manifest, force);
+  const agentsBlock = compactAgents
+    ? renderCompactAgents(info, strictReact, multiProduct, caps)
+    : renderAgents(info, strictReact, multiProduct, caps);
+  planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
   planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
 
   if (tools.includes("antigravity")) {
@@ -552,7 +586,7 @@ export function buildPlan(root, options = {}) {
     planWrite(plans, root, ".guardrails/eslint-plugin-ui-guardrails.mjs", template("eslint-plugin.mjs"), manifest, force);
     const eslintRel = "eslint.config.guardrails.mjs";
     const eslintAbs = path.join(root, eslintRel);
-    const eslintSource = eslintConfigSource(info, strictReact, strict, explanatoryComments);
+    const eslintSource = eslintConfigSource(info, strictReact, strict, explanatoryComments, cfg.ignores);
     if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
       plans.push({
         rel: eslintRel,
@@ -565,8 +599,17 @@ export function buildPlan(root, options = {}) {
       planWrite(plans, root, eslintRel, eslintSource, manifest, force);
     }
     planEslintIntegration(plans, root, info);
-    planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
-    planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
+    if (cfg.verify?.doctorCmd) {
+      plans.push({
+        rel: "scripts/verify.mjs",
+        action: "skip-existing",
+        kind: "verify",
+        note: `reusing configured verify.doctorCmd (${cfg.verify.doctorCmd})`,
+      });
+    } else {
+      planWrite(plans, root, "scripts/verify.mjs", template("verify-template.mjs"), manifest, force);
+      planWrite(plans, root, "docs/feature-map.md", template("feature-map-template.md"), manifest, force);
+    }
     const workflowsDir = path.join(root, ".github", "workflows");
     const existingCiRunsGuardrails =
       exists(workflowsDir) &&
@@ -592,9 +635,13 @@ export function buildPlan(root, options = {}) {
   if (exists(gitignore)) {
     const g = readText(gitignore);
     const lines = g.split(/\r?\n/).map((l) => l.trim());
-    const additions = [".guardrails/evidence/", ".guardrails/verify-state.json", ".guardrails/verify-launch.log", ".guardrails/log.jsonl"].filter(
-      (entry) => !lines.includes(entry) && !lines.includes(".guardrails/"),
-    );
+    const additions = [
+      ".guardrails/evidence/",
+      ".guardrails/verify-state.json",
+      ".guardrails/verify-launch.log",
+      ".guardrails/last-check.log",
+      ".guardrails/log.jsonl",
+    ].filter((entry) => !lines.includes(entry) && !lines.includes(".guardrails/"));
     if (additions.length) {
       plans.push({
         rel: ".gitignore",

@@ -15,15 +15,26 @@ While the major version is `0`, user-facing features bump the minor version and 
 - UI screenshot freshness gate in `gai check` and `gai doctor`: modified UI files (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`) require a valid image screenshot newer than the latest UI edit (opt out via `verify: { screenshot: false }`).
 - Automatic `clang-tidy` integration in `gai check` when `compile_commands.json` and `clang-tidy` are available (plus `findCompileCommandsDir` and `runClangTidyCheck`).
 - New `gai lint` rules for Drogon/C++: `drogon/no-blocking-sleep`, `cpp/no-shell-exec`, `cpp/no-detached-thread`, `drogon/no-sync-future-wait`, and `drogon/no-stdout-logging` (warning), plus extended `execSqlAsyncFuture(...).wait*()` detection.
+- Pure-AST `ui-guardrails/no-implied-eval` rule covering string/template `setTimeout`/`setInterval`/`execScript` and `new Function()`/`Function()` calls (replacing ESLint built-in `no-implied-eval` so ESLint and Oxlint report identical rule IDs without double-reporting).
+- `guard-ai/oxlint` subpath export providing `createOxlintConfig({ stack, layout, strictReact, strict, explanatoryComments, allowUseEffect })` for Vite+ / Oxlint configs (without auto-editing `vite.config.ts`).
+- Unified diagnostic normalization (`src/diagnostics.mjs`) shared by `burn-in` telemetry and `baseline` ratchets across ESLint and Oxlint / `vp lint --format=json`.
+- Strict Oxlint parity gate (`src/oxlint-gate.mjs`) that only skips the duplicate ESLint pass when `--print-config` verifies `jsPlugins`, all required rules at `error`/`deny`, un-weakened options (`allowEmptyCatch`, `allow`), no `overrides` downgrades, no `.vue`/`.svelte` files, and non-zero linted file count.
+- `.gitignore`, `**/.worktrees/**`, `**/dist-*/**`, and configurable `ignores` support in ESLint config generation, C++ source scanning, and Oxlint surface scanning.
+- Smarter Electron layout auto-detection (`src/electron/`, `src/electron/preload.ts`, `vite.config.*`, `electron.vite.config.*`, `package.json` `main`), `electronLayout` config override, and `vite.config.*` dev-server port detection.
+- Recursive evidence scanning (depth 3) plus configurable `verify.evidenceDir`, `verify.doctorCmd`, and `lintCmd` (with automatic `vpr lint` reuse when `scripts.lint` exists).
+- Compact `AGENTS.md` injection (`--compact` / `compactAgents: true`, default when an existing unmanaged `AGENTS.md` is present).
+- Compact per-rule/per-directory check summary saved alongside full output in `.guardrails/last-check.log`, plus brownfield `gai baseline` hint on failures.
 
 ### Changed
 
 - Pure C++ Drogon repos (`kind: "cpp"`) no longer scaffold or require `scripts/verify.mjs`, `docs/feature-map.md`, `package.json`, or UI screenshot evidence during `gai init`, `gai doctor`, and `gai check`.
 - Interactive setup wizard asks for `multiProduct` instead of `strictReact` on pure Drogon repos.
-- `hasDrogonManifest` scans nested subdirectories up to depth 2 (e.g. `services/drogon-server/CMakeLists.txt`) while ignoring `target/`, `vendor/`, `dist/`, and `cmake-build-*`.
+- `hasDrogonManifest` scans nested subdirectories up to depth 2 (e.g. `services/drogon-server/CMakeLists.txt`) while ignoring `target/`, `vendor/`, `dist/`, `dist-*/`, `.worktrees/`, and `cmake-build-*`.
 
 ### Fixed
 
+- `findStaleDocPaths()` now skips bare extension-only tokens without `/` (e.g. `.d.ts`, `.test.ts`, `.test.jsx`, `.test.mjs`).
+- Electron boundary `roleOfFile` now checks `preload` → `main` → `renderer` so `src/electron/main.ts` is classified as `main` when `renderer` is `["src"]`.
 - `gai doctor` now prints `missing` instead of `present` when `scripts/verify.mjs` does not exist.
 - `gai integrity` now ignores commented-out assertions (JS/TS/C++/Rust/Go and Python `#` comments) when counting added assertions, catching commented-out `expect(...)` / `assert` lines as `weakened-assertions`.
 - `gai log` now loads `guard.config.mjs` via `loadUserConfig` before checking burn-in mode, matching the other CLI commands.

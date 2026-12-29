@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { buildBaselineMapFromDiagnostics, normalizeEslintResults } from "./diagnostics.mjs";
 
 export const BASELINE_REL = path.join(".guardrails", "baseline.json");
 
@@ -12,27 +13,10 @@ export function baselinePath(root) {
  * `{ [relPath]: { [ruleId]: count } }`
  */
 export function buildBaselineMap(root, eslintResults) {
-  const files = {};
-  let total = 0;
-  for (const fileResult of eslintResults) {
-    const rel = path.relative(root, fileResult.filePath).split(path.sep).join("/");
-    for (const msg of fileResult.messages ?? []) {
-      if (!msg.ruleId || msg.severity < 1) continue;
-      if (!files[rel]) files[rel] = {};
-      files[rel][msg.ruleId] = (files[rel][msg.ruleId] ?? 0) + 1;
-      total += 1;
-    }
-  }
-  const sortedFiles = {};
-  for (const key of Object.keys(files).sort()) {
-    const ruleMap = {};
-    for (const r of Object.keys(files[key]).sort()) {
-      ruleMap[r] = files[key][r];
-    }
-    sortedFiles[key] = ruleMap;
-  }
-  return { version: 1, total, files: sortedFiles };
+  return buildBaselineMapFromDiagnostics(normalizeEslintResults(root, eslintResults));
 }
+
+export { buildBaselineMapFromDiagnostics };
 
 export function saveBaseline(root, baseline) {
   const abs = baselinePath(root);

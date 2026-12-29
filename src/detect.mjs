@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { loadGitignoreDirNames } from "./rules-preset.mjs";
 
 export function exists(p) {
   try {
@@ -61,16 +62,23 @@ export function detectLinter(root, pkg) {
   return { kinds, flat, legacy, oxlint: ox, biome, eslintInstalled: Boolean(deps.eslint) };
 }
 
-function dirHasMatch(dir, fileRe, skipDir = () => false) {
+function dirHasMatch(dir, fileRe, skipDir = () => false, root = dir) {
   if (!exists(dir) || !fs.statSync(dir).isDirectory()) return false;
   const stack = [dir];
   while (stack.length) {
     const cur = stack.pop();
-    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
       if (ent.name === "node_modules" || ent.name.startsWith(".")) continue;
       const p = path.join(cur, ent.name);
       if (ent.isDirectory()) {
-        if (!skipDir(ent.name)) stack.push(p);
+        const rel = path.relative(root, p).split(path.sep).join("/");
+        if (!skipDir(ent.name, rel)) stack.push(p);
         continue;
       }
       if (fileRe.test(ent.name)) return true;
@@ -96,14 +104,22 @@ function isSkippedScanDir(name) {
     name === "node_modules" ||
     name === "target" ||
     name === "dist" ||
+    name.startsWith("dist-") ||
     name === "vendor" ||
     name === "src-tauri" ||
+    name === ".worktrees" ||
     name.startsWith("cmake-build-")
   );
 }
 
 function hasCppSources(root) {
-  return dirHasMatch(root, /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i, isSkippedScanDir);
+  const { exactPaths, anyNames } = loadGitignoreDirNames(root);
+  return dirHasMatch(
+    root,
+    /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i,
+    (name, rel) => isSkippedScanDir(name) || anyNames.has(name) || exactPaths.has(rel),
+    root,
+  );
 }
 
 function childDirCount(dir) {
@@ -146,29 +162,146 @@ export function resolveKind(caps, cfg = {}) {
   return "ui";
 }
 
+export function mergeUiDirs(detectedDirs = {}, cfg = {}) {
+  const merged = { ...detectedDirs };
+  if (cfg?.dirs && typeof cfg.dirs === "object") {
+    Object.assign(merged, cfg.dirs);
+  }
+  if (cfg?.electronLayout && typeof cfg.electronLayout === "object") {
+    for (const key of ["main", "preload", "renderer"]) {
+      if (Array.isArray(cfg.electronLayout[key]) && cfg.electronLayout[key].length) {
+        merged[key] = cfg.electronLayout[key];
+      }
+    }
+  }
+  return merged;
+}
+
+const VITE_CONFIG_FILES = [
+  "vite.config.ts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+  "vite.config.mts",
+];
+
+const ELECTRON_VITE_CONFIG_FILES = [
+  "electron.vite.config.ts",
+  "electron.vite.config.js",
+  "electron.vite.config.mjs",
+  "electron.vite.config.cjs",
+  "electron.vite.config.mts",
+];
+
+export function detectViteDevPort(root) {
+  for (const rel of VITE_CONFIG_FILES) {
+    const abs = path.join(root, rel);
+    if (!exists(abs)) continue;
+    let text = "";
+    try {
+      text = fs.readFileSync(abs, "utf8");
+    } catch {
+      continue;
+    }
+    const serverIdx = text.search(/\bserver\s*:\s*\{/);
+    if (serverIdx < 0) continue;
+    const slice = text.slice(serverIdx, serverIdx + 600);
+    const portFallback = slice.match(/\bport\s*:\s*(?:Number\s*\([^)]*\)\s*\|\|\s*|process\.env\.[A-Z0-9_]+\s*\|\|\s*)?(\d{2,5})\b/);
+    if (portFallback) {
+      const port = Number(portFallback[1]);
+      if (port >= 1 && port <= 65535) return port;
+    }
+  }
+  return null;
+}
+
+export function detectViteDevUrl(root) {
+  const port = detectViteDevPort(root);
+  return port ? `http://127.0.0.1:${port}` : null;
+}
+
 const ELECTRON_CANDIDATES = {
-  main: ["src/main", "electron/main", "app/main", "src/electron/main", "electron"],
+  main: ["src/main", "electron/main", "app/main", "src/electron/main", "src/electron", "electron"],
   preload: ["src/preload", "electron/preload", "app/preload", "src/electron/preload"],
   renderer: ["src/renderer", "electron/renderer", "app/renderer", "src/electron/renderer"],
 };
 
 const ELECTRON_FILE_CANDIDATES = {
   main: ["electron/main.ts", "electron/main.js", "electron/main.mjs", "electron/index.ts", "electron/index.js"],
-  preload: ["electron/preload.ts", "electron/preload.js", "electron/preload.mjs", "src/preload.ts", "src/preload.js"],
+  preload: [
+    "electron/preload.ts",
+    "electron/preload.js",
+    "electron/preload.mjs",
+    "src/electron/preload.ts",
+    "src/electron/preload.js",
+    "src/electron/preload.mjs",
+    "src/electron/preload.cjs",
+    "src/preload.ts",
+    "src/preload.js",
+  ],
   renderer: ["src/renderer.ts", "src/renderer.tsx", "src/renderer.js"],
 };
 
-export function detectElectronDirs(root) {
+function addUnique(list, item) {
+  const norm = String(item ?? "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  if (norm && !list.includes(norm)) list.push(norm);
+}
+
+function parseElectronEntriesFromConfigs(root, pkg, found) {
+  for (const rel of [...VITE_CONFIG_FILES, ...ELECTRON_VITE_CONFIG_FILES]) {
+    const abs = path.join(root, rel);
+    if (!exists(abs)) continue;
+    let text = "";
+    try {
+      text = fs.readFileSync(abs, "utf8");
+    } catch {
+      continue;
+    }
+    for (const m of text.matchAll(/\bentry\s*:\s*["']([^"']+\.[cm]?[jt]s)["']/g)) {
+      const entry = m[1].replace(/^\.\//, "");
+      if (!exists(path.join(root, entry))) continue;
+      if (/preload/i.test(path.basename(entry))) {
+        addUnique(found.preload, entry);
+      } else {
+        const dir = path.posix.dirname(entry);
+        if (dir && dir !== ".") addUnique(found.main, dir);
+      }
+    }
+    for (const m of text.matchAll(/\binput\s*:\s*["']([^"']*preload[^"']*\.[cm]?[jt]s)["']/gi)) {
+      const entry = m[1].replace(/^\.\//, "");
+      if (exists(path.join(root, entry))) addUnique(found.preload, entry);
+    }
+  }
+
+  if (typeof pkg?.main === "string" && /dist[-_]?electron/i.test(pkg.main)) {
+    for (const candidate of ["src/electron/main.ts", "src/electron/main.js", "src/electron/main.mjs", "electron/main.ts", "electron/main.js"]) {
+      if (exists(path.join(root, candidate))) {
+        addUnique(found.main, path.posix.dirname(candidate));
+        break;
+      }
+    }
+  }
+}
+
+export function detectElectronDirs(root, pkg = null) {
   const found = { main: [], preload: [], renderer: [] };
+  const resolvedPkg = pkg ?? readJson(path.join(root, "package.json")) ?? {};
+  parseElectronEntriesFromConfigs(root, resolvedPkg, found);
+
   for (const role of Object.keys(ELECTRON_CANDIDATES)) {
     for (const rel of ELECTRON_CANDIDATES[role]) {
       if (rel === "electron" && role === "main") continue;
-      if (dirHasCode(path.join(root, rel))) found[role].push(rel);
+      if (dirHasCode(path.join(root, rel))) addUnique(found[role], rel);
     }
     for (const rel of ELECTRON_FILE_CANDIDATES[role]) {
-      if (exists(path.join(root, rel))) found[role].push(rel);
+      if (exists(path.join(root, rel))) addUnique(found[role], rel);
     }
   }
+
+  if (!found.renderer.length && found.main.includes("src/electron") && dirHasCode(path.join(root, "src"))) {
+    addUnique(found.renderer, "src");
+  }
+
   const assumed = [];
   for (const role of ["main", "preload", "renderer"]) {
     if (!found[role].length) {
@@ -179,8 +312,8 @@ export function detectElectronDirs(root) {
   return { ...found, assumed };
 }
 
-export function detectUiDirs(root, stackKind) {
-  if (stackKind === "electron") return detectElectronDirs(root);
+export function detectUiDirs(root, stackKind, pkg = null) {
+  if (stackKind === "electron") return detectElectronDirs(root, pkg);
   const srcDir = dirHasCode(path.join(root, "src")) ? ["src"] : dirHasCode(path.join(root, "app")) ? ["app"] : ["src"];
   return { main: [], preload: [], renderer: srcDir, assumed: [] };
 }
@@ -188,6 +321,7 @@ export function detectUiDirs(root, stackKind) {
 const DROGON_MANIFEST_NAMES = ["CMakeLists.txt", "vcpkg.json", "conanfile.txt", "conanfile.py"];
 
 function hasDrogonManifest(root) {
+  const { exactPaths, anyNames } = loadGitignoreDirNames(root);
   const queue = [{ dir: root, depth: 0 }];
   while (queue.length) {
     const { dir, depth } = queue.shift();
@@ -210,6 +344,8 @@ function hasDrogonManifest(root) {
     }
     for (const ent of entries) {
       if (!ent.isDirectory() || ent.name.startsWith(".") || isSkippedScanDir(ent.name)) continue;
+      const rel = path.relative(root, path.join(dir, ent.name)).split(path.sep).join("/");
+      if (anyNames.has(ent.name) || exactPaths.has(rel)) continue;
       queue.push({ dir: path.join(dir, ent.name), depth: depth + 1 });
     }
   }
@@ -262,7 +398,8 @@ export function detect(root, overrideStack = null) {
     root,
     packageManager: detectPackageManager(root, pkg),
     linter: detectLinter(root, pkg),
-    dirs: detectUiDirs(root, stack.kind),
+    dirs: detectUiDirs(root, stack.kind, pkg),
+    devUrl: detectViteDevUrl(root),
     stack,
     capabilities: detectCapabilities(root, pkg, stack),
     pkg,

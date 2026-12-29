@@ -2,17 +2,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { detect, exists, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
+import { detect, exists, mergeUiDirs, readJson, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, readConfigSync } from "./config.mjs";
 import { buildEslintConfigObject } from "./eslint-config.mjs";
 import {
   BASELINE_REL,
   buildBaselineMap,
+  buildBaselineMapFromDiagnostics,
   compareAgainstBaseline,
   formatBaselineSummary,
   loadBaseline,
   saveBaseline,
 } from "./baseline.mjs";
+import {
+  diagnosticsToTelemetryRules,
+  formatDiagnostics,
+  normalizeEslintResults,
+} from "./diagnostics.mjs";
+import { buildGuardrailsRules } from "./rules-preset.mjs";
+import { findOxlintRunner, tryRunOxlintGuardrails } from "./oxlint-gate.mjs";
 import { runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
 import { runOpenWrtLint } from "./openwrt-lint.mjs";
@@ -77,28 +85,55 @@ function isValidEvidenceFile(abs, name, size) {
   return false;
 }
 
-export function hasRealEvidence(root) {
-  const dir = path.join(root, ".guardrails", "evidence");
-  if (!exists(dir)) return false;
-  const entries = fs.readdirSync(dir).filter((name) => !name.startsWith("."));
-  if (!entries.length) return false;
-  return entries.some((name) => {
-    const abs = path.join(dir, name);
+function resolveEvidenceDir(root, cfg = {}) {
+  const rel =
+    typeof cfg?.verify?.evidenceDir === "string" && cfg.verify.evidenceDir.trim()
+      ? cfg.verify.evidenceDir.trim().replace(/\\/g, "/").replace(/\/+$/, "")
+      : ".guardrails/evidence";
+  return { rel, abs: path.resolve(root, rel) };
+}
+
+function walkEvidenceFiles(dir, maxDepth = 3) {
+  const out = [];
+  const queue = [{ cur: dir, depth: 0 }];
+  while (queue.length) {
+    const { cur, depth } = queue.shift();
+    let entries = [];
     try {
-      const stat = fs.statSync(abs);
-      if (!stat.isFile()) return false;
-      return isValidEvidenceFile(abs, name, stat.size);
+      entries = fs.readdirSync(cur, { withFileTypes: true });
     } catch {
-      return false;
+      continue;
     }
-  });
+    for (const ent of entries) {
+      if (ent.name.startsWith(".")) continue;
+      const abs = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        if (depth < maxDepth) queue.push({ cur: abs, depth: depth + 1 });
+        continue;
+      }
+      if (!ent.isFile()) continue;
+      try {
+        const stat = fs.statSync(abs);
+        out.push({ abs, name: ent.name, rel: path.relative(dir, abs).split(path.sep).join("/"), size: stat.size, mtimeMs: stat.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+  }
+  return out;
+}
+
+export function hasRealEvidence(root, evidenceDirRel = undefined) {
+  const { abs } = resolveEvidenceDir(root, evidenceDirRel ? { verify: { evidenceDir: evidenceDirRel } } : {});
+  if (!exists(abs)) return false;
+  return walkEvidenceFiles(abs).some((entry) => isValidEvidenceFile(entry.abs, entry.name, entry.size));
 }
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp)$/i;
 const UI_FILE_RE = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html)$/i;
-const UI_IGNORE_RE = /(?:^|\/)(?:__tests__|tests?|e2e|dist|build|node_modules|\.guardrails)\/|\.(?:test|spec|stories)\./i;
+const UI_IGNORE_RE = /(?:^|\/)(?:__tests__|tests?|e2e|dist|dist-[^/]+|build|node_modules|\.guardrails|\.worktrees)\/|\.(?:test|spec|stories)\./i;
 const CPP_SRC_RE = /\.(?:c|cc|cpp|cxx)$/i;
-const CPP_IGNORE_SCAN_DIRS = new Set(["node_modules", ".git", "target", "third_party", "vendor", "dist"]);
+const CPP_IGNORE_SCAN_DIRS = new Set(["node_modules", ".git", "target", "third_party", "vendor", "dist", ".worktrees"]);
 
 function listGitChangedFiles(root) {
   const gitCheck = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
@@ -142,25 +177,19 @@ export function findChangedUiFiles(root) {
 }
 
 export function inspectEvidence(root, cfg = {}) {
-  const dir = path.join(root, ".guardrails", "evidence");
+  const { rel: evRel, abs: dir } = resolveEvidenceDir(root, cfg);
   let hasAny = false;
   let latestAny = null;
   let latestImage = null;
 
   if (exists(dir)) {
-    for (const name of fs.readdirSync(dir).filter((n) => !n.startsWith("."))) {
-      const abs = path.join(dir, name);
-      try {
-        const stat = fs.statSync(abs);
-        if (!stat.isFile() || !isValidEvidenceFile(abs, name, stat.size)) continue;
-        hasAny = true;
-        const item = { name, abs, mtimeMs: stat.mtimeMs };
-        if (!latestAny || item.mtimeMs > latestAny.mtimeMs) latestAny = item;
-        if (IMAGE_EXT_RE.test(name) && (!latestImage || item.mtimeMs > latestImage.mtimeMs)) {
-          latestImage = item;
-        }
-      } catch {
-        continue;
+    for (const entry of walkEvidenceFiles(dir)) {
+      if (!isValidEvidenceFile(entry.abs, entry.name, entry.size)) continue;
+      hasAny = true;
+      const item = { name: entry.rel, abs: entry.abs, mtimeMs: entry.mtimeMs };
+      if (!latestAny || item.mtimeMs > latestAny.mtimeMs) latestAny = item;
+      if (IMAGE_EXT_RE.test(entry.name) && (!latestImage || item.mtimeMs > latestImage.mtimeMs)) {
+        latestImage = item;
       }
     }
   }
@@ -170,7 +199,8 @@ export function inspectEvidence(root, cfg = {}) {
       status: "missing",
       hasAny: false,
       changedUiFiles: [],
-      detail: "no valid artifact recorded in .guardrails/evidence/ (run `node scripts/verify.mjs --screenshot` or Playwright)",
+      evidenceDir: evRel,
+      detail: `no valid artifact recorded in ${evRel}/ (run \`node scripts/verify.mjs --screenshot\` or Playwright)`,
     };
   }
 
@@ -184,6 +214,7 @@ export function inspectEvidence(root, cfg = {}) {
           hasAny: true,
           changedUiFiles,
           latestUi,
+          evidenceDir: evRel,
           detail: `no image screenshot found for modified UI file ${latestUi.rel} — run \`node scripts/verify.mjs --screenshot\` or Playwright`,
         };
       }
@@ -194,6 +225,7 @@ export function inspectEvidence(root, cfg = {}) {
           changedUiFiles,
           latestUi,
           latestImage,
+          evidenceDir: evRel,
           detail: `stale screenshot (${latestImage.name} is older than modified UI file ${latestUi.rel}) — run \`node scripts/verify.mjs --screenshot\` or Playwright after UI edits`,
         };
       }
@@ -203,6 +235,7 @@ export function inspectEvidence(root, cfg = {}) {
         changedUiFiles,
         latestUi,
         latestImage,
+        evidenceDir: evRel,
         detail: `fresh screenshot (${latestImage.name}) newer than modified UI files`,
       };
     }
@@ -214,7 +247,8 @@ export function inspectEvidence(root, cfg = {}) {
     changedUiFiles: [],
     latestAny,
     latestImage,
-    detail: "real artifact found in .guardrails/evidence/",
+    evidenceDir: evRel,
+    detail: `real artifact found in ${evRel}/`,
   };
 }
 
@@ -384,7 +418,8 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
         token.startsWith("-") ||
         token.startsWith("dist/") ||
         token.endsWith("log.jsonl") ||
-        token.endsWith("compile_commands.json")
+        token.endsWith("compile_commands.json") ||
+        (!token.includes("/") && token.startsWith("."))
       ) {
         continue;
       }
@@ -528,19 +563,25 @@ export function runDoctor(root, userConfig = undefined) {
     } else {
       add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
     }
-    const hasVerify = exists(path.join(root, "scripts/verify.mjs"));
-    add(hasVerify ? "PASS" : "FAIL", "scripts/verify.mjs", hasVerify ? "present" : "missing");
-    if (!exists(path.join(root, "docs/feature-map.md"))) {
-      add("FAIL", "docs/feature-map.md", "missing");
-    } else if (isFeatureMapPlaceholder(root)) {
-      add("WARN", "docs/feature-map.md", "template placeholders remain — populate via create-verification-skill");
+    if (cfg?.verify?.doctorCmd) {
+      add("PASS", "verify doctorCmd", cfg.verify.doctorCmd);
     } else {
-      add("PASS", "docs/feature-map.md", "populated");
+      const hasVerify = exists(path.join(root, "scripts/verify.mjs"));
+      add(hasVerify ? "PASS" : "FAIL", "scripts/verify.mjs", hasVerify ? "present" : "missing");
+    }
+    if (!cfg?.verify?.doctorCmd) {
+      if (!exists(path.join(root, "docs/feature-map.md"))) {
+        add("FAIL", "docs/feature-map.md", "missing");
+      } else if (isFeatureMapPlaceholder(root)) {
+        add("WARN", "docs/feature-map.md", "template placeholders remain — populate via create-verification-skill");
+      } else {
+        add("PASS", "docs/feature-map.md", "populated");
+      }
     }
 
     const ev = inspectEvidence(root, cfg);
     if (ev.status === "ok" || ev.status === "fresh") {
-      add("PASS", "verification evidence", ev.status === "fresh" ? ev.detail : ".guardrails/evidence/ has recorded artifacts");
+      add("PASS", "verification evidence", ev.status === "fresh" ? ev.detail : `${ev.evidenceDir}/ has recorded artifacts`);
     } else if (ev.status === "missing") {
       add("WARN", "verification evidence", "none recorded yet — run scripts/verify.mjs --screenshot or E2E and save real evidence");
     } else {
@@ -653,35 +694,112 @@ export function runDoctor(root, userConfig = undefined) {
   return { rows, fail, warn, text, exitCode: fail ? 1 : 0 };
 }
 
+const COMPACT_DIAG_THRESHOLD = 15;
+const COMPACT_BYTES_THRESHOLD = 4096;
+const LAST_CHECK_LOG_REL = ".guardrails/last-check.log";
+
+function writeLastCheckLog(root, content) {
+  try {
+    const abs = path.join(root, LAST_CHECK_LOG_REL);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content + "\n");
+    return LAST_CHECK_LOG_REL;
+  } catch {
+    return null;
+  }
+}
+
+export function formatCompactDiagnosticsSummary(diagnostics, fullText = "") {
+  if (!Array.isArray(diagnostics) || diagnostics.length === 0) return "";
+  const byRule = new Map();
+  const byDir = new Map();
+  for (const d of diagnostics) {
+    byRule.set(d.ruleId, (byRule.get(d.ruleId) ?? 0) + 1);
+    const segs = String(d.file || "").split("/").filter(Boolean);
+    const dir = segs.length > 1 ? segs.slice(0, Math.min(2, segs.length - 1)).join("/") : ".";
+    byDir.set(dir, (byDir.get(dir) ?? 0) + 1);
+  }
+  const topRules = [...byRule.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
+  const topDirs = [...byDir.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
+  const lines = [
+    `  summary: ${diagnostics.length} finding(s) across ${byDir.size} dir(s), ${byRule.size} rule(s)`,
+    "  by rule: " + topRules.map(([r, n]) => `${r} (${n})`).join(", "),
+    "  by dir:  " + topDirs.map(([d, n]) => `${d}/ (${n})`).join(", "),
+  ];
+  const sample = formatDiagnostics(diagnostics.slice(0, 5));
+  if (sample) lines.push(sample);
+  if (fullText) lines.push(`  full output: ${LAST_CHECK_LOG_REL}`);
+  return lines.join("\n");
+}
+
+function formatExternalRepoLint(root, runner, cfg) {
+  const start = Date.now();
+  if (cfg?.lintCmd) {
+    const res = spawnSync(cfg.lintCmd, { cwd: root, shell: true, encoding: "utf8" });
+    const out = ((res.stdout ?? "") + (res.stderr ?? "")).trim();
+    return {
+      text: (res.status === 0 ? "PASS" : "FAIL") + `  ${cfg.lintCmd} (${Date.now() - start}ms)` + (out ? "\n" + out : ""),
+      failed: res.status !== 0,
+    };
+  }
+  if (!runner?.isVp) return null;
+  const pkg = readJson(path.join(root, "package.json")) ?? {};
+  const binExt = process.platform === "win32" ? ".cmd" : "";
+  const vprBin = path.join(root, "node_modules", ".bin", "vpr" + binExt);
+  const useVpr = Boolean(pkg.scripts?.lint) && exists(vprBin);
+  const bin = useVpr ? vprBin : runner.bin;
+  const args = ["lint"];
+  const label = useVpr ? "vpr lint" : "vp lint";
+  const lint = spawnSync(bin, args, { cwd: root, encoding: "utf8" });
+  const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
+  return {
+    text: (lint.status === 0 ? "PASS" : "FAIL") + `  ${label} (${Date.now() - start}ms)` + (out ? "\n" + out : ""),
+    failed: lint.status !== 0,
+  };
+}
+
 export async function runLint(root) {
   const parts = [];
   let code = 0;
-  const pkg = readJson(path.join(root, "package.json")) ?? {};
-  const lintScript = pkg.scripts?.["guardrails:lint"] ?? "";
   const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
-  const binExt = process.platform === "win32" ? ".cmd" : "";
-  const vpBin = path.join(root, "node_modules", ".bin", "vp" + binExt);
-
-  if ((lintScript.includes("vp lint") || exists(vpBin)) && exists(vpBin)) {
-    const vpStart = Date.now();
-    const lint = spawnSync(vpBin, ["lint"], { cwd: root, encoding: "utf8" });
-    const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-    parts.push((lint.status === 0 ? "PASS" : "FAIL") + "  vp lint (" + (Date.now() - vpStart) + "ms)");
-    if (out) parts.push(out);
-    if (lint.status !== 0) code = 1;
-  }
-
   const loaded = readConfigSync(root);
   const cfg = loaded.config ?? {};
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
-  if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
   const strict = Boolean(cfg.strict);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
+  const baseline = loadBaseline(root);
+  const useStrict = strict || Boolean(baseline?.strict);
 
   const rules = [];
+  const runner = caps.js ? findOxlintRunner(root) : null;
+  let oxGate = { used: false, reasons: [] };
+  if (runner) {
+    const requiredRules = buildGuardrailsRules({
+      stackKind: info.stack.kind,
+      dirs: info.dirs,
+      strictReact,
+      strict: useStrict,
+      explanatoryComments,
+    });
+    oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
+  }
+
+  if (!oxGate.used && runner && oxGate.reasons.length) {
+    parts.push(`WARN  oxlint parity gate — falling back to eslint (${oxGate.reasons.join("; ")})`);
+  }
+
+  if (!oxGate.used && (cfg.lintCmd || runner?.isVp)) {
+    const extLint = formatExternalRepoLint(root, runner, cfg);
+    if (extLint) {
+      parts.push(extLint.text);
+      if (extLint.failed) code = 1;
+    }
+  }
+
   if (caps.cpp) {
     const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct });
     parts.push(cppRes.text);
@@ -720,6 +838,48 @@ export async function runLint(root) {
     return { text: parts.join("\n"), exitCode: code, rules };
   }
 
+  if (oxGate.used) {
+    rules.push(...diagnosticsToTelemetryRules(oxGate.diagnostics));
+    const failedRaw = oxGate.exitCode !== 0 || oxGate.diagnostics.some((d) => d.severity === "error");
+    if (baseline) {
+      const current = buildBaselineMapFromDiagnostics(oxGate.diagnostics);
+      const diff = compareAgainstBaseline(baseline, current);
+      if (!diff.ok) {
+        parts.push(
+          `FAIL  guardrails ${oxGate.label} ratchet (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files) — new violations above baseline`,
+        );
+        for (const r of diff.regressions) {
+          parts.push(`  +${r.delta}  ${r.file}  ${r.rule} (${r.prev} -> ${r.count})`);
+        }
+        code = 1;
+      } else {
+        parts.push(
+          `PASS  guardrails ${oxGate.label} ratchet (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
+        );
+        if (diff.improved.length) {
+          const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
+          parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
+        }
+      }
+    } else {
+      parts.push(
+        `${failedRaw ? "FAIL" : "PASS"}  guardrails ${oxGate.label} (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files)`,
+      );
+      const fullOut = formatDiagnostics(oxGate.diagnostics);
+      if (oxGate.diagnostics.length > COMPACT_DIAG_THRESHOLD || fullOut.length > COMPACT_BYTES_THRESHOLD) {
+        writeLastCheckLog(root, fullOut);
+        parts.push(formatCompactDiagnosticsSummary(oxGate.diagnostics, fullOut));
+      } else if (fullOut) {
+        parts.push(fullOut);
+      }
+      if (failedRaw) {
+        parts.push("  hint: existing legacy violations? Run `gai baseline` to snapshot them and block only new regressions.");
+        code = 1;
+      }
+    }
+    return { text: parts.join("\n"), exitCode: code, rules };
+  }
+
   if (!exists(lintConfig)) {
     parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
     return { text: parts.join("\n"), exitCode: 1 };
@@ -734,11 +894,16 @@ export async function runLint(root) {
   }
 
   const eStart = Date.now();
-  const baseline = loadBaseline(root);
-  const useStrict = strict || Boolean(baseline?.strict);
   let guardrailsConfig;
   try {
-    guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, useStrict, explanatoryComments);
+    guardrailsConfig = buildEslintConfigObject(
+      info,
+      strictReact,
+      undefined,
+      useStrict,
+      explanatoryComments,
+      cfg.ignores,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     parts.push("FAIL  typescript parser — " + message);
@@ -750,15 +915,8 @@ export async function runLint(root) {
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
   const results = await eslint.lintFiles(["."]);
-  for (const r of results) {
-    for (const m of r.messages ?? []) {
-      rules.push({
-        ruleId: m.ruleId ?? (m.fatal ? "parse-error" : "eslint"),
-        severity: m.severity === 2 || m.fatal ? "error" : "warn",
-        file: r.filePath,
-      });
-    }
-  }
+  const diagnostics = normalizeEslintResults(root, results);
+  rules.push(...diagnosticsToTelemetryRules(diagnostics));
   const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
 
   if (baseline) {
@@ -783,8 +941,16 @@ export async function runLint(root) {
     const formatter = await eslint.loadFormatter("stylish");
     const out = formatter.format(results).trim();
     parts.push((failedRaw ? "FAIL" : "PASS") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
-    if (out) parts.push(out);
-    if (failedRaw) code = 1;
+    if (diagnostics.length > COMPACT_DIAG_THRESHOLD || out.length > COMPACT_BYTES_THRESHOLD) {
+      writeLastCheckLog(root, out);
+      parts.push(formatCompactDiagnosticsSummary(diagnostics, out));
+    } else if (out) {
+      parts.push(out);
+    }
+    if (failedRaw) {
+      parts.push("  hint: existing legacy violations? Run `gai baseline` to snapshot them and block only new regressions.");
+      code = 1;
+    }
   }
 
   return { text: parts.join("\n"), exitCode: code, rules };
@@ -795,9 +961,29 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
   const cfg = loaded.config ?? {};
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
-  if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  info.dirs = mergeUiDirs(info.dirs, cfg);
   const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
+
+  const runner = findOxlintRunner(root);
+  if (runner) {
+    const requiredRules = buildGuardrailsRules({
+      stackKind: info.stack.kind,
+      dirs: info.dirs,
+      strictReact,
+      strict,
+      explanatoryComments,
+    });
+    const oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
+    if (oxGate.used) {
+      const baseline = { ...buildBaselineMapFromDiagnostics(oxGate.diagnostics), strict: Boolean(strict) };
+      saveBaseline(root, baseline);
+      if (json) {
+        return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
+      }
+      return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
+    }
+  }
 
   let ESLint;
   try {
@@ -806,7 +992,14 @@ export async function runBaseline(root, { strict = true, json = false } = {}) {
     return { text: "FAIL  eslint not available", exitCode: 1 };
   }
 
-  const guardrailsConfig = buildEslintConfigObject(info, strictReact, undefined, strict, explanatoryComments);
+  const guardrailsConfig = buildEslintConfigObject(
+    info,
+    strictReact,
+    undefined,
+    strict,
+    explanatoryComments,
+    cfg.ignores,
+  );
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,
@@ -831,7 +1024,7 @@ export async function runCheck(root) {
   const cfg = loaded.config ?? {};
   const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
   const info = detect(root, cfg.stack ?? manifest?.stack ?? null);
-  if (cfg.dirs && typeof cfg.dirs === "object") info.dirs = { ...info.dirs, ...cfg.dirs };
+  info.dirs = mergeUiDirs(info.dirs, cfg);
   const caps = resolveCapabilities(info, cfg);
 
   const lintRes = await runLint(root);
@@ -868,11 +1061,13 @@ export async function runCheck(root) {
   }
 
   if (caps.js) {
-    if (isFeatureMapPlaceholder(root)) {
-      parts.push("FAIL  docs/feature-map.md — template placeholders remain (populate via create-verification-skill)");
-      code = 1;
-    } else {
-      parts.push("PASS  docs/feature-map.md — populated");
+    if (!cfg?.verify?.doctorCmd) {
+      if (isFeatureMapPlaceholder(root)) {
+        parts.push("FAIL  docs/feature-map.md — template placeholders remain (populate via create-verification-skill)");
+        code = 1;
+      } else {
+        parts.push("PASS  docs/feature-map.md — populated");
+      }
     }
 
     const ev = inspectEvidence(root, cfg);
@@ -883,22 +1078,31 @@ export async function runCheck(root) {
       rules.push({
         ruleId: ev.status === "stale" || ev.status === "missing-image" ? "verify/stale-ui-evidence" : "verify/missing-evidence",
         severity: "error",
-        file: ev.latestUi?.rel ?? ".guardrails/evidence/",
+        file: ev.latestUi?.rel ?? ev.evidenceDir ?? ".guardrails/evidence/",
       });
       code = 1;
     }
 
-    const verify = path.join(root, "scripts", "verify.mjs");
-    if (!exists(verify)) {
-      parts.push("FAIL  scripts/verify.mjs missing");
-      code = 1;
-    } else {
+    if (cfg?.verify?.doctorCmd) {
       const vStart = Date.now();
-      const v = spawnSync(process.execPath, [verify, "--doctor"], { cwd: root, encoding: "utf8" });
+      const v = spawnSync(cfg.verify.doctorCmd, { cwd: root, shell: true, encoding: "utf8" });
       const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
-      parts.push((v.status === 0 ? "PASS" : "FAIL") + "  verify --doctor (" + (Date.now() - vStart) + "ms)");
+      parts.push((v.status === 0 ? "PASS" : "FAIL") + `  verify doctorCmd (${Date.now() - vStart}ms)`);
       if (out) parts.push(out);
       if (v.status !== 0) code = 1;
+    } else {
+      const verify = path.join(root, "scripts", "verify.mjs");
+      if (!exists(verify)) {
+        parts.push("FAIL  scripts/verify.mjs missing");
+        code = 1;
+      } else {
+        const vStart = Date.now();
+        const v = spawnSync(process.execPath, [verify, "--doctor"], { cwd: root, encoding: "utf8" });
+        const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
+        parts.push((v.status === 0 ? "PASS" : "FAIL") + "  verify --doctor (" + (Date.now() - vStart) + "ms)");
+        if (out) parts.push(out);
+        if (v.status !== 0) code = 1;
+      }
     }
   }
 

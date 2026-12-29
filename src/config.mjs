@@ -34,12 +34,18 @@ function normalizeLoadedConfig(raw) {
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
   if (typeof raw.multiProduct === "boolean") cfg.multiProduct = raw.multiProduct;
+  if (typeof raw.compactAgents === "boolean") cfg.compactAgents = raw.compactAgents;
+  if (typeof raw.lintCmd === "string" && raw.lintCmd.trim()) cfg.lintCmd = raw.lintCmd.trim();
+  if (Array.isArray(raw.ignores)) cfg.ignores = raw.ignores.map((x) => String(x).trim()).filter(Boolean);
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = raw.dirs;
+  if (raw.electronLayout && typeof raw.electronLayout === "object") cfg.electronLayout = raw.electronLayout;
   if (raw.verify && typeof raw.verify === "object") {
     const v = {};
     if (typeof raw.verify.cmd === "string") v.cmd = raw.verify.cmd;
     if (typeof raw.verify.url === "string") v.url = raw.verify.url;
     if (typeof raw.verify.screenshot === "boolean") v.screenshot = raw.verify.screenshot;
+    if (typeof raw.verify.evidenceDir === "string" && raw.verify.evidenceDir.trim()) v.evidenceDir = raw.verify.evidenceDir.trim();
+    if (typeof raw.verify.doctorCmd === "string" && raw.verify.doctorCmd.trim()) v.doctorCmd = raw.verify.doctorCmd.trim();
     if (typeof raw.verify.buildDir === "string") v.buildDir = raw.verify.buildDir;
     if (typeof raw.verify.clangTidy === "boolean") v.clangTidy = raw.verify.clangTidy;
     if (typeof raw.verify.testCmd === "string") v.testCmd = raw.verify.testCmd;
@@ -56,6 +62,39 @@ export async function loadUserConfig(root) {
   const url = `${pathToFileURL(abs).href}?t=${stat.mtimeMs}`;
   const mod = await import(url);
   return { file: rel, config: normalizeLoadedConfig(mod.default ?? mod) };
+}
+
+function parseQuotedString(token) {
+  if (!token || token.length < 2) return null;
+  if (token[0] === '"') {
+    try {
+      return JSON.parse(token);
+    } catch {
+      return token.slice(1, -1).replace(/\\(["\\])/g, "$1");
+    }
+  }
+  if (token[0] === "'") {
+    return token.slice(1, -1).replace(/\\(['\\])/g, "$1");
+  }
+  return null;
+}
+
+const STRING_LITERAL_SRC = `(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')`;
+
+function readStringProp(text, key) {
+  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*(${STRING_LITERAL_SRC})`));
+  return m ? parseQuotedString(m[1]) : null;
+}
+
+function readStringArrayProp(text, key) {
+  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*\\[([^\\]]*)\\]`));
+  if (!m) return null;
+  const items = [];
+  for (const hit of m[1].matchAll(new RegExp(STRING_LITERAL_SRC, "g"))) {
+    const parsed = parseQuotedString(hit[0]);
+    if (parsed !== null) items.push(parsed);
+  }
+  return items;
 }
 
 export function readConfigSync(root) {
@@ -85,12 +124,30 @@ export function readConfigSync(root) {
   const multiM = text.match(/["']?multiProduct["']?\s*:\s*(true|false)\b/);
   if (multiM) cfg.multiProduct = multiM[1] === "true";
 
+  const compactM = text.match(/["']?compactAgents["']?\s*:\s*(true|false)\b/);
+  if (compactM) cfg.compactAgents = compactM[1] === "true";
+
+  const lintCmd = readStringProp(text, "lintCmd");
+  if (lintCmd) cfg.lintCmd = lintCmd;
+
+  const ignores = readStringArrayProp(text, "ignores");
+  if (ignores) cfg.ignores = ignores;
+
   const dirsBlock = text.match(/["']?dirs["']?\s*:\s*\{([\s\S]*?)\}/);
   if (dirsBlock) {
     cfg.dirs = {};
     for (const key of ["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests"]) {
-      const listM = dirsBlock[1].match(new RegExp(`["']?${key}["']?\\s*:\\s*\\[([^\\]]*)\\]`));
-      if (listM) cfg.dirs[key] = [...listM[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+      const list = readStringArrayProp(dirsBlock[1], key);
+      if (list) cfg.dirs[key] = list;
+    }
+  }
+
+  const electronBlock = text.match(/["']?electronLayout["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (electronBlock) {
+    cfg.electronLayout = {};
+    for (const key of ["main", "preload", "renderer"]) {
+      const list = readStringArrayProp(electronBlock[1], key);
+      if (list) cfg.electronLayout[key] = list;
     }
   }
 
@@ -102,18 +159,22 @@ export function readConfigSync(root) {
   const verifyBlock = text.match(/["']?verify["']?\s*:\s*\{([\s\S]*?)\}/);
   if (verifyBlock) {
     const v = {};
-    const cmdM = verifyBlock[1].match(/["']?cmd["']?\s*:\s*["']([^"']+)["']/);
-    const urlM = verifyBlock[1].match(/["']?url["']?\s*:\s*["']([^"']+)["']/);
+    const cmd = readStringProp(verifyBlock[1], "cmd");
+    const url = readStringProp(verifyBlock[1], "url");
     const shotM = verifyBlock[1].match(/["']?screenshot["']?\s*:\s*(true|false)\b/);
-    const buildM = verifyBlock[1].match(/["']?buildDir["']?\s*:\s*["']([^"']+)["']/);
+    const evDir = readStringProp(verifyBlock[1], "evidenceDir");
+    const docCmd = readStringProp(verifyBlock[1], "doctorCmd");
+    const buildDir = readStringProp(verifyBlock[1], "buildDir");
     const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
-    const testM = verifyBlock[1].match(/["']?testCmd["']?\s*:\s*["']([^"']+)["']/);
-    if (cmdM) v.cmd = cmdM[1];
-    if (urlM) v.url = urlM[1];
+    const testCmd = readStringProp(verifyBlock[1], "testCmd");
+    if (cmd) v.cmd = cmd;
+    if (url) v.url = url;
     if (shotM) v.screenshot = shotM[1] === "true";
-    if (buildM) v.buildDir = buildM[1];
+    if (evDir) v.evidenceDir = evDir;
+    if (docCmd) v.doctorCmd = docCmd;
+    if (buildDir) v.buildDir = buildDir;
     if (tidyM) v.clangTidy = tidyM[1] === "true";
-    if (testM) v.testCmd = testM[1];
+    if (testCmd) v.testCmd = testCmd;
     if (Object.keys(v).length) cfg.verify = v;
   }
 
@@ -147,7 +208,12 @@ export function renderConfigSource({
   explanatoryComments,
   multiProduct,
   dirs,
+  electronLayout,
+  ignores,
+  lintCmd,
+  compactAgents,
   devCmd,
+  devUrl,
   verify,
 }) {
   const resolvedKind =
@@ -157,6 +223,15 @@ export function renderConfigSource({
         ? "cpp"
         : "ui";
   const toolsJson = JSON.stringify(tools);
+  const resolvedUrl = verify?.url || devUrl || "http://127.0.0.1:5173";
+  const commonExtras = [];
+  if (Array.isArray(ignores) && ignores.length) commonExtras.push(`  ignores: ${JSON.stringify(ignores)},`);
+  if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);
+  if (compactAgents) commonExtras.push(`  compactAgents: true,`);
+  const electronBlock =
+    electronLayout && typeof electronLayout === "object"
+      ? formatDirsLines(electronLayout).replace(/^  dirs:/, "  electronLayout:")
+      : "";
 
   if (resolvedKind === "cpp") {
     const verifyEntries = [["clangTidy", verify?.clangTidy ?? true]];
@@ -170,7 +245,7 @@ export default {
   tools: ${toolsJson},
   burnIn: ${Boolean(burnIn)},
   multiProduct: ${Boolean(multiProduct)},
-${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
 };
 `;
   }
@@ -178,10 +253,12 @@ ${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
   if (resolvedKind === "fullstack") {
     const verifyEntries = [
       ["cmd", verify?.cmd || devCmd || "pnpm dev"],
-      ["url", verify?.url || "http://127.0.0.1:5173"],
+      ["url", resolvedUrl],
       ["screenshot", verify?.screenshot ?? true],
       ["clangTidy", verify?.clangTidy ?? true],
     ];
+    if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
+    if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
     const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
@@ -194,16 +271,18 @@ export default {
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
   multiProduct: ${Boolean(multiProduct)},
-${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
 };
 `;
   }
 
   const verifyEntries = [
     ["cmd", verify?.cmd || devCmd || "pnpm dev"],
-    ["url", verify?.url || "http://127.0.0.1:5173"],
+    ["url", resolvedUrl],
     ["screenshot", verify?.screenshot ?? true],
   ];
+  if (verify?.evidenceDir) verifyEntries.push(["evidenceDir", verify.evidenceDir]);
+  if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
   const dirsBlock = dirs && typeof dirs === "object" ? formatDirsLines(dirs) : "";
   return `/** @type {import("guard-ai").UiGuardConfig} */
 export default {
@@ -213,7 +292,7 @@ export default {
   burnIn: ${Boolean(burnIn)},
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
-${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
 };
 `;
 }

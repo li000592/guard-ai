@@ -4,21 +4,19 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import plugin from "./eslint-plugin.mjs";
+import {
+  DEFAULT_RULES,
+  GUARDRAILS_IGNORES,
+  STRICT_BANLIST_RULES,
+  buildEffectiveIgnores,
+  buildGuardrailsRules,
+  commentsRuleEnabled,
+} from "./rules-preset.mjs";
+
+export { DEFAULT_RULES, GUARDRAILS_IGNORES, STRICT_BANLIST_RULES, buildEffectiveIgnores, commentsRuleEnabled };
 
 const require = createRequire(import.meta.url);
 const packageRoot = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-
-export const GUARDRAILS_IGNORES = [
-  "**/node_modules/**",
-  "**/dist/**",
-  "**/out/**",
-  "**/build/**",
-  "**/coverage/**",
-  ".guardrails/**",
-  "**/src/generated/**",
-  "**/src-tauri/target/**",
-  "**/src-tauri/gen/**",
-];
 
 function typescriptMajor(ts) {
   const raw = ts?.versionMajorMinor ?? ts?.version ?? "0";
@@ -73,60 +71,28 @@ export function resolveBundledTsParser() {
   }
 }
 
-export const DEFAULT_RULES = {
-  "no-empty": ["error", { allowEmptyCatch: false }],
-  "no-eval": "error",
-  "no-implied-eval": "error",
-  "ui-guardrails/no-suppression-comments": "error",
-  "ui-guardrails/ui-layer-boundary": "error",
-  "ui-guardrails/no-danger": "error",
-  "ui-guardrails/no-sync-ipc-and-exec": "error",
-};
-
-export const STRICT_BANLIST_RULES = {
-  "ui-guardrails/no-unsafe-type-escape": "error",
-  "ui-guardrails/no-math-random": "error",
-  "ui-guardrails/no-raw-timers": "error",
-  "ui-guardrails/no-raw-json-parse": "error",
-  "ui-guardrails/no-raw-local-storage": "error",
-  "ui-guardrails/no-raw-fetch": "error",
-  "ui-guardrails/no-bare-date": "error",
-  "ui-guardrails/no-array-index-key": "error",
-};
-
-export function commentsRuleEnabled(strictReact, strict, explanatoryComments = false) {
-  return Boolean(strictReact || strict || explanatoryComments);
-}
-
 export function buildEslintConfigObject(
   info,
   strictReact,
   pluginImpl = plugin,
   strict = false,
   explanatoryComments = false,
+  extraIgnores = [],
 ) {
-  const layout = {
-    main: info.dirs.main,
-    preload: info.dirs.preload,
-    renderer: info.dirs.renderer,
-  };
   const rules = {
-    ...DEFAULT_RULES,
-    ...(strict ? STRICT_BANLIST_RULES : {}),
+    "no-implied-eval": "off",
+    ...buildGuardrailsRules({
+      stackKind: info.stack.kind,
+      dirs: info.dirs,
+      strictReact,
+      strict,
+      explanatoryComments,
+    }),
   };
-  if (info.stack.kind === "electron") {
-    rules["ui-guardrails/electron-boundary"] = ["error", layout];
-  }
-  if (commentsRuleEnabled(strictReact, strict, explanatoryComments)) {
-    rules["ui-guardrails/no-explanatory-comments"] = "error";
-  }
-  if (strictReact || strict) {
-    rules["ui-guardrails/no-product-use-effect"] = ["error", { ...layout, allow: [] }];
-  }
   const tsParser = resolveBundledTsParser();
   return {
     files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    ignores: GUARDRAILS_IGNORES,
+    ignores: buildEffectiveIgnores(info.root, extraIgnores),
     languageOptions: {
       parser: tsParser,
       parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
@@ -136,7 +102,13 @@ export function buildEslintConfigObject(
   };
 }
 
-export function renderEslintConfigSource(info, strictReact, strict = false, explanatoryComments = false) {
+export function renderEslintConfigSource(
+  info,
+  strictReact,
+  strict = false,
+  explanatoryComments = false,
+  extraIgnores = [],
+) {
   const layout = {
     main: info.dirs.main,
     preload: info.dirs.preload,
@@ -159,7 +131,7 @@ export function renderEslintConfigSource(info, strictReact, strict = false, expl
     : "";
   const needsLayout = info.stack.kind === "electron" || strictReact || strict;
   const layoutLine = needsLayout ? `const layout = ${JSON.stringify(layout)};\n\n` : "";
-  const ignores = JSON.stringify(GUARDRAILS_IGNORES);
+  const ignores = JSON.stringify(buildEffectiveIgnores(info.root, extraIgnores));
   return `import guardrails from "guard-ai/eslint-plugin";
 import { resolveBundledTsParser } from "guard-ai/eslint-config";
 
@@ -177,8 +149,9 @@ ${layoutLine}const config = [
     rules: {
       "no-empty": ["error", { allowEmptyCatch: false }],
       "no-eval": "error",
-      "no-implied-eval": "error",
-${comments}      "ui-guardrails/no-suppression-comments": "error",
+      "no-implied-eval": "off",
+${comments}      "ui-guardrails/no-implied-eval": "error",
+      "ui-guardrails/no-suppression-comments": "error",
       "ui-guardrails/ui-layer-boundary": "error",
       "ui-guardrails/no-danger": "error",
       "ui-guardrails/no-sync-ipc-and-exec": "error",

@@ -48,6 +48,7 @@ Options (init):
   --strict-react                Enable ui-guardrails/no-product-use-effect rule
   --multi-product               Inject Drogon multi-product hardware isolation rules
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
+  --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
   --burn-in / --no-burn-in      Enable or disable burn-in telemetry logging
   --force                       Overwrite user-edited managed files
   -v, --version                 Print version
@@ -59,10 +60,10 @@ function parseArgs(argv) {
   if (args.includes("-h") || args.includes("--help")) return { help: true };
   if (args.includes("-v") || args.includes("--version")) return { version: true };
   if (!args.length) {
-    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
+    return { cmd: "init", dir: ".", yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, compactAgents: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false };
   }
   const cmd = args[0];
-  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
+  const opts = { cmd, dir: ".", mode: null, all: false, json: false, packages: [], yes: false, dryRun: false, strictReact: undefined, multiProduct: undefined, compactAgents: undefined, burnIn: undefined, force: false, tools: null, stack: null, explicitFlags: false, event: null, target: null, msg: null };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
@@ -73,6 +74,8 @@ function parseArgs(argv) {
     else if (a === "--strict-react") { opts.strictReact = true; opts.explicitFlags = true; }
     else if (a === "--multi-product") { opts.multiProduct = true; opts.explicitFlags = true; }
     else if (a === "--no-multi-product") { opts.multiProduct = false; opts.explicitFlags = true; }
+    else if (a === "--compact") { opts.compactAgents = true; opts.explicitFlags = true; }
+    else if (a === "--no-compact") { opts.compactAgents = false; opts.explicitFlags = true; }
     else if (a === "--burn-in") { opts.burnIn = true; opts.explicitFlags = true; }
     else if (a === "--no-burn-in") { opts.burnIn = false; opts.explicitFlags = true; }
     else if (a === "--force") { opts.force = true; opts.explicitFlags = true; }
@@ -162,6 +165,7 @@ async function main() {
       dryRun: opts.dryRun,
       strictReact,
       multiProduct,
+      compactAgents: opts.compactAgents,
       burnIn,
       force: opts.force,
       tools: toolsRaw ? parseTools(toolsRaw) : undefined,

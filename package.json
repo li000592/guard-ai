@@ -12,6 +12,10 @@
     },
     "./eslint-plugin": "./src/eslint-plugin.mjs",
     "./eslint-config": "./src/eslint-config.mjs",
+    "./oxlint": {
+      "types": "./src/oxlint.d.ts",
+      "import": "./src/oxlint.mjs"
+    },
     "./package.json": "./package.json"
   },
   "bin": {

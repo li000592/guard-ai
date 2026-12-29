@@ -11,6 +11,10 @@ export interface UiVerifyConfig {
   url?: string;
   /** Require fresh image evidence when UI files are modified (default: `true`). */
   screenshot?: boolean;
+  /** Directory scanned for verification evidence artifacts (default: `".guardrails/evidence"`). */
+  evidenceDir?: string;
+  /** Custom verify doctor command overriding `node scripts/verify.mjs --doctor` (e.g. `"npm run verify -- --doctor"`). */
+  doctorCmd?: string;
 }
 
 export interface CppVerifyConfig {
@@ -46,6 +50,12 @@ export interface GuardBaseConfig {
   tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */
   burnIn?: boolean;
+  /** Extra ignore globs appended to default and `.gitignore` patterns. */
+  ignores?: string[];
+  /** Custom lint command run by `gai lint` / `gai check` instead of raw `vp lint`. */
+  lintCmd?: string;
+  /** Inject compact `AGENTS.md` block (enforcement matrix + CLI commands only). */
+  compactAgents?: boolean;
 }
 
 export interface UiGuardConfig extends GuardBaseConfig {
@@ -60,7 +70,9 @@ export interface UiGuardConfig extends GuardBaseConfig {
   explanatoryComments?: boolean;
   /** Optional custom directory layout overrides (Electron `main` / `preload` / `renderer`). */
   dirs?: UiDirsConfig;
-  /** UI verification harness settings consumed by `scripts/verify.mjs`. */
+  /** Explicit Electron process layout override (takes precedence over auto-detection and `dirs`). */
+  electronLayout?: UiDirsConfig;
+  /** UI verification harness settings consumed by `scripts/verify.mjs`, `gai doctor`, and `gai check`. */
   verify?: UiVerifyConfig;
 }
 
@@ -90,6 +102,8 @@ export interface FullstackGuardConfig extends GuardBaseConfig {
   multiProduct?: boolean;
   /** Optional custom directory layout overrides for UI and C++ layers. */
   dirs?: GuardDirsConfig;
+  /** Explicit Electron process layout override (takes precedence over auto-detection and `dirs`). */
+  electronLayout?: UiDirsConfig;
   /** Combined UI and C++ verification settings. */
   verify?: UiVerifyConfig & CppVerifyConfig;
 }

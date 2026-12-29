@@ -80,12 +80,12 @@ function dirMatches(filePath, dirs) {
 function roleOfFile(filename, layout) {
   const norm = normalizePath(filename);
   if (layout.preload?.length && dirMatches(norm, layout.preload)) return "preload";
-  if (layout.renderer?.length && dirMatches(norm, layout.renderer)) return "renderer";
   if (layout.main?.length && dirMatches(norm, layout.main)) return "main";
+  if (layout.renderer?.length && dirMatches(norm, layout.renderer)) return "renderer";
   const segs = segmentsOf(norm);
   if (segs.includes("preload")) return "preload";
-  if (segs.includes("renderer")) return "renderer";
   if (segs.includes("main")) return "main";
+  if (segs.includes("renderer")) return "renderer";
   return null;
 }
 
@@ -655,8 +655,115 @@ const noArrayIndexKey = {
   },
 };
 
+const GLOBAL_OBJECTS = new Set(["window", "globalThis", "self"]);
+const IMPLIED_EVAL_TIMERS = new Set(["setTimeout", "setInterval", "execScript"]);
+const FUNCTION_CTORS = new Set(["Function"]);
+
+function getStaticMemberProp(node) {
+  if (!node || node.type !== "MemberExpression") return null;
+  if (!node.computed && node.property?.type === "Identifier") return node.property.name;
+  if (node.computed && node.property?.type === "Literal" && typeof node.property.value === "string") {
+    return node.property.value;
+  }
+  return null;
+}
+
+function unwrapExpr(node) {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === "ChainExpression" ||
+      cur.type === "TSAsExpression" ||
+      cur.type === "TSTypeAssertion" ||
+      cur.type === "TSNonNullExpression")
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function matchGlobalOrBareCallee(rawCallee, names) {
+  const callee = unwrapExpr(rawCallee);
+  if (!callee) return null;
+  if (callee.type === "Identifier" && names.has(callee.name)) {
+    return callee.name;
+  }
+  if (callee.type === "MemberExpression") {
+    const obj = unwrapExpr(callee.object);
+    const prop = getStaticMemberProp(callee);
+    if (obj?.type === "Identifier" && GLOBAL_OBJECTS.has(obj.name) && prop && names.has(prop)) {
+      return `${obj.name}.${prop}`;
+    }
+  }
+  return null;
+}
+
+function isStringLikeArg(rawNode) {
+  const node = unwrapExpr(rawNode);
+  if (!node) return false;
+  if (node.type === "Literal" && typeof node.value === "string") return true;
+  if (node.type === "TemplateLiteral") return true;
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    return isStringLikeArg(node.left) || isStringLikeArg(node.right);
+  }
+  if (node.type === "ConditionalExpression") {
+    return isStringLikeArg(node.consequent) || isStringLikeArg(node.alternate);
+  }
+  if (node.type === "LogicalExpression") {
+    return isStringLikeArg(node.left) || isStringLikeArg(node.right);
+  }
+  if (node.type === "SequenceExpression" && node.expressions?.length) {
+    return isStringLikeArg(node.expressions[node.expressions.length - 1]);
+  }
+  if (node.type === "CallExpression") {
+    const c = unwrapExpr(node.callee);
+    if (c?.type === "Identifier" && c.name === "String") return true;
+    const prop = getStaticMemberProp(c);
+    if (prop === "toString" || prop === "concat") return true;
+  }
+  return false;
+}
+
+const noImpliedEval = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Disallow implied eval via string/template arguments to setTimeout/setInterval/execScript and Function constructor calls",
+    },
+    schema: [],
+    messages: {
+      impliedEval:
+        "Avoid passing a string/template expression to '{{name}}' — it behaves like eval(). Pass a function reference or arrow callback instead.",
+      newFunc:
+        "Avoid '{{name}}' — dynamically compiling code from strings bypasses CSP and risks injection. Use static functions or structured data.",
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const timerName = matchGlobalOrBareCallee(node.callee, IMPLIED_EVAL_TIMERS);
+        if (timerName && node.arguments?.length > 0 && isStringLikeArg(node.arguments[0])) {
+          context.report({ node, messageId: "impliedEval", data: { name: timerName } });
+          return;
+        }
+        const fnName = matchGlobalOrBareCallee(node.callee, FUNCTION_CTORS);
+        if (fnName) {
+          context.report({ node, messageId: "newFunc", data: { name: `${fnName}()` } });
+        }
+      },
+      NewExpression(node) {
+        const fnName = matchGlobalOrBareCallee(node.callee, FUNCTION_CTORS);
+        if (fnName) {
+          context.report({ node, messageId: "newFunc", data: { name: `new ${fnName}()` } });
+        }
+      },
+    };
+  },
+};
+
 const plugin = {
-  meta: { name: "ui-guardrails", version: "0.2.4" },
+  meta: { name: "ui-guardrails", version: "0.3.1" },
   rules: {
     "no-explanatory-comments": noExplanatoryComments,
     "no-suppression-comments": noSuppressionComments,
@@ -664,6 +771,7 @@ const plugin = {
     "ui-layer-boundary": uiLayerBoundary,
     "no-product-use-effect": noProductUseEffect,
     "no-danger": noDanger,
+    "no-implied-eval": noImpliedEval,
     "no-math-random": noMathRandom,
     "no-unsafe-type-escape": noUnsafeTypeEscape,
     "no-sync-ipc-and-exec": noSyncIpcAndExec,
