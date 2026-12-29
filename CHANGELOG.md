@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - `gai integrity --base <ref>` and `gai check --base <ref>` comparing against `git merge-base <ref> HEAD`, with workspace-guarded CI base auto-detection (`GITHUB_ACTIONS`, `GITLAB_CI`, Azure Pipelines, Bitbucket Pipelines, Buildkite).
