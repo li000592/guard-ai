@@ -183,17 +183,40 @@ export function renderCompactAgents(
   cfg = {},
 ) {
   const rp = runPrefix(info.packageManager);
+  const harness = resolveVerifyHarness(cfg);
+  const doctorBin = caps.js ? "./node_modules/.bin/gai doctor" : "gai doctor";
+  const checksParts = [
+    `\`${rp} guardrails:check\` (\`gai check\`)`,
+    `\`${rp} guardrails:lint\` (\`gai lint\`)`,
+    `\`${doctorBin}\``,
+    "`gai baseline`",
+  ];
+  if (caps.js && harness.screenshotHint) {
+    checksParts.push(`\`${harness.screenshotHint}\``);
+  }
   const lines = [
     `# Guardrails — ${stackLabel(info.stack.kind)} (compact)`,
     "",
-    "Managed by `guard-ai` (`gai`). Full protocol, inverse pyramid, and case studies live in `.guardrails/BACKGROUND.md`.",
+    "Managed by `guard-ai` (`gai`). Rationale: `.guardrails/BACKGROUND.md` · Anchors: `.guardrails/principles.md`.",
     "",
     "| Rule | Enforced by |",
     "| --- | --- |",
     buildMatrixRows(info, strictReact, caps, cfg),
     "",
-    `Checks: \`${rp} guardrails:check\` (\`gai check\`) · \`${rp} guardrails:lint\` (\`gai lint\`) · \`gai doctor\` · \`gai baseline\`.`,
+    "- **Intent first**: Before non-trivial edits, state `Goal`, `Root Problem`, `Scope & Non-goals`, and `Verification Plan`.",
+    "- **Evidence**: Report observed check output (omit raw `exit 0` on passing commands; include exit codes on failure). Do not claim green without running.",
+    "- **Shift-Left**: When a mistake repeats or escapes review, turn it into a deterministic rule/test rather than adding more prose.",
+    `- **Scoped Verification & Workflows**: ${SKILL_IDS.map((id) => `\`${id}\``).join(" · ")}.`,
+    `- **Checks**: ${checksParts.join(" · ")}.`,
   ];
+  if (info.stack.kind === "electron") {
+    lines.push(
+      "- **Electron layers**: `.guardrails/instructions/electron-main.md`, `.guardrails/instructions/electron-preload.md`, `.guardrails/instructions/electron-renderer.md`.",
+    );
+  }
+  if (info.stack.kind === "drogon") {
+    lines.push(stackRules(info, []));
+  }
   if (caps.cpp) {
     lines.push("", renderDrogonRules(multiProduct).trimEnd());
   }
@@ -626,15 +649,12 @@ export function buildPlan(root, options = {}) {
       (detectedTools.length ? detectedTools : ["antigravity"]),
   );
   const force = Boolean(options.force);
-  const agentsAbs = path.join(root, "AGENTS.md");
-  const hasExistingUnmanagedAgents =
-    exists(agentsAbs) && !readText(agentsAbs).includes(START);
   const compactAgents =
     options.compactAgents !== undefined
       ? Boolean(options.compactAgents)
       : cfg.compactAgents !== undefined
         ? Boolean(cfg.compactAgents)
-        : hasExistingUnmanagedAgents;
+        : true;
   const plans = [];
 
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
@@ -755,6 +775,7 @@ export function buildPlan(root, options = {}) {
       : renderAgents(info, strictReact, multiProduct, caps, cfg, tools);
     planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
     planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
+    planWrite(plans, root, ".guardrails/principles.md", template("templates/principles.md"), manifest, force);
 
     const skills = renderSkills(cfg);
     if (tools.includes("antigravity")) {

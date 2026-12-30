@@ -8,6 +8,14 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **`gai integrity` weak/empty test warnings**: warn with `empty-test` when a diff adds JS/TS/Python test blocks (`it(`, `test(`, `def test_`) with zero assertion changes, and with `weak-assertion` when all added assertions are weak/tautological (`toBeDefined()`, `toBeTruthy()`, `toBeFalsy()`, `not.toThrow()`, `assert True`, `assert 1 == 1`, or literal self-comparisons).
+- **Minimal `.guardrails/principles.md` anchor template & doc bloat warnings**: `gai init` scaffolds a concise 3-anchor `.guardrails/principles.md` (`Design Principles`, `Project Goals`, `Empirical Research`), and `gai doctor` warns when `AGENTS.md` (>160 lines / >8 KB) or `.guardrails/principles.md` (>80 lines / >4 KB) bloats.
+
+### Changed
+- **Compact `AGENTS.md` by default**: `gai init` now defaults `compactAgents` to `true` across all repos (`--no-compact` retains the full template). The compact block keeps tool-unenforceable workflow rules (`Intent first`, `Evidence`, `Shift-Left`), workflow links, stack-specific checks, and pointers to `.guardrails/BACKGROUND.md` and `.guardrails/principles.md`.
+- **`ui-guardrails/no-raw-timers` global-object coverage**: reuse `matchGlobalOrBareCallee()` so `window.`, `globalThis.`, and `self.` timer calls are caught alongside bare `setTimeout` / `setInterval`.
+
 ## [0.8.2] - 2026-12-30
 
 ### Changed

@@ -697,12 +697,41 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     }
   }
 
-  if (has(root, "AGENTS.md", "ui-guardrails:start")) add("PASS", "AGENTS.md", "hard rules present");
-  else if (exists(path.join(root, "AGENTS.md"))) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
+  const agentsPath = path.join(root, "AGENTS.md");
+  if (has(root, "AGENTS.md", "ui-guardrails:start")) {
+    const agentsText = fs.readFileSync(agentsPath, "utf8");
+    const agentsLines = agentsText.split(/\r?\n/).length;
+    const agentsBytes = Buffer.byteLength(agentsText, "utf8");
+    if (agentsLines > 160 || agentsBytes > 8192) {
+      add(
+        "WARN",
+        "AGENTS.md",
+        `bloated (${agentsLines} lines, ${agentsBytes} B) — keep hard rules compact (gai init --compact) and move prose to .guardrails/BACKGROUND.md`,
+      );
+    } else {
+      add("PASS", "AGENTS.md", `hard rules present (${agentsLines} lines)`);
+    }
+  } else if (exists(agentsPath)) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
   else add("FAIL", "AGENTS.md", "missing");
 
   if (exists(path.join(root, ".guardrails/BACKGROUND.md"))) add("PASS", "BACKGROUND.md", ".guardrails/BACKGROUND.md");
   else add("FAIL", "BACKGROUND.md", "missing");
+
+  const principlesPath = path.join(root, ".guardrails/principles.md");
+  if (exists(principlesPath)) {
+    const pText = fs.readFileSync(principlesPath, "utf8");
+    const pLines = pText.split(/\r?\n/).length;
+    const pBytes = Buffer.byteLength(pText, "utf8");
+    if (pLines > 80 || pBytes > 4096) {
+      add(
+        "WARN",
+        "principles.md",
+        `bloated (${pLines} lines, ${pBytes} B) — trim to concise design-principles, project-goals, and empirical-research anchors`,
+      );
+    } else {
+      add("PASS", "principles.md", `.guardrails/principles.md (${pLines} lines)`);
+    }
+  }
 
   const tools = cfg.tools ?? manifest?.tools ?? ["antigravity", "cursor", "claude", "copilot"];
   const skillCount = `${SKILL_IDS.length} workflows`;

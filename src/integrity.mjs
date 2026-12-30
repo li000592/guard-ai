@@ -18,6 +18,12 @@ const GTEST_DISABLED_RE =
 
 const ASSERT_RE = /\b(?:expect\s*\(|assert(?:\.[a-zA-Z_]+|\s*\(|!))/;
 const PY_ASSERT_RE = /(?:^\s*|[;:]\s*)assert\s+(?!=)\S|\bpytest\.raises\s*\(/;
+const TEST_BLOCK_RE =
+  /(?:^|\s)(?:(?:it|test)\s*\(\s*["'`]|def\s+test_[A-Za-z0-9_]*\s*\()/;
+const WEAK_ASSERT_RE =
+  /\bexpect\s*\([^)]*\)\s*(?:\.\s*not\s*\.\s*toThrow(?:Error)?\s*\(\s*\)|\.\s*toBe(?:Defined|Truthy|Falsy)\s*\(\s*\))|\bassert\s+(?:True|1\s*==\s*1)\b/;
+const LITERAL_TAUTOLOGY_RE =
+  /\bexpect\s*\(\s*(true|false|null|undefined|\d+|["'`][^"'`]*["'`])\s*\)\s*\.\s*to(?:Be|Equal|StrictEqual)\s*\(\s*\1\s*\)/;
 
 const SUPPRESSION_RE =
   /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
@@ -268,16 +274,25 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
     const body = rawLine.slice(1);
 
     if (isTestFile(currentFile)) {
-      const stat = assertStats.get(currentFile) ?? { added: 0, removed: 0 };
+      const stat = assertStats.get(currentFile) ?? {
+        added: 0,
+        removed: 0,
+        weakAdded: 0,
+        testBlocksAdded: 0,
+      };
       const code = isAdd ? takeCodeFromLine(body, scan) : takeCodeFromLine(body, delScan);
       const isPy = currentFile.endsWith(".py");
       const assertCode = isPy ? code.replace(/#.*$/, "") : code;
       if (ASSERT_RE.test(assertCode) || (isPy && PY_ASSERT_RE.test(assertCode))) {
-        if (isAdd) stat.added += 1;
-        else stat.removed += 1;
+        if (isAdd) {
+          stat.added += 1;
+          if (WEAK_ASSERT_RE.test(assertCode) || LITERAL_TAUTOLOGY_RE.test(body)) {
+            stat.weakAdded += 1;
+          }
+        } else {
+          stat.removed += 1;
+        }
       }
-      assertStats.set(currentFile, stat);
-
       if (isAdd) {
         const skipM = code.match(SKIP_TEST_RE);
         if (skipM) {
@@ -288,8 +303,11 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
             file: currentFile,
             message: `${currentFile}: added '${token}'. Fix the underlying defect instead of skipping or focusing tests.`,
           });
+        } else if (assertCode.trim() && TEST_BLOCK_RE.test(body)) {
+          stat.testBlocksAdded += 1;
         }
       }
+      assertStats.set(currentFile, stat);
     }
 
     if (isAdd && isCppPath(currentFile) && GTEST_DISABLED_RE.test(body)) {
@@ -520,6 +538,21 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
         kind: "weakened-assertions",
         file,
         message: `${file}: net loss of ${delta} assertion line(s) (-${stat.removed} / +${stat.added}) — confirm tests were not weakened.`,
+      });
+    }
+    if (stat.testBlocksAdded > 0 && stat.added === 0 && stat.removed === 0) {
+      findings.push({
+        severity: "WARN",
+        kind: "empty-test",
+        file,
+        message: `${file}: added ${stat.testBlocksAdded} test block(s) with no assertions in diff — verify the test actually asserts behavior.`,
+      });
+    } else if (stat.added > 0 && stat.weakAdded === stat.added) {
+      findings.push({
+        severity: "WARN",
+        kind: "weak-assertion",
+        file,
+        message: `${file}: all ${stat.added} added assertion line(s) are weak/tautological (e.g. toBeDefined/toBeTruthy/toBeFalsy/not.toThrow or literal self-comparison) — assert specific behavior instead.`,
       });
     }
   }

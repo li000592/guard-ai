@@ -540,6 +540,8 @@ const noSyncIpcAndExec = {
   },
 };
 
+const RAW_TIMER_NAMES = new Set(["setTimeout", "setInterval"]);
+
 const noRawTimers = {
   meta: {
     type: "suggestion",
@@ -553,9 +555,9 @@ const noRawTimers = {
     if (isTestFile(context.filename ?? context.getFilename())) return {};
     return {
       CallExpression(node) {
-        const c = node.callee;
-        if (c?.type === "Identifier" && (c.name === "setTimeout" || c.name === "setInterval")) {
-          context.report({ node, messageId: "timer", data: { name: c.name } });
+        const matched = matchGlobalOrBareCallee(node.callee, RAW_TIMER_NAMES);
+        if (matched) {
+          context.report({ node, messageId: "timer", data: { name: matched } });
         }
       },
     };
