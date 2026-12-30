@@ -219,7 +219,7 @@ async function main() {
   } else if (opts.cmd === "lint") {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const burnOn = isBurnInEnabled(root, userConfig);
+    const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     const res = await runLint(root, { userConfig });
     const rec = appendAutoLog(
       root,
@@ -240,7 +240,7 @@ async function main() {
   } else if (opts.cmd === "integrity") {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const burnOn = isBurnInEnabled(root, userConfig);
+    const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     const strictCi = Boolean(userConfig?.integrity?.strictCi);
     const res = runIntegrity(root, {
@@ -281,7 +281,7 @@ async function main() {
     appendAutoLog(
       root,
       { cmd: "verify-deps", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
-      isBurnInEnabled(root, userConfig),
+      isBurnInEnabled(root, userConfig, opts.burnIn),
     );
     process.exit(res.exitCode);
   } else if (opts.cmd === "doctor") {
@@ -292,13 +292,13 @@ async function main() {
     appendAutoLog(
       root,
       { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
-      isBurnInEnabled(root, userConfig),
+      isBurnInEnabled(root, userConfig, opts.burnIn),
     );
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const burnOn = isBurnInEnabled(root, userConfig);
+    const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     const res = await runCheck(root, { base: effectiveBase, staged: opts.staged, skip: opts.skip, userConfig });
     const rec = appendAutoLog(
@@ -324,12 +324,12 @@ async function main() {
       console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, target)})`);
     } else {
       const { config: userConfig } = await loadUserConfig(root);
-      console.log(`burn-in mode: ${isBurnInEnabled(root, userConfig) ? "ON" : "OFF"}`);
+      console.log(`burn-in mode: ${isBurnInEnabled(root, userConfig, opts.burnIn) ? "ON" : "OFF"}`);
     }
   } else if (opts.cmd === "log") {
     if (!opts.event) throw new CliUsageError("--event is required (catch | false-positive | override | skill | note)");
     const { config: userConfig } = await loadUserConfig(root);
-    if (!isBurnInEnabled(root, userConfig)) {
+    if (!isBurnInEnabled(root, userConfig, opts.burnIn)) {
       console.log("Skipped: burn-in mode is OFF. Enable with: gai burn-in on");
       return;
     }

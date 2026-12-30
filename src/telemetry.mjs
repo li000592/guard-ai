@@ -12,7 +12,10 @@ export function logFilePath(root) {
   return path.join(root, LOG_REL);
 }
 
-export function isBurnInEnabled(root, userConfig = undefined) {
+export function isBurnInEnabled(root, userConfig = undefined, cliOverride = undefined) {
+  if (typeof cliOverride === "boolean") {
+    return cliOverride;
+  }
   const config = userConfig !== undefined ? (userConfig ?? {}) : readConfigSync(root).config;
   if (typeof config.burnIn === "boolean") {
     return config.burnIn;
