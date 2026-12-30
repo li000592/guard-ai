@@ -8,6 +8,16 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-30
+
+### Changed
+- **Unified `--json` finding schema & exit code 2 on non-TTY**: add `normalizeFinding()` so `lint`, `check`, `integrity`, `doctor`, and `verify-deps` emit `{ ruleId, severity: "error" | "warn", file, line?, message? }` with zero ANSI/banner output under `--json`; return exit code `2` (`CliUsageError`) when non-TTY `gai init` / `gai upgrade` runs without `--yes`.
+- **Packaging & README link checks**: include `docs` and `RELEASING.md` in `package.json` `files`, and add `checkReadmeLinks()` to `scripts/release-check.mjs` to ensure all local relative links in `README.md` exist and are packaged.
+- **`gai doctor` polish**: report `PASS` when `eslint.config.guardrails.mjs` is absent but local `vp`/`oxlint` passes the parity gate; accept tool-scoped Electron instructions (`copilot`, `cursor`, `claude`) without requiring duplicate `.guardrails/instructions/` copies.
+
+### Fixed
+- **Prune nested `.github/workflows/ui-guardrails.yml` in `gai upgrade`**: exclude skipped CI entries from `activeRels`, deduplicate `skip-existing` plan rows via `dropSkipExisting()`, remove unmodified nested workflows (and empty `.github/workflows` / `.github` dirs), and warn while preserving user-modified files.
+
 ## [0.8.1] - 2026-12-30
 
 ### Added
