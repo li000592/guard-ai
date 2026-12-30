@@ -390,6 +390,7 @@ test("dual-engine parity: ESLint and real Oxlint emit identical normalized { rul
     cwd: dir,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    shell: process.platform === "win32" && /\.(?:cmd|bat)$/i.test(oxBin),
   });
   const oxParsed = JSON.parse(oxRun.stdout);
   const oxNorm = normalizeOxlintReport(dir, oxParsed, dir);

@@ -287,7 +287,7 @@ async function main() {
       packages: opts.packages,
       all: opts.all,
       base: opts.base ?? null,
-      offline: opts.offline,
+      offline: opts.offline || Boolean(userConfig?.verifyDeps?.offline),
     });
     const findings = (res.results ?? [])
       .filter((r) => r.status === "FAIL" || r.status === "WARN")

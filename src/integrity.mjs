@@ -100,6 +100,7 @@ function isCoverageFile(file) {
 
 function isDocOrConfigIgnored(file) {
   if (file === ".guardrails" || file.startsWith(".guardrails/")) return true;
+  if (file === "node_modules" || file.startsWith("node_modules/") || file.includes("/node_modules/")) return true;
   return /\.(?:md|mdx|txt|json|lock|yaml|yml)$/.test(file) && !isCoverageFile(file);
 }
 
@@ -805,8 +806,9 @@ export function runIntegrity(root, options = {}) {
   const untrackedChunks = [];
   for (const rel of (ls.stdout ?? "").split("\0")) {
     if (!rel) continue;
-    const normRel = rel.split(path.sep).join("/");
+    const normRel = rel.replace(/\\/g, "/");
     if (normRel === ".guardrails" || normRel.startsWith(".guardrails/")) continue;
+    if (normRel === "node_modules" || normRel.startsWith("node_modules/") || normRel.includes("/node_modules/")) continue;
     if (diffFiles.has(normRel)) continue;
     if (!isTestFile(normRel) && !isCoverageFile(normRel) && !isCppPath(normRel) && isDocOrConfigIgnored(normRel)) {
       continue;

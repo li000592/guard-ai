@@ -171,6 +171,11 @@ function normalizeSingleLayer(raw) {
     if (typeof raw.integrity.strictCi === "boolean") ig.strictCi = raw.integrity.strictCi;
     if (Object.keys(ig).length) cfg.integrity = ig;
   }
+  if (raw.verifyDeps && typeof raw.verifyDeps === "object") {
+    const vd = {};
+    if (typeof raw.verifyDeps.offline === "boolean") vd.offline = raw.verifyDeps.offline;
+    if (Object.keys(vd).length) cfg.verifyDeps = vd;
+  }
   if (raw.verify && typeof raw.verify === "object") {
     const v = {};
     if (typeof raw.verify.cmd === "string") v.cmd = raw.verify.cmd;
@@ -267,7 +272,14 @@ export function resolveComposedConfig(raw) {
             : {}),
         };
         sources.lint = label;
-      } else if (key === "verify" || key === "integrity" || key === "agents" || key === "dirs" || key === "electronLayout") {
+      } else if (
+        key === "verify" ||
+        key === "integrity" ||
+        key === "verifyDeps" ||
+        key === "agents" ||
+        key === "dirs" ||
+        key === "electronLayout"
+      ) {
         merged[key] = { ...(merged[key] ?? {}), ...val };
         sources[key] = label;
       } else {
@@ -375,6 +387,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "boundaries",
   "verify",
   "integrity",
+  "verifyDeps",
   "openwrt",
 ]);
 
@@ -412,6 +425,7 @@ const NESTED_KNOWN_KEYS = {
   lint: new Set(["level", "plugins", "rules", "ignores", "cmd"]),
   verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "buildDir", "clangTidy", "testCmd"]),
   integrity: new Set(["base", "strictCi"]),
+  verifyDeps: new Set(["offline"]),
   agents: new Set(["tools", "compact", "skillsDir"]),
   dirs: new Set(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
   electronLayout: new Set(["main", "preload", "renderer"]),
@@ -609,6 +623,12 @@ export function readConfigSync(root) {
     if (base) ig.base = base;
     if (strictCiM) ig.strictCi = strictCiM[1] === "true";
     if (Object.keys(ig).length) cfg.integrity = ig;
+  }
+
+  const verifyDepsBlock = text.match(/["']?verifyDeps["']?\s*:\s*\{([\s\S]*?)\}/);
+  if (verifyDepsBlock) {
+    const offlineM = verifyDepsBlock[1].match(/["']?offline["']?\s*:\s*(true|false)\b/);
+    if (offlineM) cfg.verifyDeps = { offline: offlineM[1] === "true" };
   }
 
   const uiDir = readStringProp(text, "uiDir");

@@ -11,10 +11,12 @@ concurrency:
 
 jobs:
   test:
-    name: Node tests (Node 20 & 22)
-    runs-on: ubuntu-latest
+    name: Node tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [20, 22]
     steps:
       - uses: actions/checkout@v4
@@ -27,11 +29,16 @@ jobs:
         run: npm ci
 
       - name: Install oxlint for dual-engine parity test
-        run: npm install --prefix "$RUNNER_TEMP/oxlint" --no-save --no-audit --no-fund oxlint
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/oxlint" --no-save --no-audit --no-fund oxlint
+          if [ -f "$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint.cmd" ]; then
+            echo "OXLINT_BIN=$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint.cmd" >> "$GITHUB_ENV"
+          else
+            echo "OXLINT_BIN=$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint" >> "$GITHUB_ENV"
+          fi
 
       - name: Run unit tests
-        env:
-          OXLINT_BIN: ${{ runner.temp }}/oxlint/node_modules/.bin/oxlint
         run: npm test
 
       - name: Run typecheck
@@ -41,6 +48,7 @@ jobs:
         run: npm run release:check
 
       - name: Smoke-test CLI help & version
+        shell: bash
         run: |
           node bin/guard-ai.mjs --help >/dev/null
           node bin/guard-ai.mjs --version >/dev/null

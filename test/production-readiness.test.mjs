@@ -10,6 +10,7 @@ import plugin from "../src/eslint-plugin.mjs";
 import { runVerifyDeps, verifyNpmPackages } from "../src/verify-deps.mjs";
 import { normalizeEslintResults } from "../src/diagnostics.mjs";
 import { summarizeRuleHits } from "../src/telemetry.mjs";
+import { runIntegrity } from "../src/integrity.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const binPath = path.join(repoRoot, "bin", "guard-ai.mjs");
@@ -124,4 +125,67 @@ test("Windows backslash relative paths work in eslint-plugin, diagnostics, and t
     { ruleId: "ui-guardrails/no-raw-timers", severity: "error", file: "src\\renderer\\App.tsx" },
   ]);
   assert.equal(hits.rules[0].file, "src/renderer/App.tsx");
+});
+
+test("guard.config.mjs verifyDeps.offline skips registry checks and validates unknown nested keys", () => {
+  const dir = makeTemp("gai-verifydeps-cfg-");
+  try {
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "intranet-app", dependencies: { lodash: "^4.17.21" } }),
+    );
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      'export default { kind: "ui", burnIn: false, verifyDeps: { offline: true } };\n',
+    );
+
+    const cli = spawnSync(process.execPath, [binPath, "verify-deps", dir, "lodash", "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal(cli.status, 0, cli.stderr);
+    const parsed = JSON.parse(cli.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.summary.fail, 0);
+    assert.equal(parsed.summary.warn, 1);
+    assert.ok(parsed.findings[0].message.includes("--offline"), JSON.stringify(parsed));
+
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      'export default { kind: "ui", burnIn: false, verifyDeps: { ofline: true } };\n',
+    );
+    const badCfg = spawnSync(process.execPath, [binPath, "doctor", dir, "--json"], {
+      encoding: "utf8",
+    });
+    const badParsed = JSON.parse(badCfg.stdout);
+    assert.ok(
+      badParsed.findings.some((f) => String(f.message ?? "").includes("ofline")),
+      JSON.stringify(badParsed.findings),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("integrity skips untracked node_modules even when .gitignore is absent", () => {
+  const dir = makeTemp("gai-integrity-nm-");
+  try {
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+    fs.mkdirSync(path.join(dir, "node_modules", "some-pkg"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "some-pkg", "index.js"),
+      "// eslint-disable-next-line no-console\nconsole.log(1);\n",
+    );
+    fs.writeFileSync(path.join(dir, "src.js"), "export const ok = 1;\n");
+
+    const clean = runIntegrity(dir);
+    assert.equal(clean.fail, 0, clean.text);
+    assert.equal(clean.exitCode, 0, clean.text);
+
+    fs.writeFileSync(path.join(dir, "bad.js"), "// eslint-disable-next-line no-console\nconsole.log(1);\n");
+    const caught = runIntegrity(dir);
+    assert.equal(caught.fail, 1, caught.text);
+    assert.ok(caught.text.includes("bad.js"), caught.text);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -12,7 +12,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 - **`gai integrity` weak/empty test warnings**: warn with `empty-test` when a diff adds JS/TS/Python test blocks (`it(`, `test(`, `def test_`) with zero assertion changes, and with `weak-assertion` when all added assertions are weak/tautological (`toBeDefined()`, `toBeTruthy()`, `toBeFalsy()`, `not.toThrow()`, `assert True`, `assert 1 == 1`, or literal self-comparisons).
 - **Minimal `.guardrails/principles.md` anchor template & doc bloat warnings**: `gai init` scaffolds a concise 3-anchor `.guardrails/principles.md` (`Design Principles`, `Project Goals`, `Empirical Research`), and `gai doctor` warns when `AGENTS.md` (>160 lines / >8 KB) or `.guardrails/principles.md` (>80 lines / >4 KB) bloats.
 - **Zero-build `checkJs` typechecking**: add `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`), minimal ambient Node declarations in `scripts/types/node-globals.d.ts` (excluded from npm package), `npm run typecheck`, and a CI `Run typecheck` step.
-- **`gai verify-deps --offline` & network degradation**: skip npm registry requests immediately when `--offline` is passed (warning with `exitCode: 0`), and classify `ENOTFOUND`/`ECONNREFUSED`/`TimeoutError`/etc. as unreachable `WARN` with a hint to pass `--offline` while still failing `404`.
+- **`gai verify-deps --offline` & `verifyDeps.offline` config**: skip npm registry requests immediately via `--offline` or `verifyDeps: { offline: true }` in `guard.config.mjs` (warning with `exitCode: 0`), and classify `ENOTFOUND`/`ECONNREFUSED`/`TimeoutError`/etc. as unreachable `WARN` with a hint to pass `--offline` while still failing `404`.
+- **`windows-latest` CI matrix**: run `ci.yml` on both `ubuntu-latest` and `windows-latest` across Node 20 & 22 with `shell: bash`, cross-platform `OXLINT_BIN` detection (`.cmd` vs binary), and `.cmd`/`.bat` shim support in `test/oxlint-parity.test.mjs`.
 
 ### Changed
 - **Slim runtime `dependencies` via optional `peerDependencies`**: keep only `@clack/prompts` in `dependencies` and move `eslint`, `@typescript-eslint/parser`, and `typescript` to `devDependencies` + optional `peerDependencies` (`peerDependenciesMeta.optional: true`). `src/eslint-config.mjs` and `src/doctor.mjs` now fall back to resolving from the target host repo and print actionable install / `guard-ai/oxlint` hints when missing.
@@ -21,7 +22,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ### Fixed
 - **`src/index.d.ts` JSDoc syntax errors**: escape `*/` inside glob examples (`src/**\/*.{ts,tsx}`, `core/**\/*.cpp`) so JSDoc comments do not close prematurely under TypeScript.
-- **Windows backslash relative paths**: anchor `isTestFile` and `isHookFile` with `(?:^|/)` and normalize `allow` patterns in `src/eslint-plugin.mjs`, and replace `split(path.sep)` with `.replace(/\\/g, "/")` in `src/diagnostics.mjs` and `src/telemetry.mjs`.
+- **Windows backslash relative paths**: anchor `isTestFile` and `isHookFile` with `(?:^|/)` and normalize `allow` patterns in `src/eslint-plugin.mjs`, and replace `split(path.sep)` with `.replace(/\\/g, "/")` in `src/diagnostics.mjs`, `src/telemetry.mjs`, and `src/integrity.mjs`.
+- **`gai integrity` skips `node_modules/`**: ignore `node_modules/` in `isDocOrConfigIgnored()` and untracked file scanning so fresh repos without a `.gitignore` do not fail on third-party dependencies.
 
 ## [0.8.2] - 2026-12-30
 

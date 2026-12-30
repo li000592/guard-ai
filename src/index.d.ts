@@ -119,6 +119,11 @@ export interface GuardIntegrityConfig {
   strictCi?: boolean;
 }
 
+export interface GuardVerifyDepsConfig {
+  /** When true, `gai verify-deps` skips npm registry requests and warns with exit code `0` (for offline/intranet CI). */
+  offline?: boolean;
+}
+
 export type GuardPresetEntry =
   | GuardConfig
   | BuiltinPresetName
@@ -155,6 +160,8 @@ export interface GuardBaseConfig {
   boundaries?: GuardBoundaryRule[];
   /** Git diff integrity settings (base branch and strict CI enforcement). */
   integrity?: GuardIntegrityConfig;
+  /** Dependency verification settings (e.g. intranet `offline` mode). */
+  verifyDeps?: GuardVerifyDepsConfig;
   /** Allow ticket ids such as `PROJ-1234` as suppression provenance in addition to `https://` URLs (default: `false`). */
   allowTicketId?: boolean;
 }
