@@ -929,7 +929,16 @@ export function buildPlan(root, options = {}) {
   }
 
   if (options.prune) {
-    const activeRels = new Set(plans.map((p) => p.rel));
+    const activeRels = new Set(
+      plans.filter((p) => !(p.action === "skip-existing" && p.kind === "ci")).map((p) => p.rel),
+    );
+    const dropSkipExisting = (targetRel) => {
+      for (let i = plans.length - 1; i >= 0; i -= 1) {
+        if (plans[i].rel === targetRel && plans[i].action === "skip-existing") {
+          plans.splice(i, 1);
+        }
+      }
+    };
     const gitRootForPrune = findGitRoot(root);
     const isNestedSubdir = Boolean(gitRootForPrune && realPath(gitRootForPrune) !== realPath(root));
     const staleCandidates = new Set(Object.keys(manifest.files ?? {}));
@@ -943,6 +952,7 @@ export function buildPlan(root, options = {}) {
       if (activeRels.has(rel)) continue;
       const abs = path.join(root, rel);
       if (!exists(abs)) {
+        dropSkipExisting(rel);
         plans.push({ rel, action: "prune-entry", note: "stale manifest entry (already absent)", kind: "stale" });
         continue;
       }
@@ -954,6 +964,7 @@ export function buildPlan(root, options = {}) {
         rel === ".guardrails/eslint-plugin-ui-guardrails.mjs" ||
         (isNestedSubdir && rel === ".github/workflows/ui-guardrails.yml");
       if (isUnmodifiedManaged || (isKnownLegacy && !rec)) {
+        dropSkipExisting(rel);
         plans.push({
           rel,
           action: "prune",
@@ -961,6 +972,7 @@ export function buildPlan(root, options = {}) {
           kind: "stale",
         });
       } else {
+        dropSkipExisting(rel);
         plans.push({
           rel,
           action: "warn-stale",
@@ -1044,6 +1056,18 @@ function applyPlan(root, plan, strictReact, tools) {
     if (item.action === "prune") {
       const abs = path.join(root, item.rel);
       if (exists(abs)) fs.rmSync(abs, { force: true });
+      if (item.rel === ".github/workflows/ui-guardrails.yml") {
+        for (const dirRel of [".github/workflows", ".github"]) {
+          const dirAbs = path.join(root, dirRel);
+          try {
+            if (exists(dirAbs) && fs.readdirSync(dirAbs).length === 0) {
+              fs.rmdirSync(dirAbs);
+            }
+          } catch {
+            // Keep directory if it cannot be removed safely
+          }
+        }
+      }
       delete manifest.files[item.rel];
       continue;
     }
