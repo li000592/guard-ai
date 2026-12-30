@@ -210,7 +210,15 @@ function readLogTail(lines = 20) {
 }
 
 function parseScreenshotArgs(rest) {
-  const opts = { url: null, out: null, waitMs: 800, timeoutMs: 25000, fullPage: true, noLaunch: false };
+  const opts = {
+    url: null,
+    out: null,
+    waitMs: 800,
+    timeoutMs: 25000,
+    fullPage: true,
+    noLaunch: false,
+    allowConsoleErrors: false,
+  };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === "--out" && i + 1 < rest.length) opts.out = rest[++i];
@@ -221,6 +229,7 @@ function parseScreenshotArgs(rest) {
     else if (a.startsWith("--timeout=")) opts.timeoutMs = Number(a.slice("--timeout=".length));
     else if (a === "--no-full-page") opts.fullPage = false;
     else if (a === "--no-launch") opts.noLaunch = true;
+    else if (a === "--allow-console-errors") opts.allowConsoleErrors = true;
     else if (!a.startsWith("-") && !opts.url) opts.url = a;
     else throw new Error(`Unknown --screenshot option: ${a}`);
   }
@@ -229,12 +238,31 @@ function parseScreenshotArgs(rest) {
   return opts;
 }
 
-function resolveOutputPng(outArg) {
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+function resolveOutputPng(outArg, targetDir = EVIDENCE_DIR) {
+  fs.mkdirSync(targetDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const rawName = outArg ? path.basename(String(outArg)).replace(/[^a-zA-Z0-9._-]/g, "-") : `ui-${stamp}.png`;
   const fileName = rawName.toLowerCase().endsWith(".png") ? rawName : `${rawName}.png`;
-  return path.join(EVIDENCE_DIR, fileName);
+  return path.join(targetDir, fileName);
+}
+
+function evaluateUiInvariants({ pageErrors, consoleErrors, dom }) {
+  const violations = [];
+  if (pageErrors.length) violations.push({ kind: "pageerror", detail: pageErrors.join(" | ") });
+  if (consoleErrors.length) violations.push({ kind: "console.error", detail: consoleErrors.join(" | ") });
+  if (dom?.isBlank) {
+    violations.push({
+      kind: "blank-screen",
+      detail: `body rendered empty content (textLength=${dom.textLength}, childCount=${dom.childCount}, hasMedia=${dom.hasMedia})`,
+    });
+  }
+  return violations;
+}
+
+function writeTraceJson(outFile, payload) {
+  const traceFile = outFile.replace(/\.png$/i, ".trace.json");
+  fs.writeFileSync(traceFile, JSON.stringify(payload, null, 2) + "\n");
+  return traceFile;
 }
 
 async function captureWithPlaywright(pw, url, outFile, { waitMs, timeoutMs, fullPage }) {
@@ -250,9 +278,15 @@ async function captureWithPlaywright(pw, url, outFile, { waitMs, timeoutMs, full
     });
     await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
     if (waitMs > 0) await page.waitForTimeout(waitMs);
+    const dom = await page.evaluate(() => {
+      const textLength = (document.body?.innerText ?? "").trim().length;
+      const childCount = document.body?.children?.length ?? 0;
+      const hasMedia = Boolean(document.querySelector("canvas, svg, img, video, iframe"));
+      return { textLength, childCount, hasMedia, isBlank: textLength === 0 && !hasMedia };
+    });
     await page.screenshot({ path: outFile, fullPage });
     const title = await page.title();
-    return { title, pageErrors, consoleErrors };
+    return { title, pageErrors, consoleErrors, dom };
   } finally {
     await browser.close();
   }
@@ -343,7 +377,8 @@ async function screenshot(rest) {
   const state = readState();
   const url = opts.url || process.env.VERIFY_URL || state?.url || cfg.url || "http://127.0.0.1:5173";
   const devCmd = process.env.VERIFY_CMD || cfg.cmd || "";
-  const outFile = resolveOutputPng(opts.out);
+  const outFile = resolveOutputPng(opts.out, evidenceAbs);
+  const failOnError = !opts.allowConsoleErrors && cfg.failOnConsoleError !== false;
 
   const pw = resolvePlaywright();
   const browserBin = pw ? null : findBrowserBinary();
@@ -394,9 +429,27 @@ async function screenshot(rest) {
         process.exit(1);
       }
       const rel = path.relative(ROOT, outFile).split(path.sep).join("/");
-      console.log(`PASS  screenshot — ${rel} (engine=${pw.name}, title=${JSON.stringify(info.title)})`);
-      if (info.pageErrors.length) console.log(`WARN  pageerror — ${info.pageErrors.join(" | ")}`);
-      if (info.consoleErrors.length) console.log(`WARN  console.error — ${info.consoleErrors.join(" | ")}`);
+      const violations = evaluateUiInvariants(info);
+      const traceFile = writeTraceJson(outFile, {
+        timestamp: new Date().toISOString(),
+        url,
+        title: info.title,
+        screenshot: rel,
+        engine: pw.name,
+        pageErrors: info.pageErrors,
+        consoleErrors: info.consoleErrors,
+        dom: info.dom,
+        violations,
+        passed: violations.length === 0 || !failOnError,
+      });
+      const traceRel = path.relative(ROOT, traceFile).split(path.sep).join("/");
+      if (violations.length && failOnError) {
+        console.error(`FAIL  screenshot — ${rel} (engine=${pw.name}, trace=${traceRel})`);
+        for (const v of violations) console.error(`FAIL  ${v.kind} — ${v.detail}`);
+        process.exit(1);
+      }
+      console.log(`PASS  screenshot — ${rel} (engine=${pw.name}, title=${JSON.stringify(info.title)}, trace=${traceRel})`);
+      for (const v of violations) console.log(`WARN  ${v.kind} — ${v.detail}`);
       return;
     }
 
@@ -411,6 +464,38 @@ async function screenshot(rest) {
   } finally {
     if (spawnedChild?.pid) stopPid(spawnedChild.pid);
   }
+}
+
+async function fuzz(rest) {
+  const cfg = await readVerifyConfig();
+  const evidenceRel =
+    typeof cfg.evidenceDir === "string" && cfg.evidenceDir.trim()
+      ? cfg.evidenceDir.trim().replace(/\\/g, "/").replace(/\/+$/, "")
+      : ".guardrails/evidence";
+  const evidenceAbs = path.resolve(ROOT, evidenceRel);
+  const urlArg = rest.find((a) => !a.startsWith("-")) ?? null;
+  const state = readState();
+  const url = urlArg || process.env.VERIFY_URL || state?.url || cfg.url || "http://127.0.0.1:5173";
+  const fuzzCmd = process.env.VERIFY_FUZZ_CMD || cfg.fuzzCmd || "";
+  if (!fuzzCmd) {
+    console.error("FAIL  fuzz — no verify.fuzzCmd configured in guard.config.mjs (and VERIFY_FUZZ_CMD is unset).");
+    console.error("      Configure an exploratory property-testing runner such as Bombadil (https://github.com/antithesishq/bombadil).");
+    process.exit(1);
+  }
+  fs.mkdirSync(evidenceAbs, { recursive: true });
+  const res = spawnSync(fuzzCmd, {
+    cwd: ROOT,
+    shell: true,
+    encoding: "utf8",
+    env: { ...process.env, VERIFY_URL: url, VERIFY_EVIDENCE_DIR: evidenceAbs },
+  });
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  if (res.status !== 0) {
+    console.error(`FAIL  fuzz — custom fuzzCmd exited with status ${res.status ?? "unknown"}`);
+    process.exit(1);
+  }
+  console.log(`PASS  fuzz — ${fuzzCmd} (engine=fuzzCmd, url=${url})`);
 }
 
 function evidence() {
@@ -455,9 +540,14 @@ else if (cmd === "--screenshot") {
     console.error("FAIL  screenshot —", err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+} else if (cmd === "--fuzz") {
+  fuzz(args.slice(1)).catch((err) => {
+    console.error("FAIL  fuzz —", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 } else if (cmd === "--evidence") evidence();
 else if (cmd === "--cleanup") cleanup();
 else {
-  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch] | --evidence | --cleanup]");
+  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch] [--allow-console-errors] | --fuzz [url] | --evidence | --cleanup]");
   process.exit(2);
 }

@@ -9,6 +9,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 ## [Unreleased]
 
 ### Added
+- **`verify.fuzzCmd` & `scripts/verify.mjs --fuzz` hook**: optional thin wrapper passing `VERIFY_URL` and `VERIFY_EVIDENCE_DIR` to external exploratory UI fuzzers (e.g. Bombadil), with `verify.fuzzCmd` surfaced in `gai doctor`, config validation, and `UiVerifyConfig` types.
+- **Playwright invariant gate & trace JSON in `scripts/verify.mjs --screenshot`**: fail by default on `pageerror`, `console.error`, and blank screens (`body` empty without `canvas`/`svg`/`img`/`video`/`iframe`) after saving both the screenshot PNG and a companion `.trace.json`; opt out via `--allow-console-errors` or `verify.failOnConsoleError: false`.
 - **`gai integrity` weak/empty test warnings**: warn with `empty-test` when a diff adds JS/TS/Python test blocks (`it(`, `test(`, `def test_`) with zero assertion changes, and with `weak-assertion` when all added assertions are weak/tautological (`toBeDefined()`, `toBeTruthy()`, `toBeFalsy()`, `not.toThrow()`, `assert True`, `assert 1 == 1`, or literal self-comparisons).
 - **Minimal `.guardrails/principles.md` anchor template & doc bloat warnings**: `gai init` scaffolds a concise 3-anchor `.guardrails/principles.md` (`Design Principles`, `Project Goals`, `Empirical Research`), and `gai doctor` warns when `AGENTS.md` (>160 lines / >8 KB) or `.guardrails/principles.md` (>80 lines / >4 KB) bloats.
 - **Zero-build `checkJs` typechecking**: add `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`), minimal ambient Node declarations in `scripts/types/node-globals.d.ts` (excluded from npm package), `npm run typecheck`, and a CI `Run typecheck` step.

@@ -1484,3 +1484,162 @@ test("scripts/verify.mjs --screenshot captures PNG or fails with actionable Unve
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("scripts/verify.mjs --screenshot enforces Playwright invariants and writes trace JSON", async () => {
+  const dir = makeTemp("ui-g-inv-");
+  const pwDir = path.join(dir, "node_modules", "playwright");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.mkdirSync(pwDir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "inv-demo" }));
+  fs.writeFileSync(
+    path.join(pwDir, "index.js"),
+    `const fs = require("node:fs");
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(312, 3)]);
+module.exports = {
+  chromium: {
+    async launch() {
+      const scenario = process.env.MOCK_PW_SCENARIO || "clean";
+      const handlers = {};
+      const page = {
+        on(ev, cb) { handlers[ev] = cb; },
+        async goto() {
+          if (scenario === "pageerror" && handlers.pageerror) handlers.pageerror(new Error("boom"));
+          if (scenario === "console" && handlers.console) handlers.console({ type: () => "error", text: () => "bad log" });
+        },
+        async waitForTimeout() {},
+        async evaluate() {
+          if (scenario === "blank") return { textLength: 0, childCount: 1, hasMedia: false, isBlank: true };
+          return { textLength: 42, childCount: 2, hasMedia: false, isBlank: false };
+        },
+        async screenshot({ path: outFile }) { fs.writeFileSync(outFile, PNG); },
+        async title() { return "Mock App"; },
+      };
+      return {
+        async newContext() { return { async newPage() { return page; } }; },
+        async close() {},
+      };
+    },
+  },
+};
+`,
+  );
+  runInit(dir, { dryRun: false, stack: "web" });
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body>ok</body></html>");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const url = `http://127.0.0.1:${port}/`;
+  const runShot = (scenario, extraArgs = []) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [path.join(dir, "scripts", "verify.mjs"), "--screenshot", url, "--out", `${scenario}.png`, "--wait", "0", "--no-launch", ...extraArgs],
+        { cwd: dir, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, MOCK_PW_SCENARIO: scenario } },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk; });
+      child.stderr.on("data", (chunk) => { stderr += chunk; });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+
+  try {
+    const clean = await runShot("clean");
+    assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+    assert.ok(clean.stdout.includes("PASS  screenshot"), clean.stdout);
+    const cleanTrace = JSON.parse(fs.readFileSync(path.join(dir, ".guardrails", "evidence", "clean.trace.json"), "utf8"));
+    assert.equal(cleanTrace.passed, true);
+    assert.equal(cleanTrace.violations.length, 0);
+
+    for (const [scenario, expectedKind] of [
+      ["pageerror", "pageerror"],
+      ["console", "console.error"],
+      ["blank", "blank-screen"],
+    ]) {
+      const bad = await runShot(scenario);
+      assert.equal(bad.status, 1, `${scenario}: ${bad.stdout}${bad.stderr}`);
+      assert.ok(bad.stderr.includes(`FAIL  ${expectedKind}`), bad.stderr);
+      assert.equal(fs.existsSync(path.join(dir, ".guardrails", "evidence", `${scenario}.png`)), true);
+      const trace = JSON.parse(fs.readFileSync(path.join(dir, ".guardrails", "evidence", `${scenario}.trace.json`), "utf8"));
+      assert.equal(trace.passed, false);
+      assert.equal(trace.violations[0].kind, expectedKind);
+    }
+
+    const optOutFlag = await runShot("console", ["--allow-console-errors"]);
+    assert.equal(optOutFlag.status, 0, optOutFlag.stdout + optOutFlag.stderr);
+    assert.ok(optOutFlag.stdout.includes("PASS  screenshot"), optOutFlag.stdout);
+    assert.ok(optOutFlag.stdout.includes("WARN  console.error"), optOutFlag.stdout);
+
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      `export default { kind: "ui", stack: "web", verify: { failOnConsoleError: false, evidenceDir: "artifacts" } };\n`,
+    );
+    const optOutCfg = await runShot("pageerror");
+    assert.equal(optOutCfg.status, 0, optOutCfg.stdout + optOutCfg.stderr);
+    assert.ok(optOutCfg.stdout.includes("artifacts/pageerror.png"), optOutCfg.stdout);
+    assert.ok(optOutCfg.stdout.includes("WARN  pageerror"), optOutCfg.stdout);
+    assert.equal(fs.existsSync(path.join(dir, "artifacts", "pageerror.trace.json")), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scripts/verify.mjs --fuzz and verify.fuzzCmd integrate external fuzzers", async () => {
+  const dir = makeTemp("ui-g-fuzz-");
+  try {
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fuzz-demo", type: "module" }));
+    runInit(dir, { dryRun: false, stack: "web" });
+
+    const unconfigured = spawnSync(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--fuzz"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(unconfigured.status, 1, unconfigured.stdout + unconfigured.stderr);
+    assert.ok(unconfigured.stderr.includes("verify.fuzzCmd"), unconfigured.stderr);
+    assert.ok(unconfigured.stderr.includes("bombadil"), unconfigured.stderr);
+
+    fs.writeFileSync(
+      path.join(dir, "fake-fuzz.mjs"),
+      `console.log("FUZZ_URL=" + process.env.VERIFY_URL + " FUZZ_EV=" + process.env.VERIFY_EVIDENCE_DIR);\nprocess.exit(process.env.FUZZ_FAIL ? 1 : 0);\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      `export default { kind: "ui", stack: "web", verify: { url: "http://127.0.0.1:4173", fuzzCmd: "node fake-fuzz.mjs", failOnConsoleError: false } };\n`,
+    );
+    const loaded = await loadUserConfig(dir);
+    assert.equal(loaded.config.verify.fuzzCmd, "node fake-fuzz.mjs");
+    assert.equal(loaded.config.verify.failOnConsoleError, false);
+    assert.equal(readConfigSync(dir).config.verify.fuzzCmd, "node fake-fuzz.mjs");
+    assert.equal(readConfigSync(dir).config.verify.failOnConsoleError, false);
+
+    const doc = runDoctor(dir);
+    assert.ok(doc.text.includes("PASS  verify fuzzCmd — node fake-fuzz.mjs"), doc.text);
+    assert.ok(!doc.text.includes("unknown config key 'verify.fuzzCmd'"), doc.text);
+    assert.ok(!doc.text.includes("unknown config key 'verify.failOnConsoleError'"), doc.text);
+
+    const okRes = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "verify.mjs"), "--fuzz", "http://127.0.0.1:5199"],
+      { cwd: dir, encoding: "utf8" },
+    );
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    assert.ok(okRes.stdout.includes("FUZZ_URL=http://127.0.0.1:5199"), okRes.stdout);
+    assert.ok(okRes.stdout.includes("PASS  fuzz"), okRes.stdout);
+
+    const failRes = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts", "verify.mjs"), "--fuzz"],
+      { cwd: dir, encoding: "utf8", env: { ...process.env, FUZZ_FAIL: "1" } },
+    );
+    assert.equal(failRes.status, 1, failRes.stdout + failRes.stderr);
+    assert.ok(failRes.stderr.includes("FAIL  fuzz — custom fuzzCmd exited with status 1"), failRes.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

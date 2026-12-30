@@ -36,6 +36,7 @@ Without runtime verification, the human becomes a **"meat proxy"** between the a
 
 ### Maintenance & Scope
 - Feature maps drift quickly. Update them as features change.
+- Exploratory UI fuzzing / property testing (e.g. Bombadil via `verify.fuzzCmd` and `node scripts/verify.mjs --fuzz`) complements scripted Playwright checks by exercising invariants (no blank screen, no console/page errors, state integrity) under random interaction.
 - Formal verification (e.g. TLA+ / statecharts) complements runtime verification for stateful flows (auth, reconnects, IPC/MQTT protocols), but avoid over-formalizing early unstable features.
 
 ---
@@ -97,6 +98,7 @@ Earlier approaches promoted multi-round adversarial code review between agents. 
 - No prose / unstructured text audit: https://x.com/poteto/status/2128595523787431957
 - Against adversarial review: https://x.com/poteto/status/2117437607940681849
 - TLA+ / statecharts: https://x.com/poteto/status/2119521036660314339 , https://x.com/poteto/status/2118416074601545968
+- Exploratory UI fuzzing (Bombadil): https://github.com/antithesishq/bombadil
 - AI Engineer talk: https://www.youtube.com/watch?v=O_zcc6Xl12g
 - Syntax interview: https://www.youtube.com/watch?v=oUxt3qG3QvE
 - Matt Pocock livestream: https://www.youtube.com/watch?v=MN9dGgmLyso

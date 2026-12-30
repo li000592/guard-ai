@@ -200,6 +200,12 @@ function normalizeSingleLayer(raw) {
     if (typeof raw.verify.screenshotCmd === "string" && raw.verify.screenshotCmd.trim()) {
       v.screenshotCmd = raw.verify.screenshotCmd.trim();
     }
+    if (typeof raw.verify.fuzzCmd === "string" && raw.verify.fuzzCmd.trim()) {
+      v.fuzzCmd = raw.verify.fuzzCmd.trim();
+    }
+    if (typeof raw.verify.failOnConsoleError === "boolean") {
+      v.failOnConsoleError = raw.verify.failOnConsoleError;
+    }
     if (typeof raw.verify.buildDir === "string") v.buildDir = raw.verify.buildDir;
     if (typeof raw.verify.clangTidy === "boolean") v.clangTidy = raw.verify.clangTidy;
     if (typeof raw.verify.testCmd === "string") v.testCmd = raw.verify.testCmd;
@@ -423,7 +429,7 @@ function findClosestKey(key) {
 
 const NESTED_KNOWN_KEYS = {
   lint: new Set(["level", "plugins", "rules", "ignores", "cmd"]),
-  verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "buildDir", "clangTidy", "testCmd"]),
+  verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
   integrity: new Set(["base", "strictCi"]),
   verifyDeps: new Set(["offline"]),
   agents: new Set(["tools", "compact", "skillsDir"]),
@@ -693,6 +699,8 @@ export function readConfigSync(root) {
     const features = readStringProp(verifyBlock[1], "features");
     const evidenceAlias = readStringProp(verifyBlock[1], "evidence");
     const shotCmd = readStringProp(verifyBlock[1], "screenshotCmd");
+    const fuzzCmd = readStringProp(verifyBlock[1], "fuzzCmd");
+    const failConsoleM = verifyBlock[1].match(/["']?failOnConsoleError["']?\s*:\s*(true|false)\b/);
     const buildDir = readStringProp(verifyBlock[1], "buildDir");
     const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
     const testCmd = readStringProp(verifyBlock[1], "testCmd");
@@ -704,6 +712,8 @@ export function readConfigSync(root) {
     if (docCmd) v.doctorCmd = docCmd;
     if (features) v.features = features;
     if (shotCmd) v.screenshotCmd = shotCmd;
+    if (fuzzCmd) v.fuzzCmd = fuzzCmd;
+    if (failConsoleM) v.failOnConsoleError = failConsoleM[1] === "true";
     if (buildDir) v.buildDir = buildDir;
     if (tidyM) v.clangTidy = tidyM[1] === "true";
     if (testCmd) v.testCmd = testCmd;
@@ -840,6 +850,8 @@ ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBl
     if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
     if (verify?.features) verifyEntries.push(["features", verify.features]);
     if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
+    if (verify?.fuzzCmd) verifyEntries.push(["fuzzCmd", verify.fuzzCmd]);
+    if (typeof verify?.failOnConsoleError === "boolean") verifyEntries.push(["failOnConsoleError", verify.failOnConsoleError]);
     if (verify?.buildDir) verifyEntries.push(["buildDir", verify.buildDir]);
     if (verify?.testCmd) verifyEntries.push(["testCmd", verify.testCmd]);
     return `/** @type {import("guard-ai").FullstackGuardConfig} */
@@ -864,6 +876,8 @@ ${fullExtras.length ? fullExtras.join("\n") + "\n" : ""}${commonExtras.length ? 
   if (verify?.doctorCmd) verifyEntries.push(["doctorCmd", verify.doctorCmd]);
   if (verify?.features) verifyEntries.push(["features", verify.features]);
   if (verify?.screenshotCmd) verifyEntries.push(["screenshotCmd", verify.screenshotCmd]);
+  if (verify?.fuzzCmd) verifyEntries.push(["fuzzCmd", verify.fuzzCmd]);
+  if (typeof verify?.failOnConsoleError === "boolean") verifyEntries.push(["failOnConsoleError", verify.failOnConsoleError]);
   return `/** @type {import("guard-ai").UiGuardConfig} */
 export default {
   extends: ${extendsJson},

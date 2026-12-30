@@ -51,6 +51,10 @@ export interface UiVerifyConfig {
   features?: string;
   /** Custom offline/Vitest-Browser/Playwright command run by `scripts/verify.mjs --screenshot` that writes PNGs into `.guardrails/evidence/`. */
   screenshotCmd?: string;
+  /** Optional external exploratory fuzzing / property-testing command run by `scripts/verify.mjs --fuzz` (e.g. Bombadil). */
+  fuzzCmd?: string;
+  /** Fail `scripts/verify.mjs --screenshot` on Playwright `pageerror`, `console.error`, or blank screen (default: `true`). */
+  failOnConsoleError?: boolean;
 }
 
 export interface CppVerifyConfig {

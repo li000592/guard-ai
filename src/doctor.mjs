@@ -857,6 +857,9 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
       const hasVerify = exists(path.join(root, "scripts/verify.mjs"));
       add(hasVerify ? "PASS" : "FAIL", "scripts/verify.mjs", hasVerify ? "present" : "missing");
     }
+    if (typeof cfg?.verify?.fuzzCmd === "string" && cfg.verify.fuzzCmd.trim()) {
+      add("PASS", "verify fuzzCmd", cfg.verify.fuzzCmd.trim());
+    }
     if (harness.features) {
       if (!exists(path.join(root, harness.features))) {
         add("FAIL", harness.features, "missing");
