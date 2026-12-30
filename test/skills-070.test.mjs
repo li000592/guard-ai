@@ -163,6 +163,10 @@ test("Electron init writes path-scoped instructions from electronLayout", () => 
   assert.ok(doc.text.includes("PASS  Electron instructions"), doc.text);
 
   fs.unlinkSync(path.join(dir, ".guardrails", "instructions", "electron-main.md"));
+  const stillOk = runDoctor(dir, cfg);
+  assert.ok(stillOk.text.includes("PASS  Electron instructions"), stillOk.text);
+
+  fs.unlinkSync(path.join(dir, ".cursor", "rules", "electron-main.mdc"));
   const broken = runDoctor(dir, cfg);
   assert.ok(broken.text.includes("FAIL  Electron instructions"), broken.text);
 });

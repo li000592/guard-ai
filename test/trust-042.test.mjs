@@ -270,12 +270,12 @@ test("Bug 5: non-interactive bare gai prints help and init requires --yes to wri
     assert.deepEqual(fs.readdirSync(emptyDir), []);
 
     const initNoYes = runCli(["init"], emptyDir);
-    assert.equal(initNoYes.status, 1, initNoYes.stdout + initNoYes.stderr);
+    assert.equal(initNoYes.status, 2, initNoYes.stdout + initNoYes.stderr);
     assert.ok(initNoYes.stderr.includes("--yes"), initNoYes.stderr);
     assert.deepEqual(fs.readdirSync(emptyDir), []);
 
     const initFlagNoYes = runCli(["init", "--compact"], emptyDir);
-    assert.equal(initFlagNoYes.status, 1, initFlagNoYes.stdout + initFlagNoYes.stderr);
+    assert.equal(initFlagNoYes.status, 2, initFlagNoYes.stdout + initFlagNoYes.stderr);
     assert.ok(initFlagNoYes.stderr.includes("--yes"), initFlagNoYes.stderr);
     assert.deepEqual(fs.readdirSync(emptyDir), []);
 
