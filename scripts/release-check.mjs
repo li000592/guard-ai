@@ -59,6 +59,9 @@ function sectionMap(changelog) {
   return new Map(parseChangelog(changelog).map((section) => [section.name, section]));
 }
 
+/**
+ * @param {{ pkgVersion?: string, lockVersion?: string, changelog?: string, tag?: string | null, requireNotes?: boolean }} [options]
+ */
 export function checkReleaseState({
   pkgVersion,
   lockVersion,

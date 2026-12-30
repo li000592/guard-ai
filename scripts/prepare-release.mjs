@@ -22,6 +22,9 @@ function parseArgs(argv) {
   return opts;
 }
 
+/**
+ * @param {{ root?: string, bump?: string, date?: string, dryRun?: boolean }} [options]
+ */
 export function prepareRelease({ root, bump, date = todayUtc(), dryRun = false } = {}) {
   const pkgPath = path.join(root, "package.json");
   const changelogPath = path.join(root, "CHANGELOG.md");

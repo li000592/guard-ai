@@ -83,7 +83,7 @@ export type GuardDirsConfig = UiDirsConfig & CppDirsConfig;
 export interface GuardCustomRule {
   /** Unique rule identifier (used in diagnostics and burn-in telemetry). */
   id: string;
-  /** File glob or list of globs to scan (e.g. `"src/**/*.{ts,tsx}"`, `"core/**/*.cpp"`). */
+  /** File glob or list of globs to scan (e.g. `"src/**\/*.{ts,tsx}"`, `"core/**\/*.cpp"`). */
   files: string | string[];
   /** Optional glob or list of globs to exclude. */
   exclude?: string | string[];
@@ -102,7 +102,7 @@ export interface GuardCustomRule {
 export interface GuardBoundaryRule {
   /** Unique boundary rule identifier. */
   id: string;
-  /** Source file glob or list of globs (e.g. `"core/**/*.cpp"`, `"src/domain/**/*.ts"`). */
+  /** Source file glob or list of globs (e.g. `"core/**\/*.cpp"`, `"src/domain/**\/*.ts"`). */
   from: string | string[];
   /** Forbidden import / `#include` target (string, glob, RegExp, or array). */
   forbidImportFrom: string | RegExp | Array<string | RegExp>;

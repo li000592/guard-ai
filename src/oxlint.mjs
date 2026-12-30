@@ -39,7 +39,7 @@ export function createOxlintConfig(options = {}) {
   return {
     ignorePatterns,
     jsPlugins,
-    rules,
+    rules: /** @type {any} */ (rules),
   };
 }
 

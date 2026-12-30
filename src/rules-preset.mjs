@@ -224,7 +224,7 @@ export function buildGuardrailsRules({
     ];
   }
   if (allowTicketId) {
-    rules["ui-guardrails/no-suppression-comments"] = ["error", { allowTicketId: true }];
+    /** @type {Record<string, any>} */ (rules)["ui-guardrails/no-suppression-comments"] = ["error", { allowTicketId: true }];
   }
   if (ruleOverrides && typeof ruleOverrides === "object") {
     const hasThirdPartyPlugins =

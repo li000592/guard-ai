@@ -448,7 +448,7 @@ function findChangedCppFiles(root) {
   return [...new Set(out)].sort();
 }
 
-export function runClangTidyCheck(root, { cfg = {}, clangTidyBin = "clang-tidy", files = null } = {}) {
+export function runClangTidyCheck(root, { cfg = /** @type {any} */ ({}), clangTidyBin = "clang-tidy", files = null } = {}) {
   const start = Date.now();
   if (cfg?.verify?.clangTidy === false) {
     return { status: "PASS", exitCode: 0, findings: [], text: "PASS  clang-tidy — disabled in config" };

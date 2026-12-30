@@ -63,6 +63,12 @@ export function detectLinter(root, pkg) {
   return { kinds, flat, legacy, oxlint: ox, biome, eslintInstalled: Boolean(deps.eslint) };
 }
 
+/**
+ * @param {string} dir
+ * @param {RegExp} fileRe
+ * @param {(name: string, rel: string) => boolean} [skipDir]
+ * @param {string} [root]
+ */
 function dirHasMatch(dir, fileRe, skipDir = () => false, root = dir) {
   if (!exists(dir) || !fs.statSync(dir).isDirectory()) return false;
   const stack = [dir];
@@ -163,6 +169,7 @@ export function resolveKind(caps, cfg = {}) {
   return "ui";
 }
 
+/** @returns {any} */
 export function mergeUiDirs(detectedDirs = {}, cfg = {}) {
   const merged = { ...detectedDirs };
   if (cfg?.dirs && typeof cfg.dirs === "object") {

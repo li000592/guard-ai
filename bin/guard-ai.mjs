@@ -225,6 +225,7 @@ async function main() {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
+    /** @type {any} */
     const res = await runLint(root, { userConfig });
     const rec = appendAutoLog(
       root,
