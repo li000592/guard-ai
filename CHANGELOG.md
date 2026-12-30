@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-30
+
 ### Added
 - **`verify.fuzzCmd` & `scripts/verify.mjs --fuzz` hook**: optional thin wrapper passing `VERIFY_URL` and `VERIFY_EVIDENCE_DIR` to external exploratory UI fuzzers (e.g. Bombadil), with `verify.fuzzCmd` surfaced in `gai doctor`, config validation, and `UiVerifyConfig` types.
 - **Playwright invariant gate & trace JSON in `scripts/verify.mjs --screenshot`**: fail by default on `pageerror`, `console.error`, and blank screens (`body` empty without `canvas`/`svg`/`img`/`video`/`iframe`) after saving both the screenshot PNG and a companion `.trace.json`; opt out via `--allow-console-errors` or `verify.failOnConsoleError: false`.
