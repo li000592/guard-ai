@@ -74,16 +74,22 @@ Exit codes:
   2                             Invalid CLI usage or config error
 `;
 
+function normalizeFinding(f) {
+  const rawSev = String(f?.severity ?? f?.status ?? "").toLowerCase();
+  const severity = rawSev === "fail" || rawSev === "error" || rawSev === "2" ? "error" : "warn";
+  const ruleId = String(f?.ruleId ?? f?.rule ?? f?.kind ?? f?.label ?? f?.name ?? "guard-ai");
+  const file = typeof f?.file === "string" ? f.file : "";
+  const out = { ruleId, severity, file };
+  if (Number.isInteger(f?.line) && f.line > 0) out.line = f.line;
+  const msg = f?.message ?? f?.reason ?? f?.detail;
+  if (typeof msg === "string" && msg.length > 0) out.message = msg;
+  return out;
+}
+
 function formatJsonResult(command, res, findings) {
-  const list = Array.isArray(findings) ? findings : [];
-  const rawFail = list.filter((f) => {
-    const sev = String(f?.severity ?? "").toLowerCase();
-    return sev === "fail" || sev === "error";
-  }).length;
-  const warn = list.filter((f) => {
-    const sev = String(f?.severity ?? "").toLowerCase();
-    return sev === "warn" || sev === "warning";
-  }).length;
+  const list = (Array.isArray(findings) ? findings : []).map(normalizeFinding);
+  const rawFail = list.filter((f) => f.severity === "error").length;
+  const warn = list.filter((f) => f.severity === "warn").length;
   const baselined = typeof res?.baselined === "number" ? res.baselined : undefined;
   const fail =
     typeof res?.fail === "number"
@@ -138,10 +144,9 @@ async function main() {
       return;
     }
     if (mode === "refuse-non-tty") {
-      console.error(
-        `error: refusing to write files in a non-interactive shell without --yes. Re-run with \`gai ${opts.cmd} --yes\` (or \`--dry-run\` to preview).`,
+      throw new CliUsageError(
+        `refusing to write files in a non-interactive shell without --yes. Re-run with \`gai ${opts.cmd} --yes\` (or \`--dry-run\` to preview).`,
       );
-      process.exit(1);
     }
 
     let stack = opts.stack;
@@ -274,10 +279,22 @@ async function main() {
     }
     process.exit(res.exitCode);
   } else if (opts.cmd === "verify-deps") {
-    console.log(BANNER);
+    if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all, base: opts.base ?? null });
-    console.log(formatStatusOutput(res.text, styler));
+    const findings = (res.results ?? [])
+      .filter((r) => r.status === "FAIL" || r.status === "WARN")
+      .map((r) => ({
+        ruleId: "verify-deps",
+        severity: r.status === "FAIL" ? "error" : "warn",
+        file: "package.json",
+        message: `${r.name} — ${r.reason}`,
+      }));
+    if (opts.json) {
+      console.log(formatJsonResult("verify-deps", res, findings));
+    } else {
+      console.log(formatStatusOutput(res.text, styler));
+    }
     appendAutoLog(
       root,
       { cmd: "verify-deps", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },
@@ -285,10 +302,22 @@ async function main() {
     );
     process.exit(res.exitCode);
   } else if (opts.cmd === "doctor") {
-    console.log(BANNER);
+    if (!opts.json) console.log(BANNER);
     const { config: userConfig, warnings } = await loadUserConfig(root);
     const res = runDoctor(root, userConfig, warnings);
-    console.log(formatStatusOutput(res.text, styler));
+    const findings = (res.rows ?? [])
+      .filter((r) => r.status === "FAIL" || r.status === "WARN")
+      .map((r) => ({
+        ruleId: `doctor/${r.label}`,
+        severity: r.status === "FAIL" ? "error" : "warn",
+        file: "",
+        message: r.detail,
+      }));
+    if (opts.json) {
+      console.log(formatJsonResult("doctor", res, findings));
+    } else {
+      console.log(formatStatusOutput(res.text, styler));
+    }
     appendAutoLog(
       root,
       { cmd: "doctor", exitCode: res.exitCode, durationMs: Date.now() - startMs, fail: res.fail, warn: res.warn },

@@ -31,7 +31,9 @@
     "src",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "docs",
+    "RELEASING.md"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",

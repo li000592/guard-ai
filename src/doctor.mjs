@@ -746,21 +746,60 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
     const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
     if (!exists(eslintCfgPath)) {
-      add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
+      const runner = findOxlintRunner(root);
+      let oxParity = false;
+      if (runner) {
+        const requiredRules = buildGuardrailsRules({
+          stackKind: info.stack.kind,
+          dirs: info.dirs,
+          level: cfg.lint?.level,
+          strictReact: cfg.strictReact ?? manifest?.strictReact,
+          strict: cfg.strict,
+          explanatoryComments: cfg.explanatoryComments,
+          ruleOverrides: cfg.lint?.rules,
+          allowTicketId: Boolean(cfg.allowTicketId),
+          plugins: cfg.lint?.plugins,
+        });
+        oxParity = Boolean(tryRunOxlintGuardrails(root, requiredRules, runner).used);
+      }
+      if (oxParity) {
+        add("PASS", "ESLint config", `optional (${runner.label} parity gate active)`);
+      } else {
+        add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
+      }
     } else if (!fs.readFileSync(eslintCfgPath, "utf8").includes("guard-ai/eslint-plugin")) {
       add("FAIL", "ESLint config", "eslint.config.guardrails.mjs must import guard-ai/eslint-plugin — run gai upgrade");
     } else {
       add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
     }
     if (info.stack.kind === "electron") {
-      const missing = ["electron-main", "electron-preload-ipc", "electron-renderer"].filter(
-        (id) => !exists(path.join(root, ".guardrails/instructions", id + ".md")),
-      );
-      add(
-        missing.length ? "FAIL" : "PASS",
-        "Electron instructions",
-        missing.length ? "missing " + missing.join(", ") : "path-scoped main/preload/renderer contracts",
-      );
+      const domains = ["electron-main", "electron-preload-ipc", "electron-renderer"];
+      const adapterMap = {
+        copilot: (id) => `.github/instructions/${id}.instructions.md`,
+        cursor: (id) => `.cursor/rules/${id}.mdc`,
+        claude: (id) => `.claude/rules/${id}.md`,
+      };
+      const enabledAdapters = tools.filter((t) => Object.prototype.hasOwnProperty.call(adapterMap, t));
+      const allCanonical = domains.every((id) => exists(path.join(root, ".guardrails/instructions", id + ".md")));
+      const allToolScoped =
+        enabledAdapters.length > 0 &&
+        domains.every((id) => enabledAdapters.every((t) => exists(path.join(root, adapterMap[t](id)))));
+      if (allCanonical) {
+        add("PASS", "Electron instructions", "path-scoped main/preload/renderer contracts");
+      } else if (allToolScoped) {
+        add(
+          "PASS",
+          "Electron instructions",
+          `tool-scoped main/preload/renderer contracts (${enabledAdapters.join(", ")})`,
+        );
+      } else {
+        const missing = domains.filter(
+          (id) =>
+            !exists(path.join(root, ".guardrails/instructions", id + ".md")) &&
+            !(enabledAdapters.length > 0 && enabledAdapters.every((t) => exists(path.join(root, adapterMap[t](id))))),
+        );
+        add("FAIL", "Electron instructions", "missing " + missing.join(", "));
+      }
     }
     const harness = resolveVerifyHarness(cfg);
     if (harness.doctorCmd) {

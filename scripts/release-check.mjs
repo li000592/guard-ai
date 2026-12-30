@@ -96,6 +96,34 @@ export function checkReleaseState({
   return { ok: errors.length === 0, errors };
 }
 
+function isIncludedInPackageFiles(relPath, pkgFiles) {
+  const norm = relPath.replace(/^[.][\/]/, "").replace(/\\/g, "/");
+  return (pkgFiles ?? []).some((entry) => {
+    const clean = String(entry).replace(/^[.][\/]/, "").replace(/\/$/, "");
+    return norm === clean || norm.startsWith(clean + "/");
+  });
+}
+
+export function checkReadmeLinks(root, pkgFiles = []) {
+  const errors = [];
+  const readmePath = path.join(root, "README.md");
+  if (!fs.existsSync(readmePath)) return { ok: true, errors };
+  const text = fs.readFileSync(readmePath, "utf8");
+  for (const match of text.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+    const rawTarget = match[1].trim();
+    if (!rawTarget || /^(?:https?:|mailto:|#)/.test(rawTarget)) continue;
+    const cleanRel = rawTarget.split("#")[0].split("?")[0];
+    if (!cleanRel) continue;
+    const absTarget = path.resolve(root, cleanRel);
+    if (!fs.existsSync(absTarget)) {
+      errors.push(`README.md link target does not exist: ${cleanRel}`);
+    } else if (!isIncludedInPackageFiles(cleanRel, pkgFiles)) {
+      errors.push(`README.md link target is not included in package.json files: ${cleanRel}`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 export function promoteUnreleased(changelog, version, date) {
   if (!parseSemver(version)) throw new Error(`invalid version: ${version}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`invalid date: ${date}`);
@@ -162,8 +190,10 @@ export function runReleaseCheck(argv = process.argv.slice(2), io = process) {
     tag: opts.tag,
     requireNotes: opts.requireNotes,
   });
-  if (!result.ok) {
-    for (const error of result.errors) io.stderr.write(`${error}\n`);
+  const readmeLinks = checkReadmeLinks(opts.root, pkg.files);
+  const allErrors = [...result.errors, ...readmeLinks.errors];
+  if (allErrors.length > 0) {
+    for (const error of allErrors) io.stderr.write(`${error}\n`);
     return 1;
   }
   io.stdout.write(`release metadata ok: ${pkg.name}@${pkg.version}\n`);
