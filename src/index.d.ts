@@ -75,6 +75,7 @@ export interface CppDirsConfig {
   platforms?: string[];
   unitTests?: string[];
   httpTests?: string[];
+  uciWriter?: string;
 }
 
 export type GuardDirsConfig = UiDirsConfig & CppDirsConfig;
@@ -132,7 +133,7 @@ export interface GuardBaseConfig {
   extends?: GuardPresetEntry[];
   /** Legacy alias overriding auto-detected JS/C++ capabilities (prefer composable `extends` presets). */
   kind?: GuardKind;
-  /** Grouped lint configuration (`level`, `rules`, `ignores`, `cmd`). */
+  /** Grouped lint configuration (`level`, `plugins`, `rules`, `ignores`, `cmd`). */
   lint?: GuardLintConfig;
   /** Grouped AI agent adapter configuration (`tools`, `compact`, `skillsDir`). */
   agents?: GuardAgentsConfig;

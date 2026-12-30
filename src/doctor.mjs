@@ -721,6 +721,14 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
   if (tools.includes("copilot")) {
     const status = copilotSkillStatus(root, tools, cfg);
     add(status.ok ? "PASS" : "FAIL", "Copilot skills", status.detail);
+    const gitRootForCopilot = findGitRoot(root);
+    if (gitRootForCopilot && realPath(gitRootForCopilot) !== realPath(root)) {
+      add(
+        "WARN",
+        "Copilot placement",
+        `VS Code Copilot reads .github/ at repo root (${path.relative(root, gitRootForCopilot) || ".."}), not nested subproject .github/`,
+      );
+    }
   }
 
   const caps = resolveCapabilities(info, cfg);
@@ -1101,11 +1109,13 @@ export async function runLint(root, options = {}) {
     return { text: parts.join("\n"), exitCode: code, rules };
   }
 
+  let baselined;
   if (oxGate.used) {
     rules.push(...diagnosticsToTelemetryRules(oxGate.diagnostics));
     const failedRaw = oxGate.exitCode !== 0 || oxGate.diagnostics.some((d) => d.severity === "error");
     if (baseline) {
       const current = buildBaselineMapFromDiagnostics(oxGate.diagnostics);
+      baselined = current.total;
       const diff = compareAgainstBaseline(baseline, current);
       if (!diff.ok) {
         parts.push(
@@ -1140,7 +1150,12 @@ export async function runLint(root, options = {}) {
         code = 1;
       }
     }
-    return { text: parts.join("\n"), exitCode: code, rules };
+    return {
+      text: parts.join("\n"),
+      exitCode: code,
+      rules,
+      ...(typeof baselined === "number" ? { baselined } : {}),
+    };
   }
 
   if (!exists(lintConfig)) {
@@ -1185,6 +1200,7 @@ export async function runLint(root, options = {}) {
 
   if (baseline) {
     const current = buildBaselineMap(root, results);
+    baselined = current.total;
     const diff = compareAgainstBaseline(baseline, current);
     if (!diff.ok) {
       parts.push("FAIL  guardrails eslint ratchet (" + (Date.now() - eStart) + "ms) — new violations above baseline");
@@ -1217,7 +1233,12 @@ export async function runLint(root, options = {}) {
     }
   }
 
-  return { text: parts.join("\n"), exitCode: code, rules };
+  return {
+    text: parts.join("\n"),
+    exitCode: code,
+    rules,
+    ...(typeof baselined === "number" ? { baselined } : {}),
+  };
 }
 
 export async function runBaseline(root, { strict = undefined, json = false, userConfig = undefined } = {}) {
@@ -1424,5 +1445,10 @@ export async function runCheck(root, options = {}) {
   }
 
   parts.push(`check: ${code ? "FAIL" : "PASS"} (${Date.now() - start}ms)`);
-  return { text: parts.join("\n"), exitCode: code, rules };
+  return {
+    text: parts.join("\n"),
+    exitCode: code,
+    rules,
+    ...(typeof lintRes.baselined === "number" ? { baselined: lintRes.baselined } : {}),
+  };
 }

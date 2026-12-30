@@ -199,7 +199,7 @@ export function formatCatchPrompt(root, target, msg = "") {
   ].join("\n");
 }
 
-export function formatBurnInHint(root, enabled = undefined, rules = []) {
+export function formatBurnInHint(root, enabled = undefined, rules = [], options = {}) {
   const on = enabled !== undefined ? Boolean(enabled) : isBurnInEnabled(root);
   if (!on) return "";
   const entries = readLogs(root);
@@ -208,6 +208,13 @@ export function formatBurnInHint(root, enabled = undefined, rules = []) {
   const failed = runEntries.filter((e) => Boolean(e.exitCode && e.exitCode !== 0)).length;
   const passed = runs - failed;
   const stats = `${runs} run${runs === 1 ? "" : "s"} (${passed} pass, ${failed} fail)`;
+  const baselined =
+    Number.isFinite(options?.baselined) && options.baselined > 0
+      ? Math.floor(options.baselined)
+      : 0;
+  if (baselined > 0 && options?.exitCode !== 1) {
+    return `burn-in: clean (${baselined} baselined) · ${stats} -> ${LOG_REL}`;
+  }
   if (!Array.isArray(rules) || rules.length === 0) {
     return `burn-in: 0 hits · ${stats} -> ${LOG_REL}`;
   }

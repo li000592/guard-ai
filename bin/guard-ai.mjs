@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, resolveInitMode } from "../src/cli-args.mjs";
+import { CliUsageError, parseArgs, resolveInitMode } from "../src/cli-args.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
@@ -32,10 +32,10 @@ Usage:
   gai                                    Open setup wizard in a TTY, print help otherwise
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
   gai upgrade [dir] [--yes|--dry-run]    Refresh managed guard-ai templates safely (preserves edited files)
-  gai check [dir] [--base <ref>]         All-in-one check (lint + integrity + doc refs + verify --doctor)
-  gai lint [dir]                         Run guardrail lint (vp lint / eslint / ratchet baseline)
+  gai check [dir] [--base <ref>] [--json]  All-in-one check (lint + integrity + doc refs + verify --doctor)
+  gai lint [dir] [--json]                Run guardrail lint (vp lint / eslint / ratchet baseline)
   gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
-  gai integrity [dir] [--base <ref>]     Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
+  gai integrity [dir] [--base <ref>] [--json]  Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
   gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
   gai burn-in [dir] [on|off|status]      Toggle or inspect burn-in telemetry mode
@@ -58,15 +58,56 @@ Options (init / upgrade):
   --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
   --force                       Overwrite user-edited managed files
 
-Options (check / integrity):
+Options (check / lint / integrity):
   --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
   --staged                      Check only staged index changes (ideal for pre-commit hooks)
   --skip <list>                 Explicitly skip checks (e.g. --skip integrity); always printed as SKIP
+  --json                        Emit machine-readable JSON output
 
 Global options:
   -v, --version                 Print version
   -h, --help                    Show this help
+
+Exit codes:
+  0                             Pass
+  1                             Guardrail failure
+  2                             Invalid CLI usage or config error
 `;
+
+function formatJsonResult(command, res, findings) {
+  const list = Array.isArray(findings) ? findings : [];
+  const rawFail = list.filter((f) => {
+    const sev = String(f?.severity ?? "").toLowerCase();
+    return sev === "fail" || sev === "error";
+  }).length;
+  const warn = list.filter((f) => {
+    const sev = String(f?.severity ?? "").toLowerCase();
+    return sev === "warn" || sev === "warning";
+  }).length;
+  const baselined = typeof res?.baselined === "number" ? res.baselined : undefined;
+  const fail =
+    typeof res?.fail === "number"
+      ? res.fail
+      : res?.exitCode === 0
+        ? 0
+        : rawFail || 1;
+  const summary = {
+    fail,
+    warn,
+    ...(baselined !== undefined ? { baselined } : {}),
+  };
+  return JSON.stringify(
+    {
+      command,
+      ok: res.exitCode === 0,
+      exitCode: res.exitCode,
+      summary,
+      findings: list,
+    },
+    null,
+    2,
+  );
+}
 
 async function main() {
   const opts = parseArgs(process.argv);
@@ -176,21 +217,28 @@ async function main() {
     console.log(opts.json ? res.text : formatStatusOutput(res.text, styler));
     process.exit(res.exitCode);
   } else if (opts.cmd === "lint") {
-    console.log(BANNER);
+    if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
     const res = await runLint(root, { userConfig });
-    console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
       { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
       burnOn,
     );
-    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(formatBurnInOutput(hint, styler));
+    if (opts.json) {
+      console.log(formatJsonResult("lint", res, res.rules ?? []));
+    } else {
+      console.log(formatStatusOutput(res.text, styler));
+      const hint = formatBurnInHint(root, burnOn, rec?.rules ?? [], {
+        baselined: res.baselined,
+        exitCode: res.exitCode,
+      });
+      if (hint) console.log(formatBurnInOutput(hint, styler));
+    }
     process.exit(res.exitCode);
   } else if (opts.cmd === "integrity") {
-    console.log(BANNER);
+    if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
@@ -201,7 +249,6 @@ async function main() {
       strictCi,
       allowTicketId: Boolean(userConfig?.allowTicketId),
     });
-    console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
       {
@@ -218,8 +265,13 @@ async function main() {
       },
       burnOn,
     );
-    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(formatBurnInOutput(hint, styler));
+    if (opts.json) {
+      console.log(formatJsonResult("integrity", res, res.findings ?? []));
+    } else {
+      console.log(formatStatusOutput(res.text, styler));
+      const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
+      if (hint) console.log(formatBurnInOutput(hint, styler));
+    }
     process.exit(res.exitCode);
   } else if (opts.cmd === "verify-deps") {
     console.log(BANNER);
@@ -244,19 +296,26 @@ async function main() {
     );
     process.exit(res.exitCode);
   } else if (opts.cmd === "check") {
-    console.log(BANNER);
+    if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     const res = await runCheck(root, { base: effectiveBase, staged: opts.staged, skip: opts.skip, userConfig });
-    console.log(formatStatusOutput(res.text, styler));
     const rec = appendAutoLog(
       root,
       { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
       burnOn,
     );
-    const hint = formatBurnInHint(root, burnOn, rec?.rules ?? []);
-    if (hint) console.log(formatBurnInOutput(hint, styler));
+    if (opts.json) {
+      console.log(formatJsonResult("check", res, res.rules ?? []));
+    } else {
+      console.log(formatStatusOutput(res.text, styler));
+      const hint = formatBurnInHint(root, burnOn, rec?.rules ?? [], {
+        baselined: res.baselined,
+        exitCode: res.exitCode,
+      });
+      if (hint) console.log(formatBurnInOutput(hint, styler));
+    }
     process.exit(res.exitCode);
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "on" || opts.mode === "off") {
@@ -268,7 +327,7 @@ async function main() {
       console.log(`burn-in mode: ${isBurnInEnabled(root, userConfig) ? "ON" : "OFF"}`);
     }
   } else if (opts.cmd === "log") {
-    if (!opts.event) throw new Error("--event is required (catch | false-positive | override | skill | note)");
+    if (!opts.event) throw new CliUsageError("--event is required (catch | false-positive | override | skill | note)");
     const { config: userConfig } = await loadUserConfig(root);
     if (!isBurnInEnabled(root, userConfig)) {
       console.log("Skipped: burn-in mode is OFF. Enable with: gai burn-in on");
@@ -283,11 +342,12 @@ async function main() {
     console.log(BANNER);
     console.log(formatBurnInOutput(formatReport(root), styler));
   } else {
-    throw new Error("Unknown command: " + opts.cmd);
+    throw new CliUsageError("Unknown command: " + opts.cmd);
   }
 }
 
 main().catch((err) => {
   console.error("error:", err instanceof Error ? err.message : String(err));
-  process.exit(1);
+  const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 1;
+  process.exit(code);
 });

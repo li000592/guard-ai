@@ -200,7 +200,7 @@ npm run release:check
 node bin/guard-ai.mjs --help
 ```
 
-User-facing changes belong in [`CHANGELOG.md`](CHANGELOG.md). Maintainers ship with [`RELEASING.md`](RELEASING.md).
+User-facing changes belong in [`CHANGELOG.md`](CHANGELOG.md). Upgrading from `0.x` to `1.0`? See [`docs/migration-v1.md`](docs/migration-v1.md). Maintainers ship with [`RELEASING.md`](RELEASING.md).
 
 ## 📄 License
 

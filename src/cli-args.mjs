@@ -1,5 +1,13 @@
 import fs from "node:fs";
 
+export class CliUsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CliUsageError";
+    this.exitCode = 2;
+  }
+}
+
 export function parseArgs(argv) {
   const args = argv.slice(2);
   if (args.includes("-h") || args.includes("--help")) return { help: true };
@@ -85,12 +93,12 @@ export function parseArgs(argv) {
     else if (a === "--force") opts.force = true;
     else if (a === "--skip" || a.startsWith("--skip=")) {
       const val = a === "--skip" ? args[i + 1] : a.slice("--skip=".length);
-      if (!val || (a === "--skip" && val.startsWith("-"))) throw new Error("--skip requires a check name");
+      if (!val || (a === "--skip" && val.startsWith("-"))) throw new CliUsageError("--skip requires a check name");
       if (a === "--skip") i += 1;
       const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs"]);
       for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
         if (!ALLOWED_SKIP.has(s)) {
-          throw new Error(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
+          throw new CliUsageError(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
         }
         opts.skip.push(s);
       }
@@ -102,11 +110,11 @@ export function parseArgs(argv) {
     else if (a.startsWith("--stack=")) opts.stack = a.slice("--stack=".length);
     else if (a === "--base") {
       const val = args[i + 1];
-      if (!val || val.startsWith("-")) throw new Error("--base requires a git ref");
+      if (!val || val.startsWith("-")) throw new CliUsageError("--base requires a git ref");
       opts.base = args[++i];
     } else if (a.startsWith("--base=")) {
       const val = a.slice("--base=".length);
-      if (!val || val.startsWith("-")) throw new Error("--base requires a git ref");
+      if (!val || val.startsWith("-")) throw new CliUsageError("--base requires a git ref");
       opts.base = val;
     } else if (a === "--event" && i + 1 < args.length) opts.event = args[++i];
     else if (a.startsWith("--event=")) opts.event = a.slice("--event=".length);
@@ -117,7 +125,7 @@ export function parseArgs(argv) {
     else if (!a.startsWith("-")) {
       positionals.push(a);
     } else {
-      throw new Error("Unknown argument: " + a);
+      throw new CliUsageError("Unknown argument: " + a);
     }
   }
 
@@ -134,7 +142,7 @@ export function parseArgs(argv) {
     } else if (positionals.length === 0) {
       opts.mode = "status";
     } else {
-      throw new Error("Usage: gai burn-in [dir] [on|off|status]");
+      throw new CliUsageError("Usage: gai burn-in [dir] [on|off|status]");
     }
   } else if (cmd === "verify-deps") {
     if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {
@@ -146,7 +154,7 @@ export function parseArgs(argv) {
   } else if (positionals.length <= 1) {
     if (positionals.length === 1) opts.dir = positionals[0];
   } else {
-    throw new Error("Unknown argument: " + positionals[1]);
+    throw new CliUsageError("Unknown argument: " + positionals[1]);
   }
 
   return opts;

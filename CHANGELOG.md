@@ -8,6 +8,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Unified exit codes & `--json` output**: add `CliUsageError` (`exitCode = 2` for invalid flags, missing values, unknown commands, and missing `--event`; `0` pass, `1` guardrail failure) and document exit codes in `--help`. `gai lint --json`, `gai check --json`, and `gai integrity --json` now emit `{ command, ok, exitCode, summary: { fail, warn, baselined? }, findings }`.
+- **CI dual-engine `oxlint` parity**: install `oxlint` into `$RUNNER_TEMP/oxlint` in `.github/workflows/ci.yml` and pass `OXLINT_BIN` so the dual-engine parity test runs on Node 20 & 22 without modifying repo dependencies.
+- **v1.0 migration guide**: add `docs/migration-v1.md` covering `0.x → 1.0` config updates, exit codes/`--json`, `gai upgrade`, and common `gai doctor` warnings; link from `README.md`.
+
+### Changed
+- **Monorepo Copilot hint & burn-in baseline status**: `gai doctor` warns (`Copilot placement`) when `copilot` is enabled below git root; `formatBurnInHint()` reports `burn-in: clean (N baselined)` when a ratchet passes without new failures.
+- **Type definitions**: add `CppDirsConfig.uciWriter?: string` and document `lint.plugins` in `src/index.d.ts`.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
