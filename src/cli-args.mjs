@@ -40,6 +40,7 @@ export function parseArgs(argv) {
       event: null,
       target: null,
       msg: null,
+      offline: false,
     };
   }
   const cmd = args[0];
@@ -70,6 +71,7 @@ export function parseArgs(argv) {
     event: null,
     target: null,
     msg: null,
+    offline: false,
   };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
@@ -77,6 +79,7 @@ export function parseArgs(argv) {
     if (a === "-y" || a === "--yes") opts.yes = true;
     else if (a === "--all") opts.all = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--offline") opts.offline = true;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--strict-react") opts.strictReact = true;
     else if (a === "--multi-product") opts.multiProduct = true;

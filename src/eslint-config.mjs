@@ -35,7 +35,7 @@ function tryResolveTypescript(fromFile) {
   return null;
 }
 
-export function resolveSupportedTypescriptPath() {
+export function resolveSupportedTypescriptPath(cwd = null) {
   const nested = path.join(packageRoot, "node_modules", "typescript", "package.json");
   const sibling = path.join(packageRoot, "..", "typescript", "package.json");
   const candidates = [
@@ -44,28 +44,41 @@ export function resolveSupportedTypescriptPath() {
   ];
   if (fs.existsSync(nested)) candidates.unshift(pathToFileURL(nested));
   if (fs.existsSync(sibling)) candidates.unshift(pathToFileURL(sibling));
+  if (cwd) {
+    const hostPkg = path.join(cwd, "package.json");
+    if (fs.existsSync(hostPkg)) candidates.push(pathToFileURL(hostPkg));
+  }
 
   for (const fromFile of candidates) {
     const resolved = tryResolveTypescript(fromFile);
     if (resolved) return resolved;
   }
   throw new Error(
-    "TypeScript parser needs typescript <7 bundled with guard-ai; typescript-eslint cannot load the target repo TypeScript 7 API",
+    "TypeScript parser needs typescript >=5 <7 installed (optional peer). Install `npm i -D eslint @typescript-eslint/parser \"typescript@<7\"` or use Oxlint via `guard-ai/oxlint`.",
   );
 }
 
-export function resolveBundledTsParser() {
-  const tsPath = resolveSupportedTypescriptPath();
+export function resolveBundledTsParser(cwd = null) {
+  const tsPath = resolveSupportedTypescriptPath(cwd);
   const originalResolve = Module._resolveFilename;
   Module._resolveFilename = function resolveTypescriptForParser(request, parent, isMain, options) {
     if (request === "typescript") return tsPath;
     return originalResolve.call(this, request, parent, isMain, options);
   };
   try {
-    return require("@typescript-eslint/parser");
+    try {
+      return require("@typescript-eslint/parser");
+    } catch (firstErr) {
+      if (cwd && fs.existsSync(path.join(cwd, "package.json"))) {
+        return createRequire(path.join(cwd, "package.json"))("@typescript-eslint/parser");
+      }
+      throw firstErr;
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error("Failed to load @typescript-eslint/parser: " + message);
+    throw new Error(
+      `Failed to load @typescript-eslint/parser: ${message}. Install optional peers with \`npm i -D eslint @typescript-eslint/parser "typescript@<7"\` or use Oxlint via \`guard-ai/oxlint\`.`,
+    );
   } finally {
     Module._resolveFilename = originalResolve;
   }
@@ -96,7 +109,7 @@ export function buildEslintConfigObject(
       plugins: extraPlugins,
     }),
   };
-  const tsParser = resolveBundledTsParser();
+  const tsParser = resolveBundledTsParser(info.root);
   return {
     files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
     ignores: buildEffectiveIgnores(info.root, extraIgnores),

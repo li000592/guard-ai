@@ -294,18 +294,19 @@ const electronBoundary = {
 
 function isTestFile(filename) {
   const norm = normalizePath(filename);
-  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(norm) || /\/(?:__tests__|tests?)\//.test(norm);
+  return /\.(test|spec)\.[cm]?[jt]sx?$/.test(norm) || /(?:^|\/)(?:__tests__|tests?)\//.test(norm);
 }
 
 function isHookFile(filename) {
   const norm = normalizePath(filename);
   const base = norm.split("/").pop() ?? "";
-  return /\/hooks\//.test(norm) && /^use[A-Z0-9]/.test(base);
+  return /(?:^|\/)hooks\//.test(norm) && /^use[A-Z0-9]/.test(base);
 }
 
 function matchesAllow(filename, allow) {
   const norm = normalizePath(filename);
-  return allow.some((pattern) => {
+  return allow.some((rawPattern) => {
+    const pattern = normalizePath(rawPattern);
     if (pattern.includes("*")) {
       const re = new RegExp(
         "^" + pattern.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$",

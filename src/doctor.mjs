@@ -36,6 +36,26 @@ const CLI_VERSION =
     .version ?? "0.0.0";
 
 const require = createRequire(import.meta.url);
+const MISSING_ESLINT_HINT =
+  'Install optional peers (`npm i -D eslint @typescript-eslint/parser "typescript@<7"`) or configure Oxlint via `guard-ai/oxlint`.';
+
+function loadEslintModule(root) {
+  try {
+    return require("eslint");
+  } catch {
+    if (root) {
+      const hostPkg = path.join(root, "package.json");
+      if (exists(hostPkg)) {
+        try {
+          return createRequire(hostPkg)("eslint");
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+}
 
 export function isFeatureRegistryPlaceholder(root, rel = "docs/feature-map.md") {
   const abs = path.join(root, rel);
@@ -1231,13 +1251,12 @@ export async function runLint(root, options = {}) {
     return { text: parts.join("\n"), exitCode: 1 };
   }
 
-  let ESLint;
-  try {
-    ({ ESLint } = require("eslint"));
-  } catch {
-    parts.push("FAIL  eslint not available (neither local nor bundled) — guard-ai rules did not run");
+  const eslintMod = loadEslintModule(root);
+  if (!eslintMod?.ESLint) {
+    parts.push(`FAIL  eslint not available (neither local nor peer) — guard-ai rules did not run. ${MISSING_ESLINT_HINT}`);
     return { text: parts.join("\n"), exitCode: 1 };
   }
+  const { ESLint } = eslintMod;
 
   const eStart = Date.now();
   let guardrailsConfig;
@@ -1345,12 +1364,11 @@ export async function runBaseline(root, { strict = undefined, json = false, user
     }
   }
 
-  let ESLint;
-  try {
-    ({ ESLint } = require("eslint"));
-  } catch {
-    return { text: "FAIL  eslint not available", exitCode: 1 };
+  const eslintMod = loadEslintModule(root);
+  if (!eslintMod?.ESLint) {
+    return { text: `FAIL  eslint not available. ${MISSING_ESLINT_HINT}`, exitCode: 1 };
   }
+  const { ESLint } = eslintMod;
 
   const guardrailsConfig = buildEslintConfigObject(
     info,

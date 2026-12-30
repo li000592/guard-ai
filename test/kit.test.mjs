@@ -1243,7 +1243,14 @@ test("lint parses TypeScript when the target repo exposes TypeScript 7", async (
 
   const nestedTs = path.join(dir, "node_modules", "guard-ai", "node_modules", "typescript");
   fs.mkdirSync(path.dirname(nestedTs), { recursive: true });
-  fs.cpSync(path.join(dir, "node_modules", "typescript"), nestedTs, { recursive: true });
+  fs.cpSync(path.join(pkgRoot, "node_modules", "typescript"), nestedTs, { recursive: true });
+  for (const peer of ["eslint", "@typescript-eslint/parser"]) {
+    const dst = path.join(dir, "node_modules", peer);
+    if (!fs.existsSync(dst)) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.symlinkSync(path.join(pkgRoot, "node_modules", peer), dst);
+    }
+  }
 
   const fakeTs = path.join(dir, "node_modules", "typescript");
   fs.rmSync(fakeTs, { recursive: true, force: true });

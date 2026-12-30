@@ -71,9 +71,27 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@clack/prompts": "^1.9.0",
+    "@clack/prompts": "^1.9.0"
+  },
+  "devDependencies": {
     "@typescript-eslint/parser": "^8.77.0",
     "eslint": "^10.17.0",
     "typescript": "6.0.3"
+  },
+  "peerDependencies": {
+    "@typescript-eslint/parser": ">=8",
+    "eslint": ">=9",
+    "typescript": ">=5 <7"
+  },
+  "peerDependenciesMeta": {
+    "@typescript-eslint/parser": {
+      "optional": true
+    },
+    "eslint": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    }
   }
 }

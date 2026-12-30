@@ -29,7 +29,7 @@ function toRelPosix(root, filePath, baseDir = root) {
   if (!filePath || typeof filePath !== "string") return "";
   const abs = path.isAbsolute(filePath) ? filePath : path.resolve(baseDir, filePath);
   const rel = path.relative(root, abs);
-  return rel.split(path.sep).join("/").replace(/^\.\//, "");
+  return rel.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
 /**

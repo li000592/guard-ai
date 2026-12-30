@@ -111,11 +111,38 @@ export function collectPackageJsonDeps(root) {
   return [...out];
 }
 
+const NETWORK_ERROR_CODES = new Set([
+  "ENOTFOUND",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ETIMEDOUT",
+]);
+
+function isNetworkError(err) {
+  if (!err || typeof err !== "object") return false;
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  if (typeof err.code === "string" && NETWORK_ERROR_CODES.has(err.code)) return true;
+  const causeCode = err.cause?.code;
+  if (typeof causeCode === "string" && NETWORK_ERROR_CODES.has(causeCode)) return true;
+  return false;
+}
+
 export async function verifyNpmPackages(
   names,
-  { fetchImpl = globalThis.fetch, nowMs = Date.now(), registry = DEFAULT_REGISTRY, registries = null } = {},
+  { fetchImpl = globalThis.fetch, nowMs = Date.now(), registry = DEFAULT_REGISTRY, registries = null, offline = false } = {},
 ) {
   const unique = [...new Set(names.filter(Boolean))];
+  if (offline) {
+    return unique.map((name) => ({
+      name,
+      status: "WARN",
+      offline: true,
+      reason: `Skipped npm registry check (--offline mode).`,
+    }));
+  }
   const results = [];
   const concurrency = 6;
   const effectiveRegistries = registries ?? { defaultRegistry: registry, scoped: {} };
@@ -183,10 +210,15 @@ export async function verifyNpmPackages(
             reason: `verified (${latest ?? "exists"})`,
           };
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const offlineHit = isNetworkError(err);
           return {
             name,
             status: "WARN",
-            reason: `Network error checking '${name}': ${err instanceof Error ? err.message : String(err)}`,
+            ...(offlineHit ? { offline: true } : {}),
+            reason: offlineHit
+              ? `Registry unreachable (offline/network error): ${msg} — re-run online or pass --offline to skip.`
+              : `Network error checking '${name}': ${msg}`,
           };
         }
       }),
@@ -199,7 +231,7 @@ export async function verifyNpmPackages(
 
 export async function runVerifyDeps(
   root,
-  { packages = [], all = false, base = null, fetchImpl = globalThis.fetch, registries = undefined } = {},
+  { packages = [], all = false, base = null, fetchImpl = globalThis.fetch, registries = undefined, offline = false } = {},
 ) {
   const start = Date.now();
   let targets = [...packages];
@@ -257,12 +289,18 @@ export async function runVerifyDeps(
   }
 
   const resolvedRegistries = registries ?? readNpmrcRegistries(root);
-  const results = await verifyNpmPackages(targets, { fetchImpl, registries: resolvedRegistries });
+  const results = await verifyNpmPackages(targets, { fetchImpl, registries: resolvedRegistries, offline });
   const fail = results.filter((r) => r.status === "FAIL").length;
   const warn = results.filter((r) => r.status === "WARN").length;
+  const allOffline = results.length > 0 && results.every((r) => "offline" in r && Boolean(r.offline));
+  const offlineSuffix = offline
+    ? " (offline — skipped registry)"
+    : allOffline
+      ? " (offline/unreachable — pass --offline to skip waits)"
+      : "";
   const lines = results.map((r) => `${r.status.padEnd(4)}  ${r.name} — ${r.reason}`);
   lines.push(
-    `verify-deps (${sourceLabel}, ${results.length} pkg): ${fail ? "FAIL" : warn ? "WARN" : "PASS"} (${
+    `verify-deps (${sourceLabel}, ${results.length} pkg): ${fail ? "FAIL" : warn ? "WARN" : "PASS"}${offlineSuffix} (${
       Date.now() - start
     }ms)`,
   );
@@ -271,6 +309,7 @@ export async function runVerifyDeps(
     results,
     fail,
     warn,
+    ...(allOffline ? { offline: true } : {}),
     exitCode: fail ? 1 : 0,
     text: lines.join("\n"),
   };

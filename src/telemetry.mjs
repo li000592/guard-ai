@@ -49,7 +49,7 @@ export function setBurnIn(root, enabled) {
 function normalizeRelFile(root, file) {
   if (!file || typeof file !== "string") return "";
   const normalized = path.isAbsolute(file) ? path.relative(root, file) : file;
-  return normalized.split(path.sep).join("/").replace(/^\.\//, "");
+  return normalized.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
 function normalizeSeverity(sev) {

@@ -62,6 +62,7 @@ Options (check / lint / integrity):
   --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
   --staged                      Check only staged index changes (ideal for pre-commit hooks)
   --skip <list>                 Explicitly skip checks (e.g. --skip integrity); always printed as SKIP
+  --offline                     Skip npm registry requests in verify-deps (warn instead of waiting on network)
   --json                        Emit machine-readable JSON output
 
 Global options:
@@ -282,7 +283,12 @@ async function main() {
   } else if (opts.cmd === "verify-deps") {
     if (!opts.json) console.log(BANNER);
     const { config: userConfig } = await loadUserConfig(root);
-    const res = await runVerifyDeps(root, { packages: opts.packages, all: opts.all, base: opts.base ?? null });
+    const res = await runVerifyDeps(root, {
+      packages: opts.packages,
+      all: opts.all,
+      base: opts.base ?? null,
+      offline: opts.offline,
+    });
     const findings = (res.results ?? [])
       .filter((r) => r.status === "FAIL" || r.status === "WARN")
       .map((r) => ({
