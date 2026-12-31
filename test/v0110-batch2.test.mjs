@@ -228,7 +228,10 @@ test("3.7: --committed checks HEAD via git archive and catches uncommitted fixes
     let capturedTmp = null;
     await withCommittedTree(dir, ({ tmpDir, workRoot }) => {
       capturedTmp = tmpDir;
-      assert.equal(fs.readFileSync(path.join(workRoot, "core/bad.cpp"), "utf8"), 'int f() { return system("ls"); }\n');
+      assert.equal(
+        fs.readFileSync(path.join(workRoot, "core/bad.cpp"), "utf8").replace(/\r\n/g, "\n"),
+        'int f() { return system("ls"); }\n',
+      );
     });
     assert.equal(fs.existsSync(capturedTmp), false);
   } finally {
