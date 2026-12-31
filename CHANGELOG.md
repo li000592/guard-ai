@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
 ### Added
 - **Incremental `--changed` mode, `scope: "all" | "changed"`, `--skip evidence`, and C++ `3rdparty` / `cfg.ignores` filtering**: add `src/changed-files.mjs` (`collectChangedFiles(root, { base, staged })`), default-ignore `3rdparty` in `src/cpp-scan.mjs`, support `ignores` and explicit `files` whitelists in `runDrogonLint`, `runOpenWrtLint`, `runCustomRules`, and `tryRunOxlintGuardrails`, skip whole-repo `cfg.lintCmd` / `vpr lint` in `--changed` mode, validate `scope` in `src/config.mjs` & `src/index.d.ts`, and gate UI screenshot freshness on changed `UI_FILE_RE` files.
 
