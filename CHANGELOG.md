@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
 ### Added
 - **Local-only no-commit mode (`--local` / `--no-local`, `local: true`)**: keep `guard-ai` completely out of git commits by excluding generated files and `.guardrails/` via Git's local exclude file (`git rev-parse --git-path info/exclude`, scoped per subproject in monorepos), leaving `package.json`, `.gitignore`, ESLint configs, `.github/workflows/ui-guardrails.yml`, and pre-existing tracked files (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, config) untouched, and teaching `gai doctor` to treat repo-integration items as optional in local mode.
 
