@@ -114,6 +114,8 @@ export function buildWizardDefaults(root, prefill = {}) {
   const multiProduct =
     prefill.multiProduct !== undefined ? Boolean(prefill.multiProduct) : detectMultiProduct(root);
   const burnIn = prefill.burnIn !== undefined ? Boolean(prefill.burnIn) : true;
+  const existingLocal = readConfigSync(root).config.local;
+  const local = prefill.local !== undefined ? Boolean(prefill.local) : Boolean(existingLocal);
   const compactAgents = prefill.compactAgents;
   const force = Boolean(prefill.force);
   const detections = describeDetections(root, info, detectedTools);
@@ -127,6 +129,7 @@ export function buildWizardDefaults(root, prefill = {}) {
     strictReact,
     multiProduct,
     burnIn,
+    local,
     compactAgents,
     force,
     detections,
@@ -215,6 +218,16 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     return { cancelled: true };
   }
 
+  const localChoice = await p.confirm({
+    message: "Keep guard-ai local only? (Exclude generated files via .git/info/exclude; leave package.json, .gitignore, CI & tracked files untouched)",
+    initialValue: defaults.local,
+  });
+  if (p.isCancel(localChoice)) {
+    p.cancel("Setup cancelled.");
+    return { cancelled: true };
+  }
+  const local = localChoice;
+
   const burnIn = defaults.burnIn;
   const preview = buildPlan(root, {
     stack,
@@ -224,6 +237,7 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     multiProduct,
     compactAgents: defaults.compactAgents,
     burnIn,
+    local,
     force: defaults.force,
     ci: prefill.ci,
     agent: prefill.agent,
@@ -254,5 +268,6 @@ export async function runInitWizard(initialDir = ".", version = "0.1.0", prefill
     compactAgents: defaults.compactAgents,
     force: defaults.force,
     burnIn,
+    local,
   };
 }

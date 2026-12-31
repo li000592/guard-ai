@@ -41,6 +41,7 @@ export function parseArgs(argv) {
       target: null,
       msg: null,
       offline: false,
+      local: undefined,
     };
   }
   const cmd = args[0];
@@ -72,6 +73,7 @@ export function parseArgs(argv) {
     target: null,
     msg: null,
     offline: false,
+    local: undefined,
   };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
@@ -81,6 +83,8 @@ export function parseArgs(argv) {
     else if (a === "--json") opts.json = true;
     else if (a === "--offline") opts.offline = true;
     else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--local") opts.local = true;
+    else if (a === "--no-local") opts.local = false;
     else if (a === "--strict-react") opts.strictReact = true;
     else if (a === "--multi-product") opts.multiProduct = true;
     else if (a === "--no-multi-product") opts.multiProduct = false;

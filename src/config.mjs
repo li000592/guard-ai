@@ -131,6 +131,7 @@ function normalizeSingleLayer(raw) {
     if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
   }
   if (typeof raw.burnIn === "boolean") cfg.burnIn = raw.burnIn;
+  if (typeof raw.local === "boolean") cfg.local = raw.local;
   if (typeof raw.strictReact === "boolean") cfg.strictReact = raw.strictReact;
   if (typeof raw.strict === "boolean") cfg.strict = raw.strict;
   if (typeof raw.explanatoryComments === "boolean") cfg.explanatoryComments = raw.explanatoryComments;
@@ -377,6 +378,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "agents",
   "tools",
   "burnIn",
+  "local",
   "strictReact",
   "strict",
   "explanatoryComments",
@@ -600,6 +602,9 @@ export function readConfigSync(root) {
   const burnM = text.match(/["']?burnIn["']?\s*:\s*(true|false)\b/);
   if (burnM) cfg.burnIn = burnM[1] === "true";
 
+  const localM = text.match(/["']?local["']?\s*:\s*(true|false)\b/);
+  if (localM) cfg.local = localM[1] === "true";
+
   const strictM = text.match(/["']?strictReact["']?\s*:\s*(true|false)\b/);
   if (strictM) cfg.strictReact = strictM[1] === "true";
 
@@ -760,6 +765,7 @@ export function renderConfigSource({
   openwrt,
   tools,
   burnIn,
+  local,
   strictReact,
   explanatoryComments,
   multiProduct,
@@ -808,6 +814,7 @@ export function renderConfigSource({
   const toolsJson = JSON.stringify(tools);
   const resolvedUrl = verify?.url || devUrl || "http://127.0.0.1:5173";
   const commonExtras = [];
+  if (local) commonExtras.push(`  local: true,`);
   if (level === "essential" || level === "strict") commonExtras.push(`  lint: { level: ${JSON.stringify(level)} },`);
   if (Array.isArray(ignores) && ignores.length) commonExtras.push(`  ignores: ${JSON.stringify(ignores)},`);
   if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);

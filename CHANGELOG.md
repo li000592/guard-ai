@@ -26,6 +26,7 @@ While the major version is `0`, user-facing features bump the minor version and 
 - **Zero-build `checkJs` typechecking**: add `tsconfig.json` (`allowJs`, `checkJs`, `noEmit`), minimal ambient Node declarations in `scripts/types/node-globals.d.ts` (excluded from npm package), `npm run typecheck`, and a CI `Run typecheck` step.
 - **`gai verify-deps --offline` & `verifyDeps.offline` config**: skip npm registry requests immediately via `--offline` or `verifyDeps: { offline: true }` in `guard.config.mjs` (warning with `exitCode: 0`), and classify `ENOTFOUND`/`ECONNREFUSED`/`TimeoutError`/etc. as unreachable `WARN` with a hint to pass `--offline` while still failing `404`.
 - **`windows-latest` CI matrix**: run `ci.yml` on both `ubuntu-latest` and `windows-latest` across Node 20 & 22 with `shell: bash`, cross-platform `OXLINT_BIN` detection (`.cmd` vs binary), and `.cmd`/`.bat` shim support in `test/oxlint-parity.test.mjs`.
+- **Local-only no-commit mode (`--local` / `--no-local`, `local: true`)**: keep `guard-ai` completely out of git commits by excluding generated files and `.guardrails/` via Git's local exclude file (`git rev-parse --git-path info/exclude`, scoped per subproject in monorepos), leaving `package.json`, `.gitignore`, ESLint configs, `.github/workflows/ui-guardrails.yml`, and pre-existing tracked files (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, config) untouched, and teaching `gai doctor` to treat repo-integration items as optional in local mode.
 
 ### Changed
 - **Slim runtime `dependencies` via optional `peerDependencies`**: keep only `@clack/prompts` in `dependencies` and move `eslint`, `@typescript-eslint/parser`, and `typescript` to `devDependencies` + optional `peerDependencies` (`peerDependenciesMeta.optional: true`). `src/eslint-config.mjs` and `src/doctor.mjs` now fall back to resolving from the target host repo and print actionable install / `guard-ai/oxlint` hints when missing.
@@ -36,8 +37,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 - **`src/index.d.ts` JSDoc syntax errors**: escape `*/` inside glob examples (`src/**\/*.{ts,tsx}`, `core/**\/*.cpp`) so JSDoc comments do not close prematurely under TypeScript.
 - **Windows backslash relative paths**: anchor `isTestFile` and `isHookFile` with `(?:^|/)` and normalize `allow` patterns in `src/eslint-plugin.mjs`, and replace `split(path.sep)` with `.replace(/\\/g, "/")` in `src/diagnostics.mjs`, `src/telemetry.mjs`, and `src/integrity.mjs`.
 - **`gai integrity` skips `node_modules/`**: ignore `node_modules/` in `isDocOrConfigIgnored()` and untracked file scanning so fresh repos without a `.gitignore` do not fail on third-party dependencies.
-
 - **Quote YAML frontmatter `description` in generated `SKILL.md`**: use `JSON.stringify()` in `skillFile()` so descriptions containing `: ` (such as `shift-left`) remain valid YAML frontmatter.
+
 ## [0.8.2] - 2026-12-30
 
 ### Changed

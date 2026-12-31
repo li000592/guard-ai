@@ -152,6 +152,8 @@ export interface GuardBaseConfig {
   tools?: GuardTool[];
   /** Enable burn-in telemetry logging to `.guardrails/log.jsonl` (default: `true`). */
   burnIn?: boolean;
+  /** Keep guard-ai local only: skip CI/package.json/.gitignore/eslint config edits and exclude generated files via `.git/info/exclude` (default: `false`). */
+  local?: boolean;
   /** Extra ignore globs appended to default and `.gitignore` patterns. */
   ignores?: string[];
   /** Custom lint command run by `gai lint` / `gai check` instead of raw `vp lint`. */

@@ -34,6 +34,70 @@ const END = "<!-- ui-guardrails:end -->";
 const JS_START = "// ui-guardrails:start https://github.com/li000592/guard-ai";
 const JS_END = "// ui-guardrails:end https://github.com/li000592/guard-ai";
 
+export function findGitExcludePath(root) {
+  const res = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (res.status !== 0) return null;
+  const raw = (res.stdout ?? "").trim();
+  if (!raw) return null;
+  return path.resolve(root, raw);
+}
+
+export function getSubprojectPrefix(root) {
+  const gitRoot = findGitRoot(root);
+  if (!gitRoot || realPath(gitRoot) === realPath(root)) return "";
+  return path.relative(realPath(gitRoot), realPath(root)).split(path.sep).join("/");
+}
+
+export function localExcludeMarkers(subPrefix = "") {
+  const suffix = subPrefix ? ` (${subPrefix})` : "";
+  return {
+    start: `# guard-ai:local:start${suffix}`,
+    end: `# guard-ai:local:end${suffix}`,
+  };
+}
+
+function getTrackedFilesSet(root, rels) {
+  const clean = [...new Set(rels.filter(Boolean).map((r) => r.replace(/\\/g, "/").replace(/\/+$/, "")))];
+  if (!clean.length) return new Set();
+  const res = spawnSync("git", ["ls-files", "-z", "--", ...clean], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (res.status !== 0) return new Set();
+  return new Set((res.stdout ?? "").split("\0").filter(Boolean).map((p) => p.replace(/\\/g, "/")));
+}
+
+function upsertLocalExcludeBlock(current, entries, markers) {
+  const blockBody = [markers.start, ...entries, markers.end].join("\n");
+  const startIdx = current.indexOf(markers.start);
+  const endIdx = current.indexOf(markers.end);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    const before = current.slice(0, startIdx);
+    const after = current.slice(endIdx + markers.end.length);
+    return before + blockBody + after;
+  }
+  const trimmed = current.replace(/\s*$/, "");
+  return trimmed ? `${trimmed}\n\n${blockBody}\n` : `${blockBody}\n`;
+}
+
+function removeLocalExcludeBlock(current, markers) {
+  const startIdx = current.indexOf(markers.start);
+  const endIdx = current.indexOf(markers.end);
+  if (startIdx < 0 || endIdx <= startIdx) return current;
+  let before = current.slice(0, startIdx).replace(/[ \t]*\r?\n?$/, "");
+  let after = current.slice(endIdx + markers.end.length).replace(/^\r?\n/, "");
+  if (!before && !after) return "";
+  if (!before) return after.endsWith("\n") ? after : after + "\n";
+  if (!after) return before.endsWith("\n") ? before : before + "\n";
+  const sep = before.endsWith("\n") ? "\n" : "\n\n";
+  const out = before + sep + after;
+  return out.endsWith("\n") ? out : out + "\n";
+}
+
 function sha(text) {
   return crypto.createHash("sha256").update(text).digest("hex");
 }
@@ -379,8 +443,17 @@ function planWrite(plans, root, rel, contents, manifest, force, kind = "managed"
   plans.push({ rel, action: "overwrite", contents, kind });
 }
 
-function planBlock(plans, root, rel, block, manifest, force) {
+function planBlock(plans, root, rel, block, manifest, force, skipTracked = false) {
   const abs = path.join(root, rel);
+  if (skipTracked && !force && exists(abs)) {
+    plans.push({
+      rel,
+      action: "skip-existing",
+      kind: "block",
+      note: "tracked in git; left untouched in --local mode (pass --force to update)",
+    });
+    return;
+  }
   const wrapped = START + "\n" + block.trimEnd() + "\n" + END + "\n";
   if (!exists(abs)) {
     plans.push({ rel, action: "create", contents: wrapped, kind: "block" });
@@ -459,7 +532,7 @@ function insertFlatConfig(source, rel, importPath = "./eslint.config.guardrails.
   return { ok: true, already: false, source: next };
 }
 
-function planEslintIntegration(plans, root, info) {
+function planEslintIntegration(plans, root, info, local = false) {
   const uiPrefix = info.uiDir && info.uiDir !== "." ? info.uiDir : null;
   const flat = info.linter.flat;
   const guardrailsImportPath = uiPrefix
@@ -468,6 +541,15 @@ function planEslintIntegration(plans, root, info) {
         return r.startsWith(".") ? r : "./" + r;
       })()
     : "./eslint.config.guardrails.mjs";
+  if (local) {
+    const targetRel = flat ? (uiPrefix ? `${uiPrefix}/${flat}` : flat) : "eslint.config.guardrails.mjs";
+    plans.push({
+      rel: targetRel,
+      action: "note",
+      note: "left untouched in --local mode (gai lint uses eslint.config.guardrails.mjs directly)",
+    });
+    return;
+  }
   if (!flat) {
     if (info.linter.legacy) {
       const legacyRel = uiPrefix ? `${uiPrefix}/${info.linter.legacy}` : info.linter.legacy;
@@ -607,6 +689,12 @@ export function buildPlan(root, options = {}) {
       : cfg.burnIn !== undefined
         ? Boolean(cfg.burnIn)
         : (manifest.burnIn ?? true);
+  const local =
+    options.local !== undefined
+      ? Boolean(options.local)
+      : cfg.local !== undefined
+        ? Boolean(cfg.local)
+        : Boolean(manifest.local);
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const strict = Boolean(cfg.strict);
   const baseCaps = resolveCapabilities(info, cfg);
@@ -661,6 +749,9 @@ export function buildPlan(root, options = {}) {
 
   const devCmd = cfg.verify?.cmd ?? `${runPrefix(info.packageManager)} dev`;
   const configRel = loaded.file ?? "guard.config.mjs";
+  const trackedBlockSet = local
+    ? getTrackedFilesSet(root, [configRel, "AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md"])
+    : new Set();
   let configDirs = cfg.dirs;
   if (caps.cpp) {
     const defaultCppDirs = {
@@ -687,6 +778,7 @@ export function buildPlan(root, options = {}) {
     openwrt,
     tools,
     burnIn,
+    local,
     strictReact,
     explanatoryComments,
     multiProduct,
@@ -707,6 +799,14 @@ export function buildPlan(root, options = {}) {
   const configAbs = path.join(root, configRel);
   if (!exists(configAbs)) {
     plans.push({ rel: configRel, action: "create", contents: renderedConfig, kind: "config" });
+  } else if (local && !force && trackedBlockSet.has(configRel)) {
+    plans.push({
+      rel: configRel,
+      action: "skip-existing",
+      contents: readText(configAbs),
+      kind: "config",
+      note: "tracked in git; left untouched in --local mode (pass --force to update)",
+    });
   } else if (force && readText(configAbs) !== renderedConfig) {
     plans.push({ rel: configRel, action: "overwrite", contents: renderedConfig, kind: "config" });
   } else {
@@ -723,6 +823,9 @@ export function buildPlan(root, options = {}) {
     }
     if (options.burnIn !== undefined && Boolean(options.burnIn) !== Boolean(cfg.burnIn)) {
       cliBoolOverrides.burnIn = Boolean(options.burnIn);
+    }
+    if (options.local !== undefined && Boolean(options.local) !== Boolean(cfg.local)) {
+      cliBoolOverrides.local = Boolean(options.local);
     }
     const overrideKeys = Object.keys(cliBoolOverrides);
     const wantedLevel =
@@ -775,7 +878,7 @@ export function buildPlan(root, options = {}) {
     const agentsBlock = compactAgents
       ? renderCompactAgents(info, strictReact, multiProduct, caps, cfg)
       : renderAgents(info, strictReact, multiProduct, caps, cfg, tools);
-    planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force);
+    planBlock(plans, root, "AGENTS.md", agentsBlock, manifest, force, local && trackedBlockSet.has("AGENTS.md"));
     planWrite(plans, root, ".guardrails/BACKGROUND.md", template("background-template.md"), manifest, force);
     planWrite(plans, root, ".guardrails/principles.md", template("templates/principles.md"), manifest, force);
 
@@ -788,12 +891,20 @@ export function buildPlan(root, options = {}) {
       for (const skill of skills) planWrite(plans, root, ".cursor/skills/" + skill.id + "/SKILL.md", skillFile(skill), manifest, force);
     }
     if (tools.includes("claude")) {
-      planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force);
+      planBlock(plans, root, "CLAUDE.md", claudePointer(), manifest, force, local && trackedBlockSet.has("CLAUDE.md"));
       for (const skill of skills) planWrite(plans, root, ".claude/commands/" + skill.id + ".md", skillFile(skill), manifest, force);
     }
     if (tools.includes("copilot")) {
       const copilotSkillsDir = resolveCopilotSkillsDir(root, cfg, tools);
-      planBlock(plans, root, ".github/copilot-instructions.md", copilotPointer(tools, copilotSkillsDir), manifest, force);
+      planBlock(
+        plans,
+        root,
+        ".github/copilot-instructions.md",
+        copilotPointer(tools, copilotSkillsDir),
+        manifest,
+        force,
+        local && trackedBlockSet.has(".github/copilot-instructions.md"),
+      );
       if (copilotSkillsDir === ".agents/skills" && tools.includes("antigravity")) {
         plans.push({
           rel: ".github/skills",
@@ -897,7 +1008,7 @@ export function buildPlan(root, options = {}) {
     } else {
       planWrite(plans, root, eslintRel, eslintSource, manifest, force);
     }
-    planEslintIntegration(plans, root, info);
+    planEslintIntegration(plans, root, info, local);
     if (options.verify === false) {
       plans.push({
         rel: "scripts/verify.mjs",
@@ -934,7 +1045,14 @@ export function buildPlan(root, options = {}) {
         const content = readText(path.join(workflowsDir, name));
         return /(?:node_modules\/\.bin\/gai check|pnpm exec gai check|yarn gai check|bunx --no-install gai check)/.test(content);
       });
-    if (options.ci === false || cfg.ci === "none") {
+    if (local) {
+      plans.push({
+        rel: ".github/workflows/ui-guardrails.yml",
+        action: "skip-existing",
+        kind: "ci",
+        note: "skipped in --local mode (not committed)",
+      });
+    } else if (options.ci === false || cfg.ci === "none") {
       plans.push({
         rel: ".github/workflows/ui-guardrails.yml",
         action: "skip-existing",
@@ -966,29 +1084,113 @@ export function buildPlan(root, options = {}) {
     } else {
       planWrite(plans, root, ".github/workflows/ui-guardrails.yml", ciWorkflow(info.packageManager), manifest, force);
     }
-    planPackageScripts(plans, root, info.packageManager, cfg.verify?.doctorCmd, info.uiDir);
-  }
-
-  const gitignore = path.join(root, ".gitignore");
-  if (exists(gitignore)) {
-    const g = readText(gitignore);
-    const lines = g.split(/\r?\n/).map((l) => l.trim());
-    const additions = [
-      ".guardrails/evidence/",
-      ".guardrails/verify-state.json",
-      ".guardrails/verify-launch.log",
-      ".guardrails/last-check.log",
-      ".guardrails/log.jsonl",
-    ].filter((entry) => !lines.includes(entry) && !lines.includes(".guardrails/"));
-    if (additions.length) {
+    if (local) {
       plans.push({
-        rel: ".gitignore",
-        action: "merge",
-        contents: g + (g.endsWith("\n") ? "" : "\n") + additions.join("\n") + "\n",
-        kind: "gitignore",
+        rel: "package.json",
+        action: "skip-existing",
+        kind: "scripts",
+        note: "skipped in --local mode (run `gai check` / `npx guard-ai check` directly)",
       });
     } else {
-      plans.push({ rel: ".gitignore", action: "unchanged", kind: "gitignore" });
+      planPackageScripts(plans, root, info.packageManager, cfg.verify?.doctorCmd, info.uiDir);
+    }
+  }
+
+  const excludePath = findGitExcludePath(root);
+  const subPrefix = getSubprojectPrefix(root);
+  const excludeMarkers = localExcludeMarkers(subPrefix);
+  const gitRootForExclude = findGitRoot(root);
+  const excludeLabel = excludePath
+    ? (gitRootForExclude && !path.relative(gitRootForExclude, excludePath).startsWith("..")
+        ? path.relative(gitRootForExclude, excludePath).split(path.sep).join("/")
+        : excludePath)
+    : ".git/info/exclude";
+
+  if (local) {
+    if (exists(path.join(root, ".gitignore"))) {
+      plans.push({
+        rel: ".gitignore",
+        action: "skip-existing",
+        kind: "gitignore",
+        note: "left untouched in --local mode (using .git/info/exclude)",
+      });
+    }
+    if (!excludePath) {
+      plans.push({
+        rel: excludeLabel,
+        action: "note",
+        kind: "git-exclude",
+        note: "not a git repository; skipped local exclude entries",
+      });
+    } else {
+      const candidateRels = [];
+      for (const p of plans) {
+        if (!["create", "overwrite", "merge", "unchanged", "skip-modified"].includes(p.action)) continue;
+        if (!["managed", "block", "config"].includes(p.kind)) continue;
+        if (p.rel === ".guardrails" || p.rel.startsWith(".guardrails/")) continue;
+        candidateRels.push(p.rel);
+      }
+      const trackedAll = getTrackedFilesSet(root, [".guardrails", ...candidateRels]);
+      const hasTrackedGuardrails = [...trackedAll].some((f) => f === ".guardrails" || f.startsWith(".guardrails/"));
+      const rawEntries = [];
+      if (!hasTrackedGuardrails) rawEntries.push(".guardrails/");
+      for (const rel of candidateRels) {
+        if (!trackedAll.has(rel)) rawEntries.push(rel);
+      }
+      const patternEntries = [...new Set(rawEntries)]
+        .sort()
+        .map((rel) => (subPrefix ? `/${subPrefix}/${rel}` : `/${rel}`));
+      const currentExclude = exists(excludePath) ? readText(excludePath) : "";
+      const nextExclude = upsertLocalExcludeBlock(currentExclude, patternEntries, excludeMarkers);
+      if (nextExclude === currentExclude) {
+        plans.push({ rel: excludeLabel, absPath: excludePath, action: "unchanged", kind: "git-exclude" });
+      } else {
+        plans.push({
+          rel: excludeLabel,
+          absPath: excludePath,
+          action: exists(excludePath) ? "merge" : "create",
+          contents: nextExclude,
+          kind: "git-exclude",
+          note: `excluded ${patternEntries.length} local path(s) from git status`,
+        });
+      }
+    }
+  } else {
+    if (excludePath && exists(excludePath)) {
+      const currentExclude = readText(excludePath);
+      if (currentExclude.includes(excludeMarkers.start) && currentExclude.includes(excludeMarkers.end)) {
+        const nextExclude = removeLocalExcludeBlock(currentExclude, excludeMarkers);
+        plans.push({
+          rel: excludeLabel,
+          absPath: excludePath,
+          action: "merge",
+          contents: nextExclude,
+          kind: "git-exclude",
+          note: "removed local-only exclude block",
+        });
+      }
+    }
+    const gitignore = path.join(root, ".gitignore");
+    if (exists(gitignore)) {
+      const g = readText(gitignore);
+      const lines = g.split(/\r?\n/).map((l) => l.trim());
+      const additions = [
+        ".guardrails/evidence/",
+        ".guardrails/verify-state.json",
+        ".guardrails/verify-launch.log",
+        ".guardrails/last-check.log",
+        ".guardrails/log.jsonl",
+      ].filter((entry) => !lines.includes(entry) && !lines.includes(".guardrails/"));
+      if (additions.length) {
+        plans.push({
+          rel: ".gitignore",
+          action: "merge",
+          contents: g + (g.endsWith("\n") ? "" : "\n") + additions.join("\n") + "\n",
+          kind: "gitignore",
+        });
+      } else {
+        plans.push({ rel: ".gitignore", action: "unchanged", kind: "gitignore" });
+      }
     }
   }
 
@@ -1047,7 +1249,7 @@ export function buildPlan(root, options = {}) {
     }
   }
 
-  return { info, caps, kind, presets, openwrt, plans, strictReact, burnIn, tools, manifest, multiProduct };
+  return { info, caps, kind, presets, openwrt, plans, strictReact, burnIn, local, tools, manifest, multiProduct };
 }
 
 const OXLINT_OR_VITE_CONFIGS = [
@@ -1102,7 +1304,7 @@ function formatGeneratedFiles(root, writtenItems, pkg) {
   if (!formatter) return null;
   const targets = writtenItems.filter(
     (item) =>
-      !["scripts", "gitignore", "integration"].includes(item.kind) &&
+      !["scripts", "gitignore", "git-exclude", "integration"].includes(item.kind) &&
       FORMATTABLE_EXT_RE.test(item.rel),
   );
   if (!targets.length) return null;
@@ -1128,6 +1330,7 @@ function applyPlan(root, plan, strictReact, tools) {
     stack: plan.info.stack.kind,
     strictReact,
     burnIn: plan.burnIn,
+    ...(plan.local ? { local: true } : {}),
     tools,
     files: { ...(plan.manifest.files ?? {}) },
   };
@@ -1156,7 +1359,7 @@ function applyPlan(root, plan, strictReact, tools) {
       continue;
     }
     if (!["create", "overwrite", "merge"].includes(item.action)) continue;
-    const abs = path.join(root, item.rel);
+    const abs = item.absPath ?? path.join(root, item.rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, item.contents);
     writtenItems.push(item);
@@ -1165,7 +1368,7 @@ function applyPlan(root, plan, strictReact, tools) {
       const end = item.contents.indexOf(END);
       const block = start >= 0 && end > start ? item.contents.slice(start, end + END.length) : item.contents;
       manifest.files[item.rel] = { hash: sha(block), kind: "block" };
-    } else if (!["scripts", "integration", "gitignore", "config"].includes(item.kind)) {
+    } else if (!["scripts", "integration", "gitignore", "git-exclude", "config"].includes(item.kind)) {
       manifest.files[item.rel] = { hash: sha(item.contents), kind: item.kind ?? "managed" };
     }
   }
@@ -1229,6 +1432,7 @@ export function formatPlan(plan, dryRun) {
     ...(caps.js ? ["strict-react: " + plan.strictReact] : []),
     ...(caps.cpp ? ["multi-product: " + plan.multiProduct] : []),
     "burn-in: " + plan.burnIn + (plan.burnIn ? " (local-only logging to .guardrails/log.jsonl — no remote telemetry or upload; disable with --no-burn-in)" : " (disabled via --no-burn-in or config)"),
+    ...(plan.local ? ["local: true (excluded via .git/info/exclude; tracked files untouched)"] : []),
     "",
   ];
   for (const item of plan.plans) {
@@ -1236,15 +1440,19 @@ export function formatPlan(plan, dryRun) {
   }
   const deps = { ...(info.pkg?.dependencies ?? {}), ...(info.pkg?.devDependencies ?? {}) };
   if (caps.js && !deps["guard-ai"]) {
-    const installCmd =
-      info.packageManager === "pnpm"
-        ? "pnpm add -D guard-ai"
-        : info.packageManager === "yarn"
-          ? "yarn add -D guard-ai"
-          : info.packageManager === "bun"
-            ? "bun add -d guard-ai"
-            : "npm i -D guard-ai";
-    lines.push("", `next: install guard-ai locally so CI and scripts work: ${installCmd}`);
+    if (plan.local) {
+      lines.push("", "next: run guard-ai without touching package.json: gai check (or npx guard-ai check)");
+    } else {
+      const installCmd =
+        info.packageManager === "pnpm"
+          ? "pnpm add -D guard-ai"
+          : info.packageManager === "yarn"
+            ? "yarn add -D guard-ai"
+            : info.packageManager === "bun"
+              ? "bun add -d guard-ai"
+              : "npm i -D guard-ai";
+      lines.push("", `next: install guard-ai locally so CI and scripts work: ${installCmd}`);
+    }
   }
   return lines.join("\n");
 }

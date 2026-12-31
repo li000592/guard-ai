@@ -56,6 +56,7 @@ Options (init / upgrade):
   --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
   --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
   --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
+  --local / --no-local          Keep setup local via .git/info/exclude (skip CI, package.json, .gitignore, eslint config & tracked files)
   --force                       Overwrite user-edited managed files
 
 Options (check / lint / integrity):
@@ -158,6 +159,7 @@ async function main() {
     let multiProduct = opts.multiProduct;
     let compactAgents = opts.compactAgents;
     let burnIn = opts.burnIn;
+    let local = opts.local;
     let force = opts.force;
     if (mode === "wizard") {
       const { runInitWizard } = await import("../src/wizard.mjs");
@@ -169,6 +171,7 @@ async function main() {
         multiProduct,
         compactAgents,
         burnIn,
+        local,
         ci: opts.ci,
         agent: opts.agent,
         verify: opts.verify,
@@ -187,6 +190,7 @@ async function main() {
       multiProduct = wiz.multiProduct;
       compactAgents = wiz.compactAgents;
       burnIn = wiz.burnIn;
+      local = wiz.local;
       force = wiz.force;
     }
     const { config: userConfig } = await loadUserConfig(root);
@@ -196,6 +200,7 @@ async function main() {
       multiProduct,
       compactAgents,
       burnIn,
+      local,
       ci: opts.ci,
       agent: opts.agent,
       verify: opts.verify,

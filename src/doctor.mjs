@@ -31,6 +31,7 @@ import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
 import { runOpenWrtLint } from "./openwrt-lint.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
+import { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./init.mjs";
 
 const CLI_VERSION =
   JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"))
@@ -704,6 +705,19 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     add("WARN", "config key", w);
   }
 
+  const isLocal = Boolean(cfg.local !== undefined ? cfg.local : manifest?.local);
+  if (isLocal) {
+    const excludePath = findGitExcludePath(root);
+    const markers = localExcludeMarkers(getSubprojectPrefix(root));
+    if (!excludePath) {
+      add("WARN", "local mode", "not a git repository; cannot manage .git/info/exclude");
+    } else if (exists(excludePath) && fs.readFileSync(excludePath, "utf8").includes(markers.start)) {
+      add("PASS", "local mode", "excluded via .git/info/exclude (tracked files untouched)");
+    } else {
+      add("WARN", "local mode", "missing guard-ai block in .git/info/exclude — run gai init --yes --local");
+    }
+  }
+
   if (manifest) {
     if (!manifest.cliVersion) {
       add(
@@ -734,8 +748,13 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     } else {
       add("PASS", "AGENTS.md", `hard rules present (${agentsLines} lines)`);
     }
-  } else if (exists(agentsPath)) add("FAIL", "AGENTS.md", "missing ui-guardrails block");
-  else add("FAIL", "AGENTS.md", "missing");
+  } else if (exists(agentsPath)) {
+    if (isLocal) {
+      add("WARN", "AGENTS.md", "existing file kept untouched in local mode (no ui-guardrails block)");
+    } else {
+      add("FAIL", "AGENTS.md", "missing ui-guardrails block");
+    }
+  } else add("FAIL", "AGENTS.md", "missing");
 
   if (exists(path.join(root, ".guardrails/BACKGROUND.md"))) add("PASS", "BACKGROUND.md", ".guardrails/BACKGROUND.md");
   else add("FAIL", "BACKGROUND.md", "missing");
@@ -887,6 +906,8 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
       (info.uiDir && info.uiDir !== "." && exists(path.join(root, info.uiDir, "node_modules", ".bin", binName)));
     if (hasLocalGai) {
       add("PASS", "guard-ai dependency", pkgDeps["guard-ai"] ? `guard-ai ${pkgDeps["guard-ai"]}` : "node_modules/.bin/gai present");
+    } else if (isLocal) {
+      add("PASS", "guard-ai dependency", "optional in local mode (run via gai / npx guard-ai)");
     } else {
       const installCmd = info.packageManager === "pnpm" ? "pnpm add -D guard-ai" : info.packageManager === "yarn" ? "yarn add -D guard-ai" : info.packageManager === "bun" ? "bun add -d guard-ai" : "npm i -D guard-ai";
       add("FAIL", "guard-ai dependency", `not installed locally — run: ${installCmd}`);
@@ -901,8 +922,9 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     ]);
     const legacyCheck = `${rp} guardrails:lint && ${rp} verify:doctor`;
     for (const name of ["verify:doctor", "guardrails:lint", "guardrails:check"]) {
-      if (!scripts[name]) add("FAIL", "script " + name, "missing");
-      else if (name === "guardrails:lint" && legacyLint.has(scripts[name])) {
+      if (!scripts[name]) {
+        add(isLocal ? "PASS" : "FAIL", "script " + name, isLocal ? "optional in local mode" : "missing");
+      } else if (name === "guardrails:lint" && legacyLint.has(scripts[name])) {
         add("FAIL", "script " + name, `${scripts[name]} is stale — re-run gai init to upgrade to gai lint`);
       } else if (name === "guardrails:check" && scripts[name] === legacyCheck) {
         add("FAIL", "script " + name, `${scripts[name]} is stale — re-run gai init to upgrade to gai check`);
@@ -969,7 +991,8 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
         workflowText.includes("pnpm exec gai check") ||
         workflowText.includes("yarn gai check") ||
         workflowText.includes("bunx --no-install gai check");
-      if (!pinned) add("FAIL", "CI guardrails check", "no workflow runs a pinned local gai check");
+      if (!pinned && isLocal) add("PASS", "CI guardrails check", "optional in local mode");
+      else if (!pinned) add("FAIL", "CI guardrails check", "no workflow runs a pinned local gai check");
       else add("PASS", "CI guardrails check", "pinned local gai check");
     } else {
       const hasCppCi = /\bgai\s+(?:check|lint)\b/.test(workflowText);
