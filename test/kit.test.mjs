@@ -1091,41 +1091,57 @@ test("integrity fails when a diff adds a DISABLED_ GTest name", () => {
 
 test("generated CI uses repo-local gai and fails without it even if another gai is on PATH", async () => {
   const dir = makeTemp("ui-g-ci-bin-");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-bin" }, null, 2));
-  runInit(dir, { dryRun: false, stack: "web" });
-  const wf = fs.readFileSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml"), "utf8");
-  assert.ok(wf.includes("./node_modules/.bin/gai check"), wf);
-
   const fakeDir = makeTemp("ui-g-fake-gai-");
-  const fakeGai = path.join(fakeDir, "gai");
-  fs.writeFileSync(fakeGai, "#!/bin/sh\necho fake-global-gai\nexit 0\n");
-  fs.chmodSync(fakeGai, 0o755);
-  const env = { ...process.env, PATH: fakeDir + path.delimiter + (process.env.PATH ?? "") };
+  const packDir = makeTemp("ui-g-pack-");
+  try {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ci-bin" }, null, 2));
+    runInit(dir, { dryRun: false, stack: "web" });
+    const wf = fs.readFileSync(path.join(dir, ".github", "workflows", "ui-guardrails.yml"), "utf8");
+    assert.ok(wf.includes("./node_modules/.bin/gai check"), wf);
 
-  const missing = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
-    cwd: dir,
-    encoding: "utf8",
-    env,
-  });
-  assert.notEqual(missing.status, 0, missing.stdout + missing.stderr);
-  assert.ok(!(missing.stdout + missing.stderr).includes("fake-global-gai"), missing.stdout + missing.stderr);
+    const fakeGai = path.join(fakeDir, "gai");
+    fs.writeFileSync(fakeGai, "#!/bin/sh\necho fake-global-gai\nexit 0\n");
+    fs.chmodSync(fakeGai, 0o755);
+    const env = { ...process.env, PATH: fakeDir + path.delimiter + (process.env.PATH ?? "") };
 
-  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", pkgRoot], {
-    cwd: dir,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-  });
-  assert.equal(install.status, 0, install.stdout + install.stderr);
-  const present = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
-    cwd: dir,
-    encoding: "utf8",
-    env,
-  });
-  const out = present.stdout + present.stderr;
-  assert.equal(present.status, 0, out);
-  assert.ok(out.includes("gai v"), out);
-  assert.ok(!out.includes("fake-global-gai"), out);
+    const missing = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    assert.notEqual(missing.status, 0, missing.stdout + missing.stderr);
+    assert.ok(!(missing.stdout + missing.stderr).includes("fake-global-gai"), missing.stdout + missing.stderr);
+
+    const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const npmShell = process.platform === "win32";
+    const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", packDir], {
+      cwd: pkgRoot,
+      encoding: "utf8",
+      shell: npmShell,
+    });
+    assert.equal(pack.status, 0, pack.stdout + pack.stderr);
+    const tgzName = pack.stdout.trim().split(/\r?\n/).pop();
+    const tgzPath = path.join(packDir, tgzName);
+    const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", "--prefer-offline", tgzPath], {
+      cwd: dir,
+      encoding: "utf8",
+      shell: npmShell,
+    });
+    assert.equal(install.status, 0, install.stdout + install.stderr);
+    const present = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...env, NODE_PATH: path.join(pkgRoot, "node_modules") },
+    });
+    const out = present.stdout + present.stderr;
+    assert.equal(present.status, 0, out);
+    assert.ok(out.includes("gai v"), out);
+    assert.ok(!out.includes("fake-global-gai"), out);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(fakeDir, { recursive: true, force: true });
+    fs.rmSync(packDir, { recursive: true, force: true });
+  }
 });
 
 test("lint uses the installed package plugin and ignores Tauri build output", async () => {
