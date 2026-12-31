@@ -19,6 +19,7 @@ import {
   setBurnIn,
 } from "../src/telemetry.mjs";
 import { withCommittedTree } from "../src/committed-tree.mjs";
+import { getPrePushHookStatus, installPrePushHook, uninstallPrePushHook } from "../src/hooks.mjs";
 import { createStyler, formatBanner, formatBurnInOutput, formatStatusOutput } from "../src/ui.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +35,7 @@ Usage:
   gai                                    Open setup wizard in a TTY, print help otherwise
   gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
   gai upgrade [dir] [--yes|--dry-run]    Refresh managed guard-ai templates safely (preserves edited files)
+  gai hook [dir] [install|uninstall|status]  Manage pre-push hook (native .vite-hooks/ or .git/hooks/)
   gai check [dir] [--base <ref>] [--json]  All-in-one check (lint + integrity + doc refs + verify --doctor)
   gai lint [dir] [--json]                Run guardrail lint (vp lint / eslint / ratchet baseline)
   gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
@@ -42,7 +44,7 @@ Usage:
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
   gai burn-in [dir] [on|off|status|reset]  Toggle, inspect, or reset burn-in telemetry
   gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
-  gai report [dir] [--since <date|Nd>]   Summarize burn-in telemetry from .guardrails/log.jsonl
+  gai report [dir] [--since <date|Nd>]   Summarize burn-in telemetry & rule signal-vs-noise
 
 Options (init / upgrade):
   -y, --yes                     Skip wizard (required in non-interactive shells to write files)
@@ -55,6 +57,7 @@ Options (init / upgrade):
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
   --burn-in / --no-burn-in      Enable or disable local-only burn-in logging (.guardrails/log.jsonl; no upload)
+  --hook                        Install pre-push hook (gai check --committed) after init
   --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
   --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
   --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
@@ -223,6 +226,14 @@ async function main() {
     console.log(BANNER);
     console.log(formatStatusOutput(text, styler));
     if (!opts.dryRun) {
+      if (opts.hook) {
+        const { isTypecheckEnabled } = await import("../src/doctor.mjs");
+        const hookRes = installPrePushHook(root, {
+          force: opts.force,
+          typecheck: isTypecheckEnabled(userConfig, opts.typecheck),
+        });
+        console.log(formatStatusOutput(hookRes.text, styler));
+      }
       appendAutoLog(
         root,
         { cmd: opts.cmd, exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
@@ -248,7 +259,16 @@ async function main() {
     });
     const rec = appendAutoLog(
       root,
-      { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
+      {
+        cmd: "lint",
+        exitCode: res.exitCode,
+        durationMs: Date.now() - startMs,
+        rules: res.rules ?? [],
+        ...(res.scope ? { scope: res.scope } : {}),
+        ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
+        ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
+        ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
+      },
       burnOn,
     );
     if (opts.json) {
@@ -417,7 +437,16 @@ async function main() {
     }
     const rec = appendAutoLog(
       root,
-      { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
+      {
+        cmd: "check",
+        exitCode: res.exitCode,
+        durationMs: Date.now() - startMs,
+        rules: res.rules ?? [],
+        ...(res.scope ? { scope: res.scope } : {}),
+        ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
+        ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
+        ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
+      },
       burnOn,
     );
     if (opts.json) {
@@ -431,6 +460,42 @@ async function main() {
       if (hint) console.log(formatBurnInOutput(hint, styler));
     }
     process.exit(res.exitCode);
+  } else if (opts.cmd === "hook") {
+    if (opts.mode === "install") {
+      const { config: userConfig } = await loadUserConfig(root);
+      const { isTypecheckEnabled } = await import("../src/doctor.mjs");
+      const res = installPrePushHook(root, {
+        force: opts.force,
+        typecheck: isTypecheckEnabled(userConfig, opts.typecheck),
+        skip: opts.skip.length ? opts.skip : ["evidence"],
+        base: opts.base ?? userConfig?.integrity?.base ?? "",
+      });
+      console.log(formatStatusOutput(res.text, styler));
+      process.exit(res.ok ? 0 : 1);
+    } else if (opts.mode === "uninstall") {
+      const res = uninstallPrePushHook(root);
+      console.log(formatStatusOutput(res.text, styler));
+      process.exit(res.ok ? 0 : 1);
+    } else {
+      const st = getPrePushHookStatus(root);
+      if (!st.ok) {
+        console.log(`FAIL  hook pre-push — ${st.status}`);
+        process.exit(1);
+      }
+      const kindLabel = st.isVitePlus ? " (vite+)" : "";
+      if (st.installed) {
+        console.log(formatStatusOutput(`PASS  hook pre-push${kindLabel} — installed (${st.hookPath})`, styler));
+      } else if (st.status === "custom-hooks-path") {
+        console.log(
+          formatStatusOutput(
+            `WARN  hook pre-push — not installed (core.hooksPath=${st.customHooksPath})`,
+            styler,
+          ),
+        );
+      } else {
+        console.log(formatStatusOutput(`WARN  hook pre-push${kindLabel} — not installed (run: gai hook install)`, styler));
+      }
+    }
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "reset") {
       const { removed, count } = resetLogs(root);

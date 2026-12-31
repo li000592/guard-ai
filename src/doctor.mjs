@@ -1267,12 +1267,25 @@ export async function runLint(root, options = {}) {
     }
   }
 
+  const scanMeta = {
+    scope: useChanged ? "changed" : "all",
+    ...(useChanged && Array.isArray(changedFiles) ? { scannedFiles: changedFiles.slice(0, 200) } : {}),
+  };
+  const baselineByRule = baseline
+    ? Object.fromEntries(
+        Object.values(baseline.files ?? {}).flatMap((rMap) => Object.entries(rMap ?? {})).reduce((acc, [r, c]) => {
+          acc.set(r, (acc.get(r) ?? 0) + (Number.isFinite(c) ? Number(c) : 0));
+          return acc;
+        }, new Map()),
+      )
+    : undefined;
+
   if (!caps.js) {
     if (!caps.cpp && !hasCustomRules) {
       parts.push("FAIL  no JS/TS or C++ lint surface detected");
-      return { text: parts.join("\n"), exitCode: 1, rules };
+      return { text: parts.join("\n"), exitCode: 1, rules, ...scanMeta };
     }
-    return { text: parts.join("\n"), exitCode: code, rules };
+    return { text: parts.join("\n"), exitCode: code, rules, ...scanMeta };
   }
 
   let baselined;
@@ -1320,14 +1333,16 @@ export async function runLint(root, options = {}) {
       text: parts.join("\n"),
       exitCode: code,
       rules,
+      ...scanMeta,
       ...(typeof baselined === "number" ? { baselined } : {}),
+      ...(baselineByRule ? { baselineByRule } : {}),
     };
   }
 
   if (useChanged && changedJsFiles.length === 0) {
     const skipLabel = findOxlintRunner(root)?.label ?? "eslint";
     parts.push(`SKIP  guardrails ${skipLabel} (changed) — 0 changed JS/TS files (try --base <ref> to check committed changes)`);
-    return { text: parts.join("\n"), exitCode: code, rules };
+    return { text: parts.join("\n"), exitCode: code, rules, ...scanMeta };
   }
 
   if (!exists(lintConfig)) {
@@ -1409,7 +1424,9 @@ export async function runLint(root, options = {}) {
     text: parts.join("\n"),
     exitCode: code,
     rules,
+    ...scanMeta,
     ...(typeof baselined === "number" ? { baselined } : {}),
+    ...(baselineByRule ? { baselineByRule } : {}),
   };
 }
 
@@ -1764,6 +1781,9 @@ export async function runCheck(root, options = {}) {
     text: parts.join("\n"),
     exitCode: code,
     rules,
+    scope: useChanged ? "changed" : "all",
+    ...(useChanged && Array.isArray(changedForCheck) ? { scannedFiles: changedForCheck.slice(0, 200) } : {}),
     ...(typeof lintRes.baselined === "number" ? { baselined: lintRes.baselined } : {}),
+    ...(lintRes.baselineByRule ? { baselineByRule: lintRes.baselineByRule } : {}),
   };
 }

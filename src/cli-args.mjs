@@ -81,6 +81,7 @@ export function parseArgs(argv) {
     changed: false,
     typecheck: undefined,
     committed: false,
+    hook: false,
     since: null,
   };
   const positionals = [];
@@ -93,6 +94,7 @@ export function parseArgs(argv) {
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--local") opts.local = true;
     else if (a === "--no-local") opts.local = false;
+    else if (a === "--hook") opts.hook = true;
     else if (a === "--strict-react") opts.strictReact = true;
     else if (a === "--multi-product") opts.multiProduct = true;
     else if (a === "--no-multi-product") opts.multiProduct = false;
@@ -170,6 +172,21 @@ export function parseArgs(argv) {
       opts.mode = "status";
     } else {
       throw new CliUsageError("Usage: gai burn-in [dir] [on|off|status|reset]");
+    }
+  } else if (cmd === "hook") {
+    const modes = new Set(["install", "uninstall", "status"]);
+    if (positionals.length === 1 && modes.has(positionals[0])) {
+      opts.mode = positionals[0];
+    } else if (positionals.length === 1) {
+      opts.dir = positionals[0];
+      opts.mode = "status";
+    } else if (positionals.length === 2 && modes.has(positionals[1])) {
+      opts.dir = positionals[0];
+      opts.mode = positionals[1];
+    } else if (positionals.length === 0) {
+      opts.mode = "status";
+    } else {
+      throw new CliUsageError("Usage: gai hook [dir] [install|uninstall|status]");
     }
   } else if (cmd === "verify-deps") {
     if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {

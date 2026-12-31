@@ -284,6 +284,107 @@ export function formatBurnInHint(root, enabled = undefined, rules = [], options 
   return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target ${targetRule}${catchHint}`;
 }
 
+const INVARIANT_RULE_RE =
+  /^(?:no-eval|ui-guardrails\/(?:no-implied-eval|no-suppression-comments|electron-boundary|no-exposed-ipc-renderer|no-danger|no-sync-ipc-and-exec|ui-layer-boundary)|drogon\/(?:no-system|no-sync-db-and-orm)|integrity\/|tsc\/|skip-test$|only-test$|coverage-lowered$|bare-suppression$)/;
+
+export function isInvariantRule(ruleId) {
+  return INVARIANT_RULE_RE.test(String(ruleId ?? ""));
+}
+
+/**
+ * Derive automatic fail->fix (`autoCatches`) and baseline-absorbed (`baselineSilenced`) counts
+ * from sequential auto telemetry records without manual `gai log` entries.
+ *
+ * @param {any[]} entries
+ * @param {{ fileExists?: (rel: string) => boolean }} [options]
+ */
+export function analyzeRuleOutcomes(entries, { fileExists = (_rel) => true } = {}) {
+  const autoCatches = new Map();
+  const baselineSilenced = new Map();
+  const pending = new Map();
+  let prevBaselineByRule = null;
+
+  for (const e of entries) {
+    const isManual = e.source === "manual" || (!e.cmd && Boolean(e.event));
+    if (isManual) continue;
+    if (e.cmd !== "lint" && e.cmd !== "check") continue;
+
+    const curBaselineByRule =
+      e.baselineByRule && typeof e.baselineByRule === "object" ? e.baselineByRule : null;
+    if (curBaselineByRule && prevBaselineByRule) {
+      for (const [ruleId, rawCount] of Object.entries(curBaselineByRule)) {
+        const cur = Number.isFinite(rawCount) ? Number(rawCount) : 0;
+        const prev = Number.isFinite(prevBaselineByRule[ruleId]) ? Number(prevBaselineByRule[ruleId]) : 0;
+        if (cur > prev) {
+          baselineSilenced.set(ruleId, (baselineSilenced.get(ruleId) ?? 0) + (cur - prev));
+        }
+      }
+    }
+
+    const curHits = new Map();
+    if (Array.isArray(e.rules)) {
+      for (const r of e.rules) {
+        if (!r || !r.ruleId) continue;
+        const file = String(r.file ?? "");
+        const key = `${r.ruleId}\0${file}`;
+        const count = Number.isFinite(r.count) && r.count > 0 ? Math.floor(r.count) : 1;
+        curHits.set(key, (curHits.get(key) ?? 0) + count);
+      }
+    }
+
+    const isFullScope = e.scope === "all";
+    const scannedSet = Array.isArray(e.scannedFiles) ? new Set(e.scannedFiles) : null;
+    const runBaselined = typeof e.baselined === "number" ? e.baselined : 0;
+
+    for (const [key, prev] of [...pending.entries()]) {
+      if (curHits.has(key)) {
+        prev.count = curHits.get(key);
+        continue;
+      }
+      const covered = isFullScope || (scannedSet !== null && prev.file !== "" && scannedSet.has(prev.file));
+      if (!covered) continue;
+
+      if (prev.file && !fileExists(prev.file)) {
+        pending.delete(key);
+        continue;
+      }
+
+      const curRuleBase = curBaselineByRule ? (Number(curBaselineByRule[prev.ruleId]) || 0) : 0;
+      const silencedByRule = curBaselineByRule !== null && curRuleBase > prev.baselineCount;
+      const silencedByTotal =
+        curBaselineByRule === null && typeof e.baselined === "number" && runBaselined > prev.runBaselined;
+      if (silencedByRule || silencedByTotal) {
+        if (curBaselineByRule === null) {
+          baselineSilenced.set(prev.ruleId, (baselineSilenced.get(prev.ruleId) ?? 0) + 1);
+        }
+        pending.delete(key);
+        continue;
+      }
+
+      autoCatches.set(prev.ruleId, (autoCatches.get(prev.ruleId) ?? 0) + 1);
+      pending.delete(key);
+    }
+
+    for (const [key, count] of curHits.entries()) {
+      if (pending.has(key)) continue;
+      const sep = key.indexOf("\0");
+      const ruleId = sep >= 0 ? key.slice(0, sep) : key;
+      const file = sep >= 0 ? key.slice(sep + 1) : "";
+      pending.set(key, {
+        ruleId,
+        file,
+        count,
+        baselineCount: curBaselineByRule ? (Number(curBaselineByRule[ruleId]) || 0) : 0,
+        runBaselined,
+      });
+    }
+
+    if (curBaselineByRule) prevBaselineByRule = curBaselineByRule;
+  }
+
+  return { autoCatches, baselineSilenced };
+}
+
 export function formatReport(root, options = {}) {
   const enabled = isBurnInEnabled(root);
   const sinceSpec = parseSince(options?.since);
@@ -365,7 +466,18 @@ export function formatReport(root, options = {}) {
     }
   }
 
-  for (const target of new Set([...fpByTarget.keys(), ...ovrByTarget.keys()])) {
+  const fileExists =
+    typeof options?.fileExists === "function"
+      ? options.fileExists
+      : (rel) => fs.existsSync(path.join(root, rel));
+  const { autoCatches, baselineSilenced } = analyzeRuleOutcomes(entries, { fileExists });
+
+  for (const target of new Set([
+    ...fpByTarget.keys(),
+    ...ovrByTarget.keys(),
+    ...autoCatches.keys(),
+    ...baselineSilenced.keys(),
+  ])) {
     if (!ruleStats.has(target)) {
       ruleStats.set(target, { ruleId: target, hits: 0, runs: 0, cleanStreak: 0, severity: "warn", lastTs: "" });
     }
@@ -387,7 +499,11 @@ export function formatReport(root, options = {}) {
   ];
 
   const sortedRules = [...ruleStats.values()].sort(
-    (a, b) => b.hits - a.hits || (fpByTarget.get(b.ruleId) ?? 0) - (fpByTarget.get(a.ruleId) ?? 0) || a.ruleId.localeCompare(b.ruleId),
+    (a, b) =>
+      b.hits - a.hits ||
+      (autoCatches.get(b.ruleId) ?? 0) - (autoCatches.get(a.ruleId) ?? 0) ||
+      (fpByTarget.get(b.ruleId) ?? 0) - (fpByTarget.get(a.ruleId) ?? 0) ||
+      a.ruleId.localeCompare(b.ruleId),
   );
 
   lines.push("", "Rule telemetry (auto):");
@@ -395,13 +511,15 @@ export function formatReport(root, options = {}) {
     lines.push("  (no rule hits recorded yet — runs with rules[] will appear here automatically)");
   } else {
     const colW = Math.max(24, ...sortedRules.map((r) => r.ruleId.length));
-    lines.push(`  ${"rule".padEnd(colW)}  hits  runs  clean  fp  ovr  last`);
+    lines.push(`  ${"rule".padEnd(colW)}  hits  auto  sil  runs  clean  fp  ovr  last`);
     for (const r of sortedRules) {
+      const auto = autoCatches.get(r.ruleId) ?? 0;
+      const sil = baselineSilenced.get(r.ruleId) ?? 0;
       const fp = fpByTarget.get(r.ruleId) ?? 0;
       const ovr = ovrByTarget.get(r.ruleId) ?? 0;
       const last = r.lastTs ? r.lastTs.slice(0, 10) : "-";
       lines.push(
-        `  ${r.ruleId.padEnd(colW)}  ${String(r.hits).padStart(4)}  ${String(r.runs).padStart(4)}  ${String(r.cleanStreak).padStart(5)}  ${String(fp).padStart(2)}  ${String(ovr).padStart(3)}  ${last}`,
+        `  ${r.ruleId.padEnd(colW)}  ${String(r.hits).padStart(4)}  ${String(auto).padStart(4)}  ${String(sil).padStart(3)}  ${String(r.runs).padStart(4)}  ${String(r.cleanStreak).padStart(5)}  ${String(fp).padStart(2)}  ${String(ovr).padStart(3)}  ${last}`,
       );
     }
   }
@@ -419,8 +537,44 @@ export function formatReport(root, options = {}) {
   const overrides = manualByEvent.get("override") ?? 0;
   const catches = manualByEvent.get("catch") ?? 0;
   const gradReady = sortedRules.filter((r) => r.hits > 0 && r.cleanStreak >= 5);
+  const highValue = sortedRules.filter(
+    (r) => (autoCatches.get(r.ruleId) ?? 0) > 0 || (catchByTarget.get(r.ruleId)?.count ?? 0) > 0,
+  );
+  const noiseCandidates = sortedRules.filter((r) => {
+    const auto = autoCatches.get(r.ruleId) ?? 0;
+    const manual = catchByTarget.get(r.ruleId)?.count ?? 0;
+    const sil = baselineSilenced.get(r.ruleId) ?? 0;
+    const fp = fpByTarget.get(r.ruleId) ?? 0;
+    if (auto > 0 || manual > 0) return false;
+    if (isInvariantRule(r.ruleId)) return false;
+    return fp > 0 || sil > 0 || (r.hits >= 5 && r.runs >= 3);
+  });
+  const noisyInvariants = sortedRules.filter((r) => {
+    if (!isInvariantRule(r.ruleId)) return false;
+    const auto = autoCatches.get(r.ruleId) ?? 0;
+    const fp = fpByTarget.get(r.ruleId) ?? 0;
+    const sil = baselineSilenced.get(r.ruleId) ?? 0;
+    return auto === 0 && (fp > 0 || sil > 0);
+  });
 
   lines.push("", "Improvement hints:");
+  if (highValue.length > 0) {
+    lines.push(
+      `  - High-value (keep error): ${highValue.map((r) => `${r.ruleId} (auto=${autoCatches.get(r.ruleId) ?? 0})`).join(", ")}`,
+    );
+  }
+  if (noiseCandidates.length > 0) {
+    lines.push(
+      `  - Suspected noise (0 catches — consider downgrading to warn or disabling): ${noiseCandidates
+        .map((r) => `${r.ruleId} (hits=${r.hits}, sil=${baselineSilenced.get(r.ruleId) ?? 0}, fp=${fpByTarget.get(r.ruleId) ?? 0})`)
+        .join(", ")}`,
+    );
+  }
+  if (noisyInvariants.length > 0) {
+    lines.push(
+      `  - Protected safety/boundary rule(s) with FP/baseline noise (tighten pattern, do not disable): ${noisyInvariants.map((r) => r.ruleId).join(", ")}`,
+    );
+  }
   if (gradReady.length > 0) {
     lines.push(
       `  - ${gradReady.length} rule(s) clean for >=5 consecutive runs: ${gradReady.map((r) => r.ruleId).join(", ")}`,
@@ -452,8 +606,16 @@ export function formatReport(root, options = {}) {
       }
     }
   }
-  if (gradReady.length === 0 && falsePositives === 0 && overrides === 0 && catches === 0) {
-    lines.push("  - Keep running `gai lint` / `gai check`; log escaped bugs with `gai log --event catch`.");
+  if (
+    highValue.length === 0 &&
+    noiseCandidates.length === 0 &&
+    noisyInvariants.length === 0 &&
+    gradReady.length === 0 &&
+    falsePositives === 0 &&
+    overrides === 0 &&
+    catches === 0
+  ) {
+    lines.push("  - Keep running `gai lint` / `gai check` (or install `gai hook install` for automatic pre-push tracking).");
   }
 
   return lines.join("\n");

@@ -8,6 +8,11 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Non-destructive `pre-push` hook manager (`gai hook install|uninstall|status` & `gai init --hook`)**: installs a managed `# guard-ai:start` / `# guard-ai:end` block running `gai check --committed` against the pushed remote base ref (skipping delete-only pushes, preserving existing user hooks, natively targeting `.vite-hooks/pre-push` on Vite+ repos where `core.hooksPath` ends in `.vite-hooks/_`, and warning instead of overwriting external `core.hooksPath` managers such as Husky).
+- **Automatic `auto-catch` & `baseline-silenced` telemetry**: derive fail→fix (`auto`) and baseline-absorbed (`sil`) counts directly from `.guardrails/log.jsonl` without manual `gai log`, guarding against false positives from `--changed` skipped files, deleted files, and baseline increases.
+- **Signal-vs-noise pruning recommendations in `gai report`**: highlight high-value rules (`auto > 0` or manual `catch`), flag high-hit / zero-catch / baselined / FP rules as downgrade/disable candidates, and protect security/boundary invariant rules from removal hints.
+
 ## [0.11.1] - 2026-12-31
 
 ### Fixed
