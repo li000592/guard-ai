@@ -500,6 +500,9 @@ export function collectUnknownKeyWarnings(raw) {
   if (raw.ci !== undefined && (typeof raw.ci !== "string" || !VALID_CI_MODES.has(raw.ci.toLowerCase()))) {
     warnings.push(`invalid ci '${String(raw.ci)}' (expected: github, none)`);
   }
+  if (raw.scope !== undefined && raw.scope !== "all" && raw.scope !== "changed") {
+    warnings.push(`invalid scope '${String(raw.scope)}' (expected: all, changed)`);
+  }
   if (raw.lint && typeof raw.lint === "object" && !Array.isArray(raw.lint)) {
     if (raw.lint.level !== undefined && (typeof raw.lint.level !== "string" || !VALID_LEVELS.has(raw.lint.level.toLowerCase()))) {
       warnings.push(`invalid lint.level '${String(raw.lint.level)}' (expected: essential, recommended, strict)`);

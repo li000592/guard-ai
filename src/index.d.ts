@@ -154,6 +154,8 @@ export interface GuardBaseConfig {
   burnIn?: boolean;
   /** Keep guard-ai local only: skip CI/package.json/.gitignore/eslint config edits and exclude generated files via `.git/info/exclude` (default: `false`). */
   local?: boolean;
+  /** Default scan scope for `gai lint` and `gai check`: `"all"` (default) or `"changed"` (incremental git diff + untracked). */
+  scope?: "all" | "changed";
   /** Extra ignore globs appended to default and `.gitignore` patterns. */
   ignores?: string[];
   /** Custom lint command run by `gai lint` / `gai check` instead of raw `vp lint`. */

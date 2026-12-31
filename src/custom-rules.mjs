@@ -444,7 +444,7 @@ export function validateCustomRuleSchemas(raw) {
  * Evaluate declarative `customRules` and `boundaries` from `guard.config.mjs`.
  * Does not include raw matched source code in findings or telemetry.
  */
-export function runCustomRules(root, { customRules = [], boundaries = [], ignores = [] } = {}) {
+export function runCustomRules(root, { customRules = [], boundaries = [], ignores = [], files: explicitFiles = null } = {}) {
   const start = Date.now();
   const activeCustom = Array.isArray(customRules)
     ? customRules.filter((r) => r && typeof r === "object" && r.id && r.files && r.match && r.message)
@@ -464,7 +464,26 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
     };
   }
 
-  const files = walkFiles(root, ignores);
+  const skipGlobs = Array.isArray(ignores) ? ignores.filter((g) => typeof g === "string" && g.trim()) : [];
+  const files = Array.isArray(explicitFiles)
+    ? explicitFiles
+        .map((entry) => {
+          const raw = String(entry ?? "").trim();
+          if (!raw) return null;
+          const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+          const rel = normalizeSlashes(path.relative(root, abs));
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+          const parts = rel.split("/");
+          if (parts.slice(0, -1).some((p) => DEFAULT_SKIP_DIRS.has(p) || p.startsWith("dist-") || p.startsWith("cmake-build-"))) {
+            return null;
+          }
+          if (skipGlobs.length && matchGlob(rel, skipGlobs)) return null;
+          if (!fs.existsSync(abs)) return null;
+          return rel;
+        })
+        .filter(Boolean)
+        .sort()
+    : walkFiles(root, ignores);
   const findings = [];
   const compiledCustom = [];
 

@@ -234,7 +234,7 @@ export function findOxlintRunner(root) {
  * Attempt to satisfy JS guardrails linting purely via Oxlint / `vp lint`.
  * Falls back (`used: false`) with explicit reasons whenever parity cannot be guaranteed.
  */
-export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintRunner(root)) {
+export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintRunner(root), options = {}) {
   if (!runner) return { used: false, reasons: ["no local vp or oxlint binary"] };
   const surface = scanJsTsSurface(root);
   if (surface.hasUnsupportedParserFiles) {
@@ -264,8 +264,11 @@ export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintR
     return { used: false, reasons: evalRes.reasons };
   }
 
+  const targetFiles = Array.isArray(options?.files) ? options.files : null;
   const start = Date.now();
-  const lintArgs = runner.isVp ? ["lint", "--format=json"] : ["--format=json", "."];
+  const lintArgs = runner.isVp
+    ? ["lint", "--format=json", ...(targetFiles ?? [])]
+    : ["--format=json", ...(targetFiles ?? ["."])];
   const lintRes = spawnSync(runner.bin, lintArgs, {
     cwd: root,
     encoding: "utf8",
@@ -277,7 +280,7 @@ export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintR
     return { used: false, reasons: [`${runner.label} --format=json did not return valid JSON`] };
   }
   const normalized = normalizeOxlintReport(root, parsedOut.value, root);
-  if (surface.hasJsTsSources && (!normalized.numberOfFiles || normalized.numberOfFiles <= 0)) {
+  if (!targetFiles && surface.hasJsTsSources && (!normalized.numberOfFiles || normalized.numberOfFiles <= 0)) {
     return {
       used: false,
       reasons: [`${runner.label} scanned 0 files despite JS/TS sources existing (check ignorePatterns)`],

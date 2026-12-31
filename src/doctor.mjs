@@ -1149,6 +1149,7 @@ export async function runLint(root, options = {}) {
       customRules: cfg.customRules,
       boundaries: cfg.boundaries,
       ignores: cfg.ignores,
+      ...(useChanged ? { files: changedFiles } : {}),
     });
     if (!customRes.skipped) {
       parts.push(customRes.text);
@@ -1177,14 +1178,14 @@ export async function runLint(root, options = {}) {
       allowTicketId: Boolean(cfg.allowTicketId),
       plugins: cfg.lint?.plugins,
     });
-    oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
+    oxGate = tryRunOxlintGuardrails(root, requiredRules, runner, useChanged ? { files: changedJsFiles } : {});
   }
 
   if (!oxGate.used && runner && oxGate.reasons.length) {
     parts.push(`WARN  oxlint parity gate — falling back to eslint (${oxGate.reasons.join("; ")})`);
   }
 
-  if (!oxGate.used && (cfg.lintCmd || runner?.isVp)) {
+  if (!oxGate.used && !useChanged && (cfg.lintCmd || runner?.isVp)) {
     const extLint = formatExternalRepoLint(root, runner, cfg);
     if (extLint) {
       parts.push(extLint.text);
@@ -1550,7 +1551,7 @@ export async function runCheck(root, options = {}) {
       }
     }
 
-    const hasChangedUi = !useChanged || (changedForCheck ?? []).some((f) => /\.(?:jsx|tsx|vue|svelte|css|scss|less|html)$/i.test(f));
+    const hasChangedUi = !useChanged || (changedForCheck ?? []).some((f) => UI_FILE_RE.test(f));
     if (skipSet.has("evidence")) {
       parts.push("SKIP  verification evidence — skipped via --skip");
     } else if (!hasChangedUi) {

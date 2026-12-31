@@ -106,3 +106,62 @@ test("gai lint --changed and gai check --changed scan only modified files and ig
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("changed mode scopes customRules, skips whole-repo lintCmd, validates scope, and supports --skip evidence", async () => {
+  const { runCustomRules } = await import("../src/custom-rules.mjs");
+  const { collectUnknownKeyWarnings } = await import("../src/config.mjs");
+  const warnings = collectUnknownKeyWarnings({ scope: "partial" });
+  assert.ok(warnings.some((w) => w.includes("invalid scope 'partial'")), JSON.stringify(warnings));
+
+  const dir = makeTemp("gai-changed-followups-");
+  try {
+    initGitRepo(dir);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "demo", type: "module", dependencies: { react: "^19.0.0" } }, null, 2) + "\n",
+    );
+    fs.writeFileSync(path.join(dir, "src", "legacy.js"), "const x = FORBIDDEN_CALL();\n");
+    fs.writeFileSync(path.join(dir, "src", "clean.jsx"), "export function Clean() { return <div/>; }\n");
+    fs.writeFileSync(
+      path.join(dir, "guard.config.mjs"),
+      [
+        "export default {",
+        '  kind: "ui",',
+        '  scope: "changed",',
+        "  burnIn: false,",
+        '  lintCmd: "node -e \\"process.exit(1)\\"",',
+        '  customRules: [{ id: "no-forbidden", files: "src/**/*.js", match: "FORBIDDEN_CALL", message: "forbidden" }],',
+        "};",
+        "",
+      ].join("\n"),
+    );
+    spawnSync("git", ["add", "."], { cwd: dir });
+    spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+
+    // Direct runCustomRules whitelist ignores legacy.js and catches it when listed
+    const skipped = runCustomRules(dir, {
+      customRules: [{ id: "no-forbidden", files: "src/**/*.js", match: "FORBIDDEN_CALL", message: "forbidden" }],
+      files: ["src/clean.jsx"],
+    });
+    assert.equal(skipped.exitCode, 0);
+    assert.equal(skipped.findings.length, 0);
+
+    const caught = runCustomRules(dir, {
+      customRules: [{ id: "no-forbidden", files: "src/**/*.js", match: "FORBIDDEN_CALL", message: "forbidden" }],
+      files: ["src/legacy.js"],
+    });
+    assert.equal(caught.exitCode, 1);
+    assert.equal(caught.findings.length, 1);
+
+    // Touch clean.jsx only -> customRules & lintCmd must not fail in --changed mode
+    fs.writeFileSync(path.join(dir, "src", "clean.jsx"), "export function Clean() { return <span>ok</span>; }\n");
+    const chk = runCli(["check", dir, "--changed", "--no-burn-in", "--skip", "docs,evidence"]);
+    assert.match(chk.stdout, /PASS\s+custom rules.*0 violations/);
+    assert.match(chk.stdout, /SKIP\s+verification evidence/);
+    assert.doesNotMatch(chk.stdout, /no-forbidden/);
+    assert.doesNotMatch(chk.stdout, /FAIL\s+external lint/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

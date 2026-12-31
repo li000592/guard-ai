@@ -62,7 +62,8 @@ Options (init / upgrade):
 Options (check / lint / integrity):
   --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
   --staged                      Check only staged index changes (ideal for pre-commit hooks)
-  --skip <list>                 Explicitly skip checks (e.g. --skip integrity); always printed as SKIP
+  --changed                     Scan only git-changed & untracked files (or set scope: "changed" in config)
+  --skip <list>                 Explicitly skip checks (integrity, lint, verify, docs, evidence); always printed as SKIP
   --offline                     Skip npm registry requests in verify-deps (warn instead of waiting on network)
   --json                        Emit machine-readable JSON output
 
