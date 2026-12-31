@@ -30,8 +30,9 @@ node scripts/prepare-release.mjs minor   # or patch / major / 0.3.0
 npm test
 git add package.json package-lock.json CHANGELOG.md
 git commit -m "release: vX.Y.Z"
-git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin HEAD
+# Wait for CI (ubuntu-latest + windows-latest, Node 20 & 22) to pass, then tag:
+git tag -a vX.Y.Z -m "vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
@@ -39,9 +40,9 @@ git push origin vX.Y.Z
 
 Pushing the tag starts `.github/workflows/release.yml`. That workflow:
 
-1. Fails unless the tag is `v` + `package.json` version
-2. Fails unless `CHANGELOG.md` has a dated, non-empty section for that version
-3. Runs `npm test`
+1. Runs `verify` across `ubuntu-latest` and `windows-latest` (Node 20 & 22): `release-check`, `typecheck`, and `npm test`
+2. Blocks `publish` until all `verify` matrix jobs succeed
+3. Fails unless the tag is `v` + `package.json` version and `CHANGELOG.md` has a dated, non-empty section
 4. Publishes to npm with OIDC trusted publishing
 5. Creates a GitHub Release whose body is the changelog section, not a raw commit dump
 
