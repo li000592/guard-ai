@@ -279,7 +279,7 @@ Workflows: ${workflowList()}.
 function skillFile(skill) {
   return `---
 name: ${skill.id}
-description: ${skill.description}
+description: ${JSON.stringify(String(skill.description ?? ""))}
 ---
 
 ${skill.body}`;

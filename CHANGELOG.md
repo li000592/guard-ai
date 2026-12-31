@@ -37,6 +37,7 @@ While the major version is `0`, user-facing features bump the minor version and 
 - **Windows backslash relative paths**: anchor `isTestFile` and `isHookFile` with `(?:^|/)` and normalize `allow` patterns in `src/eslint-plugin.mjs`, and replace `split(path.sep)` with `.replace(/\\/g, "/")` in `src/diagnostics.mjs`, `src/telemetry.mjs`, and `src/integrity.mjs`.
 - **`gai integrity` skips `node_modules/`**: ignore `node_modules/` in `isDocOrConfigIgnored()` and untracked file scanning so fresh repos without a `.gitignore` do not fail on third-party dependencies.
 
+- **Quote YAML frontmatter `description` in generated `SKILL.md`**: use `JSON.stringify()` in `skillFile()` so descriptions containing `: ` (such as `shift-left`) remain valid YAML frontmatter.
 ## [0.8.2] - 2026-12-30
 
 ### Changed
