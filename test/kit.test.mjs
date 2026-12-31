@@ -221,7 +221,7 @@ test("burn-in auto telemetry captures bounded rule metadata, separates manual ca
       { ruleId: "drogon/no-sync-db-and-orm", count: 2 },
       { ruleId: "cpp/no-bare-nolint", count: 1 },
     ]),
-    "burn-in: hit drogon/no-sync-db-and-orm (2), cpp/no-bare-nolint (1) · 6 runs (5 pass, 1 fail)\nfeedback: gai log --event false-positive|catch --target <rule>",
+    "burn-in: hit drogon/no-sync-db-and-orm (2), cpp/no-bare-nolint (1) · 6 runs (5 pass, 1 fail)\nfeedback: gai log --event false-positive|catch --target drogon/no-sync-db-and-orm",
   );
   assert.equal(formatBurnInHint(dir, false), "");
 

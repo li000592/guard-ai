@@ -144,7 +144,7 @@ function readDirective(source, i) {
  * Inactive `#if 0` regions stay lexed so strings/comments cannot desync the scanner,
  * but they are blanked out of `stripped`.
  */
-export function scanCpp(source) {
+export function scanCpp(source, { stripStrings = true } = {}) {
   const text = String(source ?? "");
   const lineStarts = buildLineStarts(text);
   const lineOf = (index) => lineOfStarts(lineStarts, index);
@@ -223,7 +223,7 @@ export function scanCpp(source) {
         const close = ")" + delim + '"';
         const end = text.indexOf(close, delimEnd + 1);
         const stop = end < 0 ? text.length : end + close.length;
-        blank(i, stop);
+        if (stripStrings) blank(i, stop);
         i = stop;
         inNumber = false;
         continue;
@@ -260,7 +260,7 @@ export function scanCpp(source) {
         }
         if (text[j] === "'") j += 1;
       }
-      blank(i, j);
+      if (stripStrings) blank(i, j);
       i = j;
       inNumber = false;
       continue;

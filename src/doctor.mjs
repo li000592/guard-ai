@@ -738,16 +738,31 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
   const agentsPath = path.join(root, "AGENTS.md");
   if (has(root, "AGENTS.md", "ui-guardrails:start")) {
     const agentsText = fs.readFileSync(agentsPath, "utf8");
-    const agentsLines = agentsText.split(/\r?\n/).length;
-    const agentsBytes = Buffer.byteLength(agentsText, "utf8");
-    if (agentsLines > 160 || agentsBytes > 8192) {
+    const userText = agentsText.replace(
+      /<!-- ui-guardrails:start -->[\s\S]*?<!-- ui-guardrails:end -->\s*/g,
+      "",
+    );
+    const agentsLines = userText.trim() ? userText.trimEnd().split(/\r?\n/).length : 0;
+    const agentsBytes = Buffer.byteLength(userText, "utf8");
+    const maxLines =
+      Number.isInteger(cfg.agents?.maxLines) && cfg.agents.maxLines > 0 ? cfg.agents.maxLines : 160;
+    const maxBytes =
+      Number.isInteger(cfg.agents?.maxBytes) && cfg.agents.maxBytes > 0 ? cfg.agents.maxBytes : 8192;
+    const alreadyCompact =
+      cfg.agents?.compact === true ||
+      cfg.compactAgents === true ||
+      (cfg.agents?.compact === undefined && cfg.compactAgents === undefined);
+    if (agentsLines > maxLines || agentsBytes > maxBytes) {
+      const advice = alreadyCompact
+        ? "trim repo prose or move details to .guardrails/BACKGROUND.md / scoped instruction files"
+        : "keep hard rules compact (gai init --compact) and move prose to .guardrails/BACKGROUND.md";
       add(
         "WARN",
         "AGENTS.md",
-        `bloated (${agentsLines} lines, ${agentsBytes} B) — keep hard rules compact (gai init --compact) and move prose to .guardrails/BACKGROUND.md`,
+        `bloated (${agentsLines} user lines, ${agentsBytes} B outside managed block) — ${advice}`,
       );
     } else {
-      add("PASS", "AGENTS.md", `hard rules present (${agentsLines} lines)`);
+      add("PASS", "AGENTS.md", `hard rules present (${agentsLines} user lines)`);
     }
   } else if (exists(agentsPath)) {
     if (isLocal) {
@@ -1123,8 +1138,17 @@ export async function runLint(root, options = {}) {
   const useChanged =
     options?.changed === true || (options?.changed === undefined && cfg.scope === "changed");
   const changedFiles = useChanged
-    ? collectChangedFiles(root, { base: options?.base ?? cfg?.integrity?.base, staged: Boolean(options?.staged) })
+    ? (Array.isArray(options?.changedFiles)
+        ? options.changedFiles
+        : collectChangedFiles(root, { base: options?.base ?? cfg?.integrity?.base, staged: Boolean(options?.staged) }))
     : null;
+  const effectiveLevel =
+    useChanged && cfg.lint?.changedLevel ? cfg.lint.changedLevel : cfg.lint?.level;
+  const effectiveRuleOverrides =
+    useChanged && cfg.lint?.changedRules
+      ? { ...(cfg.lint?.rules ?? {}), ...cfg.lint.changedRules }
+      : cfg.lint?.rules;
+  const effectiveStrict = effectiveLevel === "strict" || useStrict;
   const changedJsFiles = changedFiles
     ? changedFiles.filter((f) => /\.(?:[cm]?[jt]sx?)$/i.test(f))
     : null;
@@ -1170,11 +1194,11 @@ export async function runLint(root, options = {}) {
     const requiredRules = buildGuardrailsRules({
       stackKind: info.stack.kind,
       dirs: info.dirs,
-      level: cfg.lint?.level,
+      level: effectiveLevel,
       strictReact,
-      strict: useStrict,
+      strict: effectiveStrict,
       explanatoryComments,
-      ruleOverrides: cfg.lint?.rules,
+      ruleOverrides: effectiveRuleOverrides,
       allowTicketId: Boolean(cfg.allowTicketId),
       plugins: cfg.lint?.plugins,
     });
@@ -1195,7 +1219,13 @@ export async function runLint(root, options = {}) {
 
   if (caps.cpp) {
     const cppRes = useChanged && changedCppFiles.length === 0
-      ? { findings: [], fail: 0, warn: 0, exitCode: 0, text: "PASS  drogon lint (changed) — 0 changed C++ files" }
+      ? {
+          findings: [],
+          fail: 0,
+          warn: 0,
+          exitCode: 0,
+          text: "SKIP  drogon lint (changed) — 0 changed C++ files (try --base <ref> to check committed changes)",
+        }
       : runDrogonLint(root, {
           dirs: cfg.dirs,
           multiProduct: cfg.multiProduct,
@@ -1265,7 +1295,7 @@ export async function runLint(root, options = {}) {
         parts.push(
           `PASS  guardrails ${oxGate.label} ratchet (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
         );
-        if (diff.improved.length) {
+        if (!useChanged && diff.improved.length) {
           const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
           parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
         }
@@ -1295,7 +1325,7 @@ export async function runLint(root, options = {}) {
   }
 
   if (useChanged && changedJsFiles.length === 0) {
-    parts.push("PASS  guardrails eslint (changed) — 0 changed JS/TS files");
+    parts.push("SKIP  guardrails eslint (changed) — 0 changed JS/TS files (try --base <ref> to check committed changes)");
     return { text: parts.join("\n"), exitCode: code, rules };
   }
 
@@ -1318,10 +1348,10 @@ export async function runLint(root, options = {}) {
       info,
       strictReact,
       undefined,
-      useStrict,
+      effectiveStrict,
       explanatoryComments,
       cfg.ignores,
-      { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
+      { level: effectiveLevel, ruleOverrides: effectiveRuleOverrides, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1353,7 +1383,7 @@ export async function runLint(root, options = {}) {
       parts.push(
         `PASS  guardrails eslint ratchet (${Date.now() - eStart}ms) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
       );
-      if (diff.improved.length) {
+      if (!useChanged && diff.improved.length) {
         const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
         parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
       }
@@ -1414,7 +1444,11 @@ export async function runBaseline(root, { strict = undefined, json = false, user
       if (json) {
         return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
       }
-      return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
+      const bridgeNote =
+        baseline.total > 0
+          ? `\nnote: ${runner.label} does not read ${BASELINE_REL} directly. Keep lint.level safe for whole-repo ${runner.label} and put stricter ratchet rules in lint.changedLevel / lint.changedRules (enforced by \`gai check --changed\`).`
+          : "";
+      return { text: formatBaselineSummary(baseline) + bridgeNote, baseline, exitCode: 0 };
     }
   }
 
@@ -1448,6 +1482,108 @@ export async function runBaseline(root, { strict = undefined, json = false, user
   return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
 }
 
+const TSC_ERR_RE = /^(.+?)(?:\((\d+),(\d+)\)|:(\d+):(\d+))\s*[:-]\s*error\s+(TS\d+):\s*(.+)$/;
+
+function parseTscFindings(root, output) {
+  const findings = [];
+  for (const rawLine of String(output ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const m = line.match(TSC_ERR_RE);
+    if (!m) continue;
+    const rawFile = m[1].replace(/\\/g, "/");
+    const rel = path.isAbsolute(rawFile)
+      ? path.relative(root, rawFile).replace(/\\/g, "/")
+      : rawFile.replace(/^\.\//, "");
+    const lineNo = Number(m[2] ?? m[4]);
+    findings.push({
+      ruleId: `tsc/${m[6]}`,
+      severity: "error",
+      file: rel,
+      ...(Number.isInteger(lineNo) && lineNo > 0 ? { line: lineNo } : {}),
+      message: m[7].trim(),
+    });
+  }
+  return findings;
+}
+
+export function isTypecheckEnabled(cfg, explicitFlag = undefined) {
+  if (typeof explicitFlag === "boolean") return explicitFlag;
+  if (cfg?.typecheck === true) return true;
+  if (cfg?.typecheck === false) return false;
+  if (cfg?.typecheck && typeof cfg.typecheck === "object") {
+    if (cfg.typecheck.enabled === false) return false;
+    if (cfg.typecheck.enabled === true) return true;
+    return Boolean(cfg.typecheck.cmd || cfg.typecheck.tsconfig);
+  }
+  return false;
+}
+
+/** @param {string} root @param {{ cfg?: Record<string, any> }} [options] */
+export function runTypecheck(root, { cfg = {} } = {}) {
+  const tcCfg = cfg?.typecheck && typeof cfg.typecheck === "object" ? cfg.typecheck : {};
+  const start = Date.now();
+  let res;
+  if (tcCfg.cmd) {
+    res = spawnSync(tcCfg.cmd, { cwd: root, shell: true, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  } else {
+    const binExt = process.platform === "win32" ? ".cmd" : "";
+    const localTsc = path.join(root, "node_modules", ".bin", "tsc" + binExt);
+    if (!exists(localTsc)) {
+      return {
+        text: "FAIL  typecheck — local tsc not found (install typescript or configure typecheck.cmd)",
+        exitCode: 1,
+        findings: [{ ruleId: "tsc/missing", severity: "error", file: "", message: "local tsc binary not found" }],
+      };
+    }
+    const args = ["--noEmit"];
+    if (tcCfg.tsconfig) args.push("-p", tcCfg.tsconfig);
+    const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(localTsc);
+    res = spawnSync(localTsc, args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: useShell });
+  }
+  const combined = ((res.stdout ?? "") + "\n" + (res.stderr ?? "")).trim();
+  const ms = Date.now() - start;
+  if (res.status === 0) {
+    return { text: `PASS  typecheck (${ms}ms)`, exitCode: 0, findings: [] };
+  }
+  const findings = parseTscFindings(root, combined);
+  const lines = [`FAIL  typecheck (${ms}ms)${findings.length ? ` — ${findings.length} error(s)` : ""}`];
+  if (combined) {
+    const preview = combined.split(/\r?\n/).slice(0, 40).join("\n");
+    lines.push(preview);
+  }
+  return { text: lines.join("\n"), exitCode: 1, findings };
+}
+
+function extractCommandFileRefs(cmd) {
+  if (typeof cmd !== "string" || !cmd.trim()) return [];
+  const refs = [];
+  for (const m of cmd.matchAll(/(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
+    const raw = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (!raw || raw.startsWith("-") || /^[a-z]+:\/\//i.test(raw)) continue;
+    if (!/[\\/]/.test(raw) && !/\.(?:[cm]?[jt]s|sh|py|ya?ml|json)$/i.test(raw)) continue;
+    const norm = raw.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+    if (norm && !norm.includes("..")) refs.push(norm);
+  }
+  return refs;
+}
+
+function shouldRunVerifyDoctorCmd(changedFiles, doctorCmd, featuresRel) {
+  const files = (Array.isArray(changedFiles) ? changedFiles : []).map((f) =>
+    String(f).replace(/\\/g, "/").replace(/^(?:\.\/)+/, ""),
+  );
+  if (!files.length) return false;
+  const normFeatures = featuresRel
+    ? String(featuresRel).replace(/\\/g, "/").replace(/^(?:\.\/)+/, "")
+    : null;
+  const cmdRefs = extractCommandFileRefs(doctorCmd);
+  return files.some((file) => {
+    if (UI_FILE_RE.test(file)) return true;
+    if (normFeatures && file === normFeatures) return true;
+    if (file.startsWith("scripts/verify") || /(?:^|\/)verify[^/]*\.[cm]?[jt]s$/i.test(file)) return true;
+    return cmdRefs.some((ref) => file === ref || file.startsWith(`${ref}/`));
+  });
+}
+
 export async function runCheck(root, options = {}) {
   const start = Date.now();
   const parts = [];
@@ -1471,13 +1607,16 @@ export async function runCheck(root, options = {}) {
   const useChanged =
     options?.changed === true || (options?.changed === undefined && cfg.scope === "changed");
   const changedForCheck = useChanged
-    ? collectChangedFiles(root, { base: effectiveBase, staged: Boolean(options?.staged) })
+    ? (Array.isArray(options?.changedFiles)
+        ? options.changedFiles
+        : collectChangedFiles(root, { base: effectiveBase, staged: Boolean(options?.staged) }))
     : null;
   const lintRes = skipSet.has("lint")
     ? { text: "SKIP  lint — skipped via --skip", exitCode: 0, rules: [] }
     : await runLint(root, {
         userConfig: cfg,
         changed: useChanged,
+        changedFiles: changedForCheck,
         base: effectiveBase,
         staged: Boolean(options?.staged),
       });
@@ -1509,6 +1648,17 @@ export async function runCheck(root, options = {}) {
         }))
       : []),
   ];
+
+  if (isTypecheckEnabled(cfg, options?.typecheck)) {
+    if (skipSet.has("typecheck")) {
+      parts.push("SKIP  typecheck — skipped via --skip");
+    } else {
+      const tcRes = runTypecheck(root, { cfg });
+      parts.push(tcRes.text);
+      if (Array.isArray(tcRes.findings)) rules.push(...tcRes.findings);
+      if (tcRes.exitCode !== 0) code = 1;
+    }
+  }
 
   if (caps.cpp && !skipSet.has("lint")) {
     const tidyRes = runClangTidyCheck(root, { cfg });
@@ -1575,12 +1725,19 @@ export async function runCheck(root, options = {}) {
     }
 
     if (cfg?.verify?.doctorCmd) {
-      const vStart = Date.now();
-      const v = spawnSync(cfg.verify.doctorCmd, { cwd: root, shell: true, encoding: "utf8" });
-      const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
-      parts.push((v.status === 0 ? "PASS" : "FAIL") + `  verify doctorCmd (${Date.now() - vStart}ms)`);
-      if (out) parts.push(out);
-      if (v.status !== 0) code = 1;
+      const hasVerifyTrigger =
+        !useChanged ||
+        shouldRunVerifyDoctorCmd(changedForCheck ?? [], cfg.verify.doctorCmd, harness.features);
+      if (!hasVerifyTrigger) {
+        parts.push("PASS  verify doctorCmd — skipped (no changed UI/verify files)");
+      } else {
+        const vStart = Date.now();
+        const v = spawnSync(cfg.verify.doctorCmd, { cwd: root, shell: true, encoding: "utf8" });
+        const out = ((v.stdout ?? "") + (v.stderr ?? "")).trim();
+        parts.push((v.status === 0 ? "PASS" : "FAIL") + `  verify doctorCmd (${Date.now() - vStart}ms)`);
+        if (out) parts.push(out);
+        if (v.status !== 0) code = 1;
+      }
     } else if (cfg?.verify?.run && cfg.verify.run.includes("{feature}")) {
       parts.push(
         `WARN  verify — verify.run ('${cfg.verify.run}') requires {feature}; set verify.doctorCmd for automated health checks`,

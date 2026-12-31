@@ -15,8 +15,10 @@ import {
   formatCatchPrompt,
   formatReport,
   isBurnInEnabled,
+  resetLogs,
   setBurnIn,
 } from "../src/telemetry.mjs";
+import { withCommittedTree } from "../src/committed-tree.mjs";
 import { createStyler, formatBanner, formatBurnInOutput, formatStatusOutput } from "../src/ui.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,9 +40,9 @@ Usage:
   gai integrity [dir] [--base <ref>] [--json]  Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
   gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
-  gai burn-in [dir] [on|off|status]      Toggle or inspect burn-in telemetry mode
+  gai burn-in [dir] [on|off|status|reset]  Toggle, inspect, or reset burn-in telemetry
   gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
-  gai report [dir]                       Summarize burn-in telemetry from .guardrails/log.jsonl
+  gai report [dir] [--since <date|Nd>]   Summarize burn-in telemetry from .guardrails/log.jsonl
 
 Options (init / upgrade):
   -y, --yes                     Skip wizard (required in non-interactive shells to write files)
@@ -63,9 +65,14 @@ Options (check / lint / integrity):
   --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
   --staged                      Check only staged index changes (ideal for pre-commit hooks)
   --changed                     Scan only git-changed & untracked files (or set scope: "changed" in config)
-  --skip <list>                 Explicitly skip checks (integrity, lint, verify, docs, evidence); always printed as SKIP
+  --typecheck / --no-typecheck  Force-enable or disable tsc --noEmit in gai check
+  --committed                   Run check against a clean git archive of HEAD (catches half-committed files)
+  --skip <list>                 Explicitly skip checks (integrity, lint, verify, docs, evidence, typecheck); always printed as SKIP
   --offline                     Skip npm registry requests in verify-deps (warn instead of waiting on network)
   --json                        Emit machine-readable JSON output
+
+Options (report):
+  --since <date|Nd>             Filter telemetry entries since ISO date (e.g. 2026-12-01) or duration (e.g. 7d, 24h)
 
 Global options:
   -v, --version                 Print version
@@ -347,13 +354,67 @@ async function main() {
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
-    const res = await runCheck(root, {
-      base: effectiveBase,
-      staged: opts.staged,
-      changed: opts.changed ? true : undefined,
-      skip: opts.skip,
-      userConfig,
-    });
+    let res;
+    if (opts.committed) {
+      const { collectChangedFiles } = await import("../src/changed-files.mjs");
+      const preChanged = opts.changed
+        ? collectChangedFiles(root, { base: effectiveBase, staged: false })
+        : undefined;
+      try {
+        res = await withCommittedTree(root, async ({ workRoot }) => {
+          const skipWork = [...new Set([...opts.skip, "integrity"])];
+          const workRes = await runCheck(workRoot, {
+            base: effectiveBase,
+            staged: false,
+            changed: opts.changed ? true : undefined,
+            changedFiles: preChanged,
+            typecheck: opts.typecheck,
+            skip: skipWork,
+            userConfig,
+          });
+          if (opts.skip.includes("integrity")) {
+            return {
+              ...workRes,
+              text: `PASS  committed tree (git archive HEAD)\n${workRes.text}`,
+            };
+          }
+          const intRes = runIntegrity(root, {
+            base: effectiveBase,
+            staged: false,
+            strictCi: Boolean(userConfig?.integrity?.strictCi),
+            allowTicketId: Boolean(userConfig?.allowTicketId),
+          });
+          const mergedRules = [
+            ...(Array.isArray(workRes.rules) ? workRes.rules : []),
+            ...(Array.isArray(intRes.findings)
+              ? intRes.findings.map((f) => ({
+                  ruleId: f.kind ?? "integrity",
+                  severity: f.severity === "FAIL" ? "error" : "warn",
+                  file: f.file,
+                }))
+              : []),
+          ];
+          const exitCode = workRes.exitCode !== 0 || intRes.exitCode !== 0 ? 1 : 0;
+          return {
+            ...workRes,
+            text: `PASS  committed tree (git archive HEAD)\n${workRes.text}\n${intRes.text}`,
+            exitCode,
+            rules: mergedRules,
+          };
+        });
+      } catch (err) {
+        throw new CliUsageError(err instanceof Error ? err.message : String(err));
+      }
+    } else {
+      res = await runCheck(root, {
+        base: effectiveBase,
+        staged: opts.staged,
+        changed: opts.changed ? true : undefined,
+        typecheck: opts.typecheck,
+        skip: opts.skip,
+        userConfig,
+      });
+    }
     const rec = appendAutoLog(
       root,
       { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
@@ -371,7 +432,14 @@ async function main() {
     }
     process.exit(res.exitCode);
   } else if (opts.cmd === "burn-in") {
-    if (opts.mode === "on" || opts.mode === "off") {
+    if (opts.mode === "reset") {
+      const { removed, count } = resetLogs(root);
+      console.log(
+        removed
+          ? `burn-in log reset: removed ${count} record(s) (.guardrails/log.jsonl)`
+          : "burn-in log reset: no log file found (.guardrails/log.jsonl)",
+      );
+    } else if (opts.mode === "on" || opts.mode === "off") {
       const next = setBurnIn(root, opts.mode === "on");
       const target = findConfigFile(root) ?? path.join(".guardrails", "manifest.json");
       console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, target)})`);
@@ -393,7 +461,13 @@ async function main() {
     }
   } else if (opts.cmd === "report") {
     console.log(BANNER);
-    console.log(formatBurnInOutput(formatReport(root), styler));
+    let text;
+    try {
+      text = formatReport(root, { since: opts.since });
+    } catch (err) {
+      throw new CliUsageError(err instanceof Error ? err.message : String(err));
+    }
+    console.log(formatBurnInOutput(text, styler));
   } else {
     throw new CliUsageError("Unknown command: " + opts.cmd);
   }

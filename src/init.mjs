@@ -1196,7 +1196,13 @@ export function buildPlan(root, options = {}) {
 
   if (options.prune) {
     const activeRels = new Set(
-      plans.filter((p) => !(p.action === "skip-existing" && p.kind === "ci")).map((p) => p.rel),
+      plans
+        .filter((p) => {
+          if (p.action === "skip-existing" && p.kind === "ci") return false;
+          if (String(p.action).startsWith("skip-") && !exists(path.join(root, p.rel))) return false;
+          return true;
+        })
+        .map((p) => p.rel),
     );
     const dropSkipExisting = (targetRel) => {
       for (let i = plans.length - 1; i >= 0; i -= 1) {

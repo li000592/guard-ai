@@ -8,12 +8,13 @@ import {
   DEFAULT_RULES,
   GUARDRAILS_IGNORES,
   STRICT_BANLIST_RULES,
+  TS_SAFETY_RULES,
   buildEffectiveIgnores,
   buildGuardrailsRules,
   commentsRuleEnabled,
 } from "./rules-preset.mjs";
 
-export { DEFAULT_RULES, GUARDRAILS_IGNORES, STRICT_BANLIST_RULES, buildEffectiveIgnores, commentsRuleEnabled };
+export { DEFAULT_RULES, GUARDRAILS_IGNORES, STRICT_BANLIST_RULES, TS_SAFETY_RULES, buildEffectiveIgnores, commentsRuleEnabled };
 
 const require = createRequire(import.meta.url);
 const packageRoot = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));

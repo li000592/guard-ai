@@ -289,6 +289,77 @@ export function extractImports(file, source, explicitLang = undefined) {
   return imports;
 }
 
+function parseJsonc(raw) {
+  const withoutComments = String(raw ?? "").replace(
+    /("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (m, str) => (str ? str : ""),
+  );
+  const withoutTrailingCommas = withoutComments.replace(/,\s*([}\]])/g, "$1");
+  return JSON.parse(withoutTrailingCommas);
+}
+
+function loadTsPathAliases(root) {
+  const tsconfigPath = path.join(root, "tsconfig.json");
+  if (!fs.existsSync(tsconfigPath)) return null;
+  try {
+    const parsed = parseJsonc(fs.readFileSync(tsconfigPath, "utf8"));
+    const opts = parsed?.compilerOptions;
+    if (!opts || typeof opts !== "object") return null;
+    const baseUrl = typeof opts.baseUrl === "string" && opts.baseUrl.trim() ? normalizeSlashes(opts.baseUrl.trim()) : ".";
+    const rawPaths = opts.paths && typeof opts.paths === "object" ? opts.paths : {};
+    const entries = [];
+    for (const [pattern, targets] of Object.entries(rawPaths)) {
+      if (!Array.isArray(targets)) continue;
+      const normPat = normalizeSlashes(pattern);
+      const cleanTargets = targets.filter((t) => typeof t === "string" && t.trim()).map((t) => normalizeSlashes(t.trim()));
+      if (cleanTargets.length) entries.push({ pattern: normPat, targets: cleanTargets });
+    }
+    if (!entries.length && baseUrl === ".") return null;
+    return { baseUrl, entries };
+  } catch {
+    return null;
+  }
+}
+
+function resolveImportCandidates(fileRel, specifier, lang, tsAliases) {
+  const rawSpec = String(specifier ?? "").split("\\").join("/");
+  const spec = normalizeSlashes(specifier);
+  const candidates = new Set([spec]);
+  if (lang === "js") {
+    if (rawSpec.startsWith("./") || rawSpec.startsWith("../")) {
+      const dir = path.posix.dirname(normalizeSlashes(fileRel));
+      const resolved = path.posix.normalize(path.posix.join(dir, rawSpec)).replace(/^\.\//, "");
+      if (resolved && !resolved.startsWith("..")) candidates.add(resolved);
+    } else if (tsAliases) {
+      for (const { pattern, targets } of tsAliases.entries) {
+        const starIdx = pattern.indexOf("*");
+        if (starIdx >= 0) {
+          const prefix = pattern.slice(0, starIdx);
+          const suffix = pattern.slice(starIdx + 1);
+          if (spec.startsWith(prefix) && spec.endsWith(suffix) && spec.length >= prefix.length + suffix.length) {
+            const matched = spec.slice(prefix.length, spec.length - suffix.length);
+            for (const target of targets) {
+              const tPath = target.replace("*", matched);
+              const resolved = path.posix.normalize(path.posix.join(tsAliases.baseUrl, tPath)).replace(/^\.\//, "");
+              if (resolved && !resolved.startsWith("..")) candidates.add(resolved);
+            }
+          }
+        } else if (spec === pattern) {
+          for (const target of targets) {
+            const resolved = path.posix.normalize(path.posix.join(tsAliases.baseUrl, target)).replace(/^\.\//, "");
+            if (resolved && !resolved.startsWith("..")) candidates.add(resolved);
+          }
+        }
+      }
+      if (tsAliases.baseUrl !== "." && !spec.startsWith("@") && !spec.startsWith("node:")) {
+        const resolved = path.posix.normalize(path.posix.join(tsAliases.baseUrl, spec)).replace(/^\.\//, "");
+        if (resolved && !resolved.startsWith("..")) candidates.add(resolved);
+      }
+    }
+  }
+  return [...candidates];
+}
+
 function matchesForbidTarget(specifier, forbid) {
   const spec = normalizeSlashes(specifier);
   const list = Array.isArray(forbid) ? forbid : forbid ? [forbid] : [];
@@ -297,7 +368,8 @@ function matchesForbidTarget(specifier, forbid) {
     if (typeof entry !== "string" || !entry.trim()) return false;
     const pat = normalizeSlashes(entry.trim());
     if (/[*?{}]/.test(pat)) {
-      return globToRegExp(pat).test(spec);
+      const re = globToRegExp(pat);
+      return re.test(spec) || (pat.endsWith("/**") && spec === pat.slice(0, -3));
     }
     return spec === pat || spec.includes(pat);
   });
@@ -440,6 +512,28 @@ export function validateCustomRuleSchemas(raw) {
   return warnings;
 }
 
+function compileIgnoreMatchers(raw) {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out = [];
+  for (const item of list) {
+    if (item instanceof RegExp) out.push(new RegExp(item.source, item.flags.replace(/g/g, "")));
+    else if (typeof item === "string" && item.trim()) {
+      try {
+        out.push(new RegExp(item));
+      } catch {
+        out.push(item);
+      }
+    }
+  }
+  return out;
+}
+
+function matchesIgnore(value, matchers) {
+  if (!matchers.length) return false;
+  return matchers.some((m) => (m instanceof RegExp ? m.test(value) : value.includes(m)));
+}
+
 /**
  * Evaluate declarative `customRules` and `boundaries` from `guard.config.mjs`.
  * Does not include raw matched source code in findings or telemetry.
@@ -484,6 +578,7 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
         .filter(Boolean)
         .sort()
     : walkFiles(root, ignores);
+  const tsAliases = activeBoundaries.length ? loadTsPathAliases(root) : null;
   const findings = [];
   const compiledCustom = [];
 
@@ -493,6 +588,8 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
         ...rule,
         regex: toGlobalRegex(rule.match, rule.flags),
         severity: normalizeSeverity(rule.severity),
+        preserveStrings: Boolean(rule.preserveStrings),
+        ignoreMatchers: compileIgnoreMatchers(rule.ignoreMatch),
       });
     } catch {
       findings.push({
@@ -509,7 +606,9 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
     const matchedCustom = compiledCustom.filter(
       (r) => matchGlob(rel, r.files) && (!r.exclude || !matchGlob(rel, r.exclude)),
     );
-    const matchedBoundaries = activeBoundaries.filter((b) => matchGlob(rel, b.from));
+    const matchedBoundaries = activeBoundaries.filter(
+      (b) => matchGlob(rel, b.from) && (!b.exclude || !matchGlob(rel, b.exclude)),
+    );
     if (!matchedCustom.length && !matchedBoundaries.length) continue;
 
     let raw;
@@ -520,27 +619,37 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
     }
 
     const lineStarts = buildLineStarts(raw);
+    const rawLines = raw.split("\n");
     const strippedCache = new Map();
-    const getScannedText = (lang) => {
-      if (strippedCache.has(lang)) return strippedCache.get(lang);
+    const getScannedText = (lang, preserveStrings = false) => {
+      const key = `${lang}:${preserveStrings ? "str" : "nostr"}`;
+      if (strippedCache.has(key)) return strippedCache.get(key);
       let text = raw;
-      if (lang === "cpp") text = scanCpp(raw).stripped;
-      else if (lang === "js") text = stripJsCode(raw);
-      strippedCache.set(lang, text);
+      if (lang === "cpp") text = scanCpp(raw, { stripStrings: !preserveStrings }).stripped;
+      else if (lang === "js") text = stripJsCode(raw, { stripStrings: !preserveStrings });
+      strippedCache.set(key, text);
       return text;
     };
 
     for (const rule of matchedCustom) {
       const lang = inferLang(rel, rule.lang);
-      const target = getScannedText(lang);
+      const target = getScannedText(lang, rule.preserveStrings);
       const re = new RegExp(rule.regex.source, rule.regex.flags);
       let m;
       while ((m = re.exec(target)) !== null) {
+        const line = lineOfOffset(lineStarts, m.index);
+        if (rule.ignoreMatchers.length) {
+          const lineText = rawLines[line - 1] ?? "";
+          if (matchesIgnore(m[0], rule.ignoreMatchers) || matchesIgnore(lineText, rule.ignoreMatchers)) {
+            if (m[0].length === 0) re.lastIndex += 1;
+            continue;
+          }
+        }
         findings.push({
           severity: rule.severity,
           ruleId: String(rule.id),
           file: rel,
-          line: lineOfOffset(lineStarts, m.index),
+          line,
           message: rule.message,
         });
         if (m[0].length === 0) re.lastIndex += 1;
@@ -548,11 +657,13 @@ export function runCustomRules(root, { customRules = [], boundaries = [], ignore
     }
 
     if (matchedBoundaries.length) {
-      const imports = extractImports(rel, raw);
+      const lang = inferLang(rel);
+      const imports = extractImports(rel, raw, lang);
       for (const rule of matchedBoundaries) {
         const severity = normalizeSeverity(rule.severity);
         for (const imp of imports) {
-          if (matchesForbidTarget(imp.specifier, rule.forbidImportFrom)) {
+          const candidates = resolveImportCandidates(rel, imp.specifier, lang, tsAliases);
+          if (candidates.some((cand) => matchesForbidTarget(cand, rule.forbidImportFrom))) {
             findings.push({
               severity,
               ruleId: String(rule.id),

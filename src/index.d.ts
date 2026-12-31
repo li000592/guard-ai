@@ -17,6 +17,10 @@ export interface GuardLintConfig {
   plugins?: Record<string, unknown> | string[];
   /** Per-rule severity or option overrides applied on top of the selected preset (supports built-in and third-party ESLint/Oxlint rules). */
   rules?: Record<string, GuardRuleEntry>;
+  /** Stricter rule tier enforced only on changed files during `gai lint --changed` / `gai check --changed` (keeps whole-repo `vp lint` green on legacy code). */
+  changedLevel?: GuardLintLevel;
+  /** Extra rule overrides enforced only on changed files during `gai lint --changed` / `gai check --changed`. */
+  changedRules?: Record<string, GuardRuleEntry>;
   /** Extra ignore globs appended to default and `.gitignore` patterns. */
   ignores?: string[];
   /** Custom lint command run by `gai lint` / `gai check` instead of raw `vp lint`. */
@@ -30,6 +34,10 @@ export interface GuardAgentsConfig {
   compact?: boolean;
   /** Relative POSIX path for Copilot skill files (e.g. `".agents/skills"` or `".github/skills"`). */
   skillsDir?: string;
+  /** Maximum non-managed line count in `AGENTS.md` before `gai doctor` warns (default: `160`). */
+  maxLines?: number;
+  /** Maximum non-managed byte size in `AGENTS.md` before `gai doctor` warns (default: `8192`). */
+  maxBytes?: number;
 }
 
 export interface UiVerifyConfig {
@@ -101,6 +109,10 @@ export interface GuardCustomRule {
   severity?: "error" | "warn";
   /** Language scanner mode (inferred from extension if omitted). */
   lang?: "js" | "cpp" | "any";
+  /** Preserve string literal contents when matching `match` (comments remain stripped; default: `false`). */
+  preserveStrings?: boolean;
+  /** Allowlist pattern(s) skipped when matching the captured snippet or source line. */
+  ignoreMatch?: RegExp | string | Array<RegExp | string>;
 }
 
 export interface GuardBoundaryRule {
@@ -108,12 +120,23 @@ export interface GuardBoundaryRule {
   id: string;
   /** Source file glob or list of globs (e.g. `"core/**\/*.cpp"`, `"src/domain/**\/*.ts"`). */
   from: string | string[];
+  /** Optional glob or list of globs excluded from this boundary rule. */
+  exclude?: string | string[];
   /** Forbidden import / `#include` target (string, glob, RegExp, or array). */
   forbidImportFrom: string | RegExp | Array<string | RegExp>;
   /** Human-readable violation message. */
   message: string;
   /** Violation severity (default: `"error"`). */
   severity?: "error" | "warn";
+}
+
+export interface GuardTypecheckConfig {
+  /** Enable running `tsc --noEmit` inside `gai check` (default: `false`). */
+  enabled?: boolean;
+  /** Custom typecheck command overriding local `tsc --noEmit`. */
+  cmd?: string;
+  /** Explicit tsconfig path passed via `-p <tsconfig>`. */
+  tsconfig?: string;
 }
 
 export interface GuardIntegrityConfig {
@@ -142,10 +165,12 @@ export interface GuardBaseConfig {
   extends?: GuardPresetEntry[];
   /** Legacy alias overriding auto-detected JS/C++ capabilities (prefer composable `extends` presets). */
   kind?: GuardKind;
-  /** Grouped lint configuration (`level`, `plugins`, `rules`, `ignores`, `cmd`). */
+  /** Grouped lint configuration (`level`, `plugins`, `rules`, `changedLevel`, `changedRules`, `ignores`, `cmd`). */
   lint?: GuardLintConfig;
-  /** Grouped AI agent adapter configuration (`tools`, `compact`, `skillsDir`). */
+  /** Grouped AI agent adapter configuration (`tools`, `compact`, `skillsDir`, `maxLines`, `maxBytes`). */
   agents?: GuardAgentsConfig;
+  /** Run TypeScript `tsc --noEmit` (or custom command) inside `gai check`. */
+  typecheck?: boolean | GuardTypecheckConfig;
   /** CI workflow scaffolding mode (`"github"` or `"none"`). */
   ci?: GuardCiMode;
   /** AI coding tool adapters to scaffold (defaults to detected tools, or `["antigravity"]`). */

@@ -49,4 +49,6 @@ export declare function web(): GuardPreset;
 export declare function cpp(options?: CppPresetOptions): GuardPreset;
 export declare function drogon(options?: DrogonPresetOptions): GuardPreset;
 export declare function openwrt(options?: OpenWrtPresetOptions): GuardPreset;
+/** Composable TypeScript safety rules preset (`no-explicit-any`, `no-unsafe-cast`). */
+export declare function typescript(options?: { typecheck?: boolean | { cmd?: string; tsconfig?: string } }): GuardPreset;
 export declare function resolvePreset(name: string): GuardPreset | null;

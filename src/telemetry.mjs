@@ -202,6 +202,43 @@ export function formatCatchPrompt(root, target, msg = "") {
   ].join("\n");
 }
 
+export function resetLogs(root) {
+  const file = logFilePath(root);
+  if (!fs.existsSync(file)) return { removed: false, count: 0 };
+  const count = readLogs(root).length;
+  fs.rmSync(file, { force: true });
+  return { removed: true, count };
+}
+
+export function parseSince(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const raw = String(value).trim();
+  const relMatch = raw.match(/^(\d+)([smhdw])$/i);
+  if (relMatch) {
+    const amount = Number(relMatch[1]);
+    const unit = relMatch[2].toLowerCase();
+    const mult =
+      unit === "s" ? 1000
+      : unit === "m" ? 60 * 1000
+      : unit === "h" ? 60 * 60 * 1000
+      : unit === "d" ? 24 * 60 * 60 * 1000
+      : 7 * 24 * 60 * 60 * 1000;
+    return {
+      iso: new Date(Date.now() - amount * mult).toISOString(),
+      label: raw,
+    };
+  }
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  const parsed = Date.parse(dateOnly ? `${raw}T00:00:00.000Z` : raw);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Invalid --since value '${raw}'. Use ISO date (e.g. 2026-12-01) or relative duration (e.g. 7d, 24h, 2w).`);
+  }
+  return {
+    iso: new Date(parsed).toISOString(),
+    label: dateOnly ? raw : new Date(parsed).toISOString().slice(0, 10),
+  };
+}
+
 export function formatBurnInHint(root, enabled = undefined, rules = [], options = {}) {
   const on = enabled !== undefined ? Boolean(enabled) : isBurnInEnabled(root);
   if (!on) return "";
@@ -243,13 +280,21 @@ export function formatBurnInHint(root, enabled = undefined, rules = [], options 
   const catchHint = repeatedCatches.length
     ? `\npropose rule: ${repeatedCatches.map(([t, info]) => `${t} (${info.count}x)`).join(", ")} -> add to customRules/boundaries in guard.config.mjs`
     : "";
-  return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target <rule>${catchHint}`;
+  const targetRule = sorted[0]?.[0] ?? "<rule>";
+  return `burn-in: ${label} ${shown.join(", ")}${more} · ${stats}\nfeedback: gai log --event false-positive|catch --target ${targetRule}${catchHint}`;
 }
 
-export function formatReport(root) {
+export function formatReport(root, options = {}) {
   const enabled = isBurnInEnabled(root);
-  const entries = readLogs(root);
+  const sinceSpec = parseSince(options?.since);
+  const allEntries = readLogs(root);
+  const entries = sinceSpec
+    ? allEntries.filter((e) => typeof e.ts === "string" && e.ts >= sinceSpec.iso)
+    : allEntries;
   if (!entries.length) {
+    if (sinceSpec && allEntries.length > 0) {
+      return `Burn-in mode: ${enabled ? "ON" : "OFF"} [since=${sinceSpec.label}]\nNo burn-in records since ${sinceSpec.label} in ${LOG_REL} (${allEntries.length} older record(s)).`;
+    }
     return `Burn-in mode: ${enabled ? "ON" : "OFF"}\nNo burn-in records yet in ${LOG_REL}.\nLog escaped bugs or manual outcomes with: gai log --event catch --target <name> --msg "<what happened>"`;
   }
 
@@ -335,8 +380,9 @@ export function formatReport(root) {
     st.cleanStreak = streak;
   }
 
+  const sinceTag = sinceSpec ? ` [since=${sinceSpec.label}]` : "";
   const lines = [
-    `guard-ai burn-in report [mode=${enabled ? "ON" : "OFF"}] (${entries.length} records, ${LOG_REL})`,
+    `guard-ai burn-in report [mode=${enabled ? "ON" : "OFF"}]${sinceTag} (${entries.length} records, ${LOG_REL})`,
     `CLI runs: ${runs} (${failedRuns} failed) · auto-telemetry: ${autoCount} · manual logs: ${manualCount}`,
   ];
 

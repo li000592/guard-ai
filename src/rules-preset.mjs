@@ -130,18 +130,28 @@ export const STRICT_BANLIST_RULES = {
   "ui-guardrails/no-array-index-key": "error",
 };
 
+export const TS_SAFETY_RULES = {
+  "ui-guardrails/no-explicit-any": "error",
+  "ui-guardrails/no-unsafe-cast": "error",
+};
+
 const CORE_GUARDRAILS_RULES = new Set(["no-eval", "no-empty", "no-implied-eval"]);
 
 const PLUGIN_RULE_NAMES = new Set([
   "no-explanatory-comments",
   "no-suppression-comments",
+  "no-excuse-comments",
   "electron-boundary",
+  "no-exposed-ipc-renderer",
+  "no-raw-ipc-channel",
   "ui-layer-boundary",
   "no-product-use-effect",
   "no-danger",
   "no-implied-eval",
   "no-math-random",
   "no-unsafe-type-escape",
+  "no-explicit-any",
+  "no-unsafe-cast",
   "no-sync-ipc-and-exec",
   "no-raw-timers",
   "no-raw-json-parse",

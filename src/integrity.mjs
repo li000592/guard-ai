@@ -24,6 +24,8 @@ const WEAK_ASSERT_RE =
   /\bexpect\s*\([^)]*\)\s*(?:\.\s*not\s*\.\s*toThrow(?:Error)?\s*\(\s*\)|\.\s*toBe(?:Defined|Truthy|Falsy)\s*\(\s*\))|\bassert\s+(?:True|1\s*==\s*1)\b/;
 const LITERAL_TAUTOLOGY_RE =
   /\bexpect\s*\(\s*(true|false|null|undefined|\d+|["'`][^"'`]*["'`])\s*\)\s*\.\s*to(?:Be|Equal|StrictEqual)\s*\(\s*\1\s*\)/;
+const DEEP_ASSERT_RE =
+  /\b(?:deepEqual|deepStrictEqual|toEqual|toStrictEqual|toMatchObject|toMatchInlineSnapshot|toMatchSnapshot)\s*\(/;
 
 const SUPPRESSION_RE =
   /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
@@ -279,19 +281,24 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
         added: 0,
         removed: 0,
         weakAdded: 0,
+        deepAdded: 0,
+        deepRemoved: 0,
         testBlocksAdded: 0,
       };
       const code = isAdd ? takeCodeFromLine(body, scan) : takeCodeFromLine(body, delScan);
       const isPy = currentFile.endsWith(".py");
       const assertCode = isPy ? code.replace(/#.*$/, "") : code;
       if (ASSERT_RE.test(assertCode) || (isPy && PY_ASSERT_RE.test(assertCode))) {
+        const isDeep = DEEP_ASSERT_RE.test(assertCode);
         if (isAdd) {
           stat.added += 1;
+          if (isDeep) stat.deepAdded += 1;
           if (WEAK_ASSERT_RE.test(assertCode) || LITERAL_TAUTOLOGY_RE.test(body)) {
             stat.weakAdded += 1;
           }
         } else {
           stat.removed += 1;
+          if (isDeep) stat.deepRemoved += 1;
         }
       }
       if (isAdd) {
@@ -532,7 +539,8 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
   }
 
   for (const [file, stat] of assertStats.entries()) {
-    if (stat.removed > stat.added) {
+    const consolidatedToDeep = stat.added > 0 && stat.deepAdded > stat.deepRemoved;
+    if (stat.removed > stat.added && !consolidatedToDeep) {
       const delta = stat.removed - stat.added;
       findings.push({
         severity: "WARN",

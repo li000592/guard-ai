@@ -43,4 +43,10 @@ export function createOxlintConfig(options = {}) {
   };
 }
 
-export { ESSENTIAL_RULES, GUARDRAILS_IGNORES, DEFAULT_RULES, STRICT_BANLIST_RULES } from "./rules-preset.mjs";
+export {
+  ESSENTIAL_RULES,
+  GUARDRAILS_IGNORES,
+  DEFAULT_RULES,
+  STRICT_BANLIST_RULES,
+  TS_SAFETY_RULES,
+} from "./rules-preset.mjs";

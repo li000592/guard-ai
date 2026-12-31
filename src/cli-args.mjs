@@ -43,6 +43,9 @@ export function parseArgs(argv) {
       offline: false,
       local: undefined,
       changed: false,
+      typecheck: undefined,
+      committed: false,
+      since: null,
     };
   }
   const cmd = args[0];
@@ -76,6 +79,9 @@ export function parseArgs(argv) {
     offline: false,
     local: undefined,
     changed: false,
+    typecheck: undefined,
+    committed: false,
+    since: null,
   };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
@@ -100,18 +106,29 @@ export function parseArgs(argv) {
     else if (a === "--no-verify") opts.verify = false;
     else if (a === "--staged") opts.staged = true;
     else if (a === "--changed") opts.changed = true;
+    else if (a === "--typecheck") opts.typecheck = true;
+    else if (a === "--no-typecheck") opts.typecheck = false;
+    else if (a === "--committed") opts.committed = true;
     else if (a === "--force") opts.force = true;
     else if (a === "--skip" || a.startsWith("--skip=")) {
       const val = a === "--skip" ? args[i + 1] : a.slice("--skip=".length);
       if (!val || (a === "--skip" && val.startsWith("-"))) throw new CliUsageError("--skip requires a check name");
       if (a === "--skip") i += 1;
-      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs", "evidence"]);
+      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs", "evidence", "typecheck"]);
       for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
         if (!ALLOWED_SKIP.has(s)) {
           throw new CliUsageError(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
         }
         opts.skip.push(s);
       }
+    } else if (a === "--since") {
+      const val = args[i + 1];
+      if (!val || val.startsWith("-")) throw new CliUsageError("--since requires a date or duration (e.g. 7d, 2026-12-01)");
+      opts.since = args[++i];
+    } else if (a.startsWith("--since=")) {
+      const val = a.slice("--since=".length);
+      if (!val || val.startsWith("-")) throw new CliUsageError("--since requires a date or duration (e.g. 7d, 2026-12-01)");
+      opts.since = val;
     } else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
     else if (a.startsWith("--level=")) opts.level = a.slice("--level=".length);
     else if (a === "--tools" && i + 1 < args.length) opts.tools = args[++i];
@@ -140,7 +157,7 @@ export function parseArgs(argv) {
   }
 
   if (cmd === "burn-in") {
-    const modes = new Set(["on", "off", "status"]);
+    const modes = new Set(["on", "off", "status", "reset"]);
     if (positionals.length === 1 && modes.has(positionals[0])) {
       opts.mode = positionals[0];
     } else if (positionals.length === 1) {
@@ -152,7 +169,7 @@ export function parseArgs(argv) {
     } else if (positionals.length === 0) {
       opts.mode = "status";
     } else {
-      throw new CliUsageError("Usage: gai burn-in [dir] [on|off|status]");
+      throw new CliUsageError("Usage: gai burn-in [dir] [on|off|status|reset]");
     }
   } else if (cmd === "verify-deps") {
     if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {

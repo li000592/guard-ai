@@ -1,3 +1,5 @@
+import { TS_SAFETY_RULES } from "./rules-preset.mjs";
+
 function toDirList(value) {
   if (typeof value === "string" && value.trim()) return [value.trim()];
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
@@ -119,6 +121,21 @@ export function openwrt(options = {}) {
     openwrt: options.enabled !== undefined ? Boolean(options.enabled) : true,
   };
   if (options.dirs && typeof options.dirs === "object") preset.dirs = options.dirs;
+  return preset;
+}
+
+/**
+ * TypeScript safety rules preset (`no-explicit-any`, `no-unsafe-cast`).
+ * Pass `{ typecheck: true }` (or `{ typecheck: { cmd, tsconfig } }`) to also run `tsc --noEmit` during `gai check`.
+ *
+ * @param {{ typecheck?: boolean | { enabled?: boolean; cmd?: string; tsconfig?: string } }} [options]
+ */
+export function typescript(options = {}) {
+  const preset = {
+    __preset: "typescript",
+    lint: { rules: { ...TS_SAFETY_RULES } },
+  };
+  if (options?.typecheck !== undefined) preset.typecheck = options.typecheck;
   return preset;
 }
 

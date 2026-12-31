@@ -8,6 +8,26 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Opt-in `tsc --noEmit` integration (`typecheck`)**: enable via `typecheck: true`, `typecheck: { cmd, tsconfig }`, or `--typecheck` / `--no-typecheck` in `gai check` (skippable via `--skip typecheck`); parses TypeScript errors into normalized `tsc/TSXXXX` findings.
+- **Clean committed-tree check mode (`gai check --committed`)**: extracts `HEAD` into a temp directory via `git archive` (`src/committed-tree.mjs`), runs `lint` / `typecheck` / `verify` / `docs` against the committed tree (forwarding `--changed` file lists from the real repo root), runs `integrity` against the real git repo, and removes the temp directory on exit.
+- **TypeScript safety rule preset (`TS_SAFETY_RULES` / `typescript()`)**: add granular `ui-guardrails/no-explicit-any` and `ui-guardrails/no-unsafe-cast` (`as unknown as T`, `as never`) rules without turning on the full strict banlist; re-exported from `guard-ai/oxlint`, `guard-ai/eslint-config`, and `guard-ai/presets`.
+- **3 new built-in ESLint/Oxlint rules**: `ui-guardrails/no-excuse-comments` (flags hedging/workaround phrases without an `https://` URL), `ui-guardrails/no-exposed-ipc-renderer` (blocks exposing raw `ipcRenderer` or dynamic channel forwarders via `contextBridge.exposeInMainWorld`), and `ui-guardrails/no-raw-ipc-channel` (flags hardcoded IPC channel strings; supports `{ allow: [...] }`).
+- **Progressive Oxlint baseline bridge (`lint.changedLevel` / `lint.changedRules`)**: keep whole-repo `vp lint` / `oxlint` green via `createOxlintConfig(cfg)` while enforcing stricter tiers/rules on changed files in `gai lint --changed` and `gai check --changed`, plus an explicit baseline-bridge note from `gai baseline` on Oxlint/Vite+ repos.
+- **`customRules` `preserveStrings` & `ignoreMatch`, plus `boundaries.exclude`**: opt in to matching inside string literals (while keeping comments stripped) across both JS/TS and C++ (`scanCpp`), allowlist safe matches via `ignoreMatch`, and exclude paths from boundary rules via `exclude`.
+- **Burn-in telemetry polish**: add `gai report --since <date|Nd>`, `gai burn-in [dir] reset`, and pre-fill `--target <top-hit-rule>` in `formatBurnInHint`.
+
+### Changed
+- **Relax `peerDependencies.typescript` upper bound**: widen `"typescript"` from `">=5 <7"` to `">=5"` so TypeScript 7+ repos install cleanly while `src/eslint-config.mjs` keeps its runtime `<7` guard for `@typescript-eslint/parser`.
+- **Clearer `--changed` scan output & configurable `AGENTS.md` bloat thresholds**: report `SKIP` (with a `--base <ref>` hint) instead of `PASS` when `--changed` scans 0 files, suppress `"improved by -N violation(s)! Run gai baseline"` on partial `--changed` scans, and add optional `agents.maxLines` / `agents.maxBytes` thresholds.
+
+### Fixed
+- **Prune absent skipped entries in `gai upgrade`**: exclude `skip-*` plan entries whose files do not exist on disk from `activeRels` in `src/init.mjs` so stale `eslint.config.guardrails.mjs`, `scripts/verify.mjs`, and `.guardrails/instructions/electron-*.md` records are removed from `.guardrails/manifest.json`.
+- **Resolve relative & `tsconfig` `paths` imports in `boundaries`**: resolve relative specifiers and `tsconfig.json` `compilerOptions.baseUrl` / `paths` aliases in `src/custom-rules.mjs` (and match barrel directory imports against trailing `/**` globs) so `forbidImportFrom: ["src/router/**"]` catches `../router/a`, `../router`, and `@/router/a`.
+- **Ignore managed block for `AGENTS.md` bloat check**: strip `<!-- ui-guardrails:start -->...<!-- ui-guardrails:end -->` before measuring `AGENTS.md` size in `gai doctor`, and stop suggesting `gai init --compact` when compact mode is already active.
+- **Reduce `weakened-assertions` false positives**: avoid warning when scattered assertions are replaced by net-new deep/structural assertions (`deepEqual`, `deepStrictEqual`, `toEqual`, `toStrictEqual`, `toMatchObject`, `toMatchSnapshot`, `toMatchInlineSnapshot`) while still catching deletions and commented-out checks.
+- **Skip unchanged `verify.doctorCmd` in `gai check --changed`**: only execute `verify.doctorCmd` in `--changed` mode when changed files touch UI files, the configured feature registry, or verify scripts referenced by the command.
+
 ## [0.10.0] - 2026-12-31
 
 ### Added

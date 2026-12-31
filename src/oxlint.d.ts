@@ -54,4 +54,5 @@ export declare const ESSENTIAL_RULES: Record<string, string>;
 export declare const GUARDRAILS_IGNORES: string[];
 export declare const DEFAULT_RULES: Record<string, string | [string, Record<string, unknown>]>;
 export declare const STRICT_BANLIST_RULES: Record<string, string | [string, Record<string, unknown>]>;
+export declare const TS_SAFETY_RULES: Record<string, string>;
 export declare function createOxlintConfig(options?: OxlintPresetOptions): OxlintPresetConfig;

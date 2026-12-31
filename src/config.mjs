@@ -126,6 +126,12 @@ function normalizeSingleLayer(raw) {
     if (typeof raw.agents.skillsDir === "string" && raw.agents.skillsDir.trim()) {
       ag.skillsDir = normalizeSkillsDir(raw.agents.skillsDir);
     }
+    if (Number.isInteger(raw.agents.maxLines) && raw.agents.maxLines > 0) {
+      ag.maxLines = raw.agents.maxLines;
+    }
+    if (Number.isInteger(raw.agents.maxBytes) && raw.agents.maxBytes > 0) {
+      ag.maxBytes = raw.agents.maxBytes;
+    }
     if (Object.keys(ag).length) cfg.agents = ag;
     if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
     if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
@@ -159,11 +165,28 @@ function normalizeSingleLayer(raw) {
     if (raw.lint.rules && typeof raw.lint.rules === "object" && !Array.isArray(raw.lint.rules)) {
       lt.rules = { ...raw.lint.rules };
     }
+    if (typeof raw.lint.changedLevel === "string" && VALID_LEVELS.has(raw.lint.changedLevel.toLowerCase())) {
+      lt.changedLevel = raw.lint.changedLevel.toLowerCase();
+    }
+    if (raw.lint.changedRules && typeof raw.lint.changedRules === "object" && !Array.isArray(raw.lint.changedRules)) {
+      lt.changedRules = { ...raw.lint.changedRules };
+    }
     if (Array.isArray(raw.lint.ignores)) lt.ignores = dedupeStrings(raw.lint.ignores);
     if (typeof raw.lint.cmd === "string" && raw.lint.cmd.trim()) lt.cmd = raw.lint.cmd.trim();
     if (Object.keys(lt).length) cfg.lint = lt;
     if (lt.cmd && !cfg.lintCmd) cfg.lintCmd = lt.cmd;
     if (lt.ignores) cfg.ignores = dedupeStrings([...(cfg.ignores ?? []), ...lt.ignores]);
+  }
+  if (typeof raw.typecheck === "boolean") {
+    cfg.typecheck = raw.typecheck;
+  } else if (raw.typecheck && typeof raw.typecheck === "object" && !Array.isArray(raw.typecheck)) {
+    const tc = {};
+    if (typeof raw.typecheck.enabled === "boolean") tc.enabled = raw.typecheck.enabled;
+    if (typeof raw.typecheck.cmd === "string" && raw.typecheck.cmd.trim()) tc.cmd = raw.typecheck.cmd.trim();
+    if (typeof raw.typecheck.tsconfig === "string" && raw.typecheck.tsconfig.trim()) {
+      tc.tsconfig = raw.typecheck.tsconfig.trim();
+    }
+    if (Object.keys(tc).length) cfg.typecheck = tc;
   }
   if (raw.dirs && typeof raw.dirs === "object") cfg.dirs = { ...raw.dirs };
   if (raw.electronLayout && typeof raw.electronLayout === "object") cfg.electronLayout = { ...raw.electronLayout };
@@ -275,11 +298,18 @@ export function resolveComposedConfig(raw) {
           ...(merged.lint?.rules || val.rules
             ? { rules: { ...(merged.lint?.rules ?? {}), ...(val.rules ?? {}) } }
             : {}),
+          ...(merged.lint?.changedRules || val.changedRules
+            ? { changedRules: { ...(merged.lint?.changedRules ?? {}), ...(val.changedRules ?? {}) } }
+            : {}),
           ...(merged.lint?.ignores || val.ignores
             ? { ignores: dedupeStrings([...(merged.lint?.ignores ?? []), ...(val.ignores ?? [])]) }
             : {}),
         };
         sources.lint = label;
+      } else if (key === "typecheck" && val && typeof val === "object" && !Array.isArray(val)) {
+        const prev = merged.typecheck && typeof merged.typecheck === "object" ? merged.typecheck : {};
+        merged.typecheck = { ...prev, ...val };
+        sources.typecheck = label;
       } else if (
         key === "verify" ||
         key === "integrity" ||
@@ -398,6 +428,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "verify",
   "integrity",
   "verifyDeps",
+  "typecheck",
   "openwrt",
 ]);
 
@@ -432,11 +463,12 @@ function findClosestKey(key) {
 }
 
 const NESTED_KNOWN_KEYS = {
-  lint: new Set(["level", "plugins", "rules", "ignores", "cmd"]),
+  lint: new Set(["level", "plugins", "rules", "changedLevel", "changedRules", "ignores", "cmd"]),
   verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
   integrity: new Set(["base", "strictCi"]),
   verifyDeps: new Set(["offline"]),
-  agents: new Set(["tools", "compact", "skillsDir"]),
+  typecheck: new Set(["enabled", "cmd", "tsconfig"]),
+  agents: new Set(["tools", "compact", "skillsDir", "maxLines", "maxBytes"]),
   dirs: new Set(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
   electronLayout: new Set(["main", "preload", "renderer"]),
 };
@@ -527,6 +559,31 @@ export function collectUnknownKeyWarnings(raw) {
         if (norm.includes("/") && !norm.startsWith("ui-guardrails/")) continue;
         if (!norm.startsWith("ui-guardrails/") && hasThirdPartyPlugins && /^[a-z0-9._-]+$/i.test(norm)) continue;
         warnings.push(`unknown lint rule '${ruleId}'`);
+      }
+    }
+    if (
+      raw.lint.changedLevel !== undefined &&
+      (typeof raw.lint.changedLevel !== "string" || !VALID_LEVELS.has(raw.lint.changedLevel.toLowerCase()))
+    ) {
+      warnings.push(
+        `invalid lint.changedLevel '${String(raw.lint.changedLevel)}' (expected: essential, recommended, strict)`,
+      );
+    }
+    if (raw.lint.changedRules && typeof raw.lint.changedRules === "object" && !Array.isArray(raw.lint.changedRules)) {
+      for (const ruleId of Object.keys(raw.lint.changedRules)) {
+        const norm = normalizeRuleId(ruleId);
+        if (isKnownGuardrailsRule(norm)) continue;
+        if (norm.includes("/") && !norm.startsWith("ui-guardrails/")) continue;
+        if (!norm.startsWith("ui-guardrails/") && hasThirdPartyPlugins && /^[a-z0-9._-]+$/i.test(norm)) continue;
+        warnings.push(`unknown lint.changedRules rule '${ruleId}'`);
+      }
+    }
+  }
+  if (raw.agents && typeof raw.agents === "object" && !Array.isArray(raw.agents)) {
+    for (const key of ["maxLines", "maxBytes"]) {
+      const val = raw.agents[key];
+      if (val !== undefined && (!Number.isInteger(val) || val <= 0)) {
+        warnings.push(`invalid agents.${key} '${String(val)}' (expected a positive integer)`);
       }
     }
   }
@@ -695,6 +752,10 @@ export function readConfigSync(root) {
     if (agCompactM) ag.compact = agCompactM[1] === "true";
     const agSkillsDir = readStringProp(agentsBlock[1], "skillsDir");
     if (agSkillsDir) ag.skillsDir = normalizeSkillsDir(agSkillsDir);
+    const agMaxLinesM = agentsBlock[1].match(/["']?maxLines["']?\s*:\s*(\d+)\b/);
+    if (agMaxLinesM && Number(agMaxLinesM[1]) > 0) ag.maxLines = Number(agMaxLinesM[1]);
+    const agMaxBytesM = agentsBlock[1].match(/["']?maxBytes["']?\s*:\s*(\d+)\b/);
+    if (agMaxBytesM && Number(agMaxBytesM[1]) > 0) ag.maxBytes = Number(agMaxBytesM[1]);
     if (Object.keys(ag).length) cfg.agents = ag;
     if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
     if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;

@@ -807,18 +807,268 @@ const noImpliedEval = {
   },
 };
 
+const noExplicitAny = {
+  meta: {
+    type: "problem",
+    docs: { description: "Disallow explicit TypeScript 'any' annotations" },
+    schema: [],
+    messages: {
+      any: "Avoid 'any' — it disables type checking. Use 'unknown' with a runtime type guard or schema parser.",
+    },
+  },
+  create(context) {
+    const filename = normalizePath(context.filename ?? context.getFilename());
+    if (isTestFile(filename)) return {};
+    return {
+      TSAnyKeyword(node) {
+        context.report({ node, messageId: "any" });
+      },
+    };
+  },
+};
+
+const noUnsafeCast = {
+  meta: {
+    type: "problem",
+    docs: { description: "Disallow 'as unknown as T' double casts and 'as never' casts" },
+    schema: [],
+    messages: {
+      doubleCast: "Avoid 'as unknown as T' double assertion. Fix the source type or validate with a runtime guard.",
+      asNever: "Avoid 'as never' cast. Narrow the type explicitly or fix the underlying contract.",
+    },
+  },
+  create(context) {
+    const filename = normalizePath(context.filename ?? context.getFilename());
+    if (isTestFile(filename)) return {};
+    return {
+      TSAsExpression(node) {
+        if (
+          node.expression?.type === "TSAsExpression" &&
+          node.expression.typeAnnotation?.type === "TSUnknownKeyword"
+        ) {
+          context.report({ node, messageId: "doubleCast" });
+        } else if (node.typeAnnotation?.type === "TSNeverKeyword") {
+          context.report({ node, messageId: "asNever" });
+        }
+      },
+    };
+  },
+};
+
+const EXCUSE_COMMENT_RE =
+  /\b(?:for now|temporary(?:ly)?|workaround|quick fix|hack|should be safe|should work|good enough|fix later|fixme|xxx)\b/i;
+
+const noExcuseComments = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Disallow workaround/excuse comments without an external URL or ticket id" },
+    schema: [
+      {
+        type: "object",
+        properties: { allowTicketId: { type: "boolean" } },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      excuse:
+        "Excuse comment '{{phrase}}' signals an untracked workaround. Fix the root cause or link a tracking issue (https:// URL).",
+    },
+  },
+  create(context) {
+    const sourceCode = context.sourceCode;
+    const allowTicketId = Boolean(context.options?.[0]?.allowTicketId);
+    return {
+      Program() {
+        for (const comment of sourceCode.getAllComments()) {
+          if (comment.type === "Shebang") continue;
+          const text = comment.value;
+          if (URL_RE.test(text)) continue;
+          if (allowTicketId && TICKET_ID_RE.test(text)) continue;
+          if (isSuppression(text) || isDirective(text) || isAllowedComment(text)) continue;
+          const m = text.match(EXCUSE_COMMENT_RE);
+          if (m) {
+            context.report({ loc: comment.loc, messageId: "excuse", data: { phrase: m[0] } });
+          }
+        }
+      },
+    };
+  },
+};
+
+const IPC_RENDERER_METHODS = new Set(["invoke", "send", "sendSync", "on", "once", "removeListener", "off"]);
+const IPC_MAIN_METHODS = new Set(["handle", "handleOnce", "on", "once", "removeHandler"]);
+
+function collectParamNames(fnNode) {
+  const names = new Set();
+  for (const param of fnNode?.params ?? []) {
+    if (param.type === "Identifier") names.add(param.name);
+    else if (param.type === "AssignmentPattern" && param.left?.type === "Identifier") names.add(param.left.name);
+  }
+  return names;
+}
+
+function findIpcDynamicForward(node, paramNames) {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findIpcDynamicForward(item, paramNames);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.type === "CallExpression") {
+    const c = unwrapExpr(node.callee);
+    const prop = getStaticMemberProp(c);
+    if (
+      c?.type === "MemberExpression" &&
+      c.object?.type === "Identifier" &&
+      c.object.name === "ipcRenderer" &&
+      prop &&
+      IPC_RENDERER_METHODS.has(prop)
+    ) {
+      const firstArg = unwrapExpr(node.arguments?.[0]);
+      if (firstArg?.type === "Identifier" && paramNames.has(firstArg.name)) {
+        return { node, method: prop, param: firstArg.name };
+      }
+    }
+  }
+  for (const key of Object.keys(node)) {
+    if (key === "parent" || key === "loc" || key === "range" || key === "tokens" || key === "comments") continue;
+    const v = node[key];
+    if (v && typeof v === "object") {
+      const hit = findIpcDynamicForward(v, paramNames);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+const noExposedIpcRenderer = {
+  meta: {
+    type: "problem",
+    docs: { description: "Disallow exposing raw ipcRenderer or arbitrary channel forwarders via contextBridge" },
+    schema: [],
+    messages: {
+      rawIpc:
+        "Do not expose raw 'ipcRenderer' via contextBridge.exposeInMainWorld. Expose narrow, typed functions per channel instead.",
+      dynamicChannel:
+        "Do not forward unvalidated parameter '{{param}}' into ipcRenderer.{{method}}() inside contextBridge.exposeInMainWorld. Hardcode or allowlist specific IPC channels.",
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const c = unwrapExpr(node.callee);
+        if (
+          c?.type !== "MemberExpression" ||
+          c.object?.type !== "Identifier" ||
+          c.object.name !== "contextBridge" ||
+          getStaticMemberProp(c) !== "exposeInMainWorld"
+        ) {
+          return;
+        }
+        const apiArg = unwrapExpr(node.arguments?.[1]);
+        if (!apiArg) return;
+        if (apiArg.type === "Identifier" && apiArg.name === "ipcRenderer") {
+          context.report({ node: apiArg, messageId: "rawIpc" });
+          return;
+        }
+        if (apiArg.type === "ObjectExpression") {
+          for (const prop of apiArg.properties ?? []) {
+            if (prop.type !== "Property") continue;
+            const val = unwrapExpr(prop.value);
+            if (!val) continue;
+            if (val.type === "Identifier" && val.name === "ipcRenderer") {
+              context.report({ node: val, messageId: "rawIpc" });
+            } else if (val.type === "ArrowFunctionExpression" || val.type === "FunctionExpression") {
+              const params = collectParamNames(val);
+              const hit = findIpcDynamicForward(val.body, params);
+              if (hit) {
+                context.report({
+                  node: hit.node,
+                  messageId: "dynamicChannel",
+                  data: { param: hit.param, method: hit.method },
+                });
+              }
+            }
+          }
+        }
+      },
+    };
+  },
+};
+
+const noRawIpcChannel = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Disallow hardcoded string literals as Electron IPC channel names" },
+    schema: [
+      {
+        type: "object",
+        properties: { allow: { type: "array", items: { type: "string" } } },
+        additionalProperties: false,
+      },
+    ],
+    messages: {
+      rawChannel:
+        "Avoid hardcoded IPC channel '{{channel}}' in {{target}}.{{method}}(). Define shared typed constants (e.g. IPC_CHANNELS.NAME).",
+    },
+  },
+  create(context) {
+    const filename = normalizePath(context.filename ?? context.getFilename());
+    if (isTestFile(filename)) return {};
+    const allow = new Set(Array.isArray(context.options?.[0]?.allow) ? context.options[0].allow : []);
+    return {
+      CallExpression(node) {
+        const c = unwrapExpr(node.callee);
+        if (c?.type !== "MemberExpression" || c.object?.type !== "Identifier") return;
+        const objName = c.object.name;
+        const method = getStaticMemberProp(c);
+        if (!method) return;
+        const isValidTarget =
+          (objName === "ipcRenderer" && IPC_RENDERER_METHODS.has(method)) ||
+          (objName === "ipcMain" && IPC_MAIN_METHODS.has(method));
+        if (!isValidTarget) return;
+        const firstArg = unwrapExpr(node.arguments?.[0]);
+        let channel = null;
+        if (firstArg?.type === "Literal" && typeof firstArg.value === "string") {
+          channel = firstArg.value;
+        } else if (
+          firstArg?.type === "TemplateLiteral" &&
+          firstArg.expressions.length === 0 &&
+          firstArg.quasis.length === 1
+        ) {
+          channel = firstArg.quasis[0].value.cooked ?? firstArg.quasis[0].value.raw;
+        }
+        if (channel !== null && !allow.has(channel)) {
+          context.report({
+            node: firstArg,
+            messageId: "rawChannel",
+            data: { channel, target: objName, method },
+          });
+        }
+      },
+    };
+  },
+};
+
 const plugin = {
   meta: { name: "ui-guardrails", version: "0.3.1" },
   rules: {
     "no-explanatory-comments": noExplanatoryComments,
     "no-suppression-comments": noSuppressionComments,
+    "no-excuse-comments": noExcuseComments,
     "electron-boundary": electronBoundary,
+    "no-exposed-ipc-renderer": noExposedIpcRenderer,
+    "no-raw-ipc-channel": noRawIpcChannel,
     "ui-layer-boundary": uiLayerBoundary,
     "no-product-use-effect": noProductUseEffect,
     "no-danger": noDanger,
     "no-implied-eval": noImpliedEval,
     "no-math-random": noMathRandom,
     "no-unsafe-type-escape": noUnsafeTypeEscape,
+    "no-explicit-any": noExplicitAny,
+    "no-unsafe-cast": noUnsafeCast,
     "no-sync-ipc-and-exec": noSyncIpcAndExec,
     "no-raw-timers": noRawTimers,
     "no-raw-json-parse": noRawJsonParse,
