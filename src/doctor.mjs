@@ -1325,7 +1325,8 @@ export async function runLint(root, options = {}) {
   }
 
   if (useChanged && changedJsFiles.length === 0) {
-    parts.push("SKIP  guardrails eslint (changed) — 0 changed JS/TS files (try --base <ref> to check committed changes)");
+    const skipLabel = findOxlintRunner(root)?.label ?? "eslint";
+    parts.push(`SKIP  guardrails ${skipLabel} (changed) — 0 changed JS/TS files (try --base <ref> to check committed changes)`);
     return { text: parts.join("\n"), exitCode: code, rules };
   }
 

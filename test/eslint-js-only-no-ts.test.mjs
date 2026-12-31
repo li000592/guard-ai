@@ -198,6 +198,8 @@ if (args.includes("--print-config")) {
     });
     assert.equal(fs.existsSync(callLog), false, "dry-run must not spawn oxlint");
     assert.ok(dry.text.includes("dry-run:"));
+    const dryEslintPlan = dry.plan.plans.find((p) => p.rel === "eslint.config.guardrails.mjs");
+    assert.match(dryEslintPlan?.note ?? "", /skipped if oxlint parity gate passes \(not spawned during --dry-run\)/);
 
     const real = runInit(dir, {
       dryRun: false,
@@ -211,6 +213,40 @@ if (args.includes("--print-config")) {
     assert.match(eslintPlan?.note ?? "", /parity gate active/);
     assert.equal(fs.existsSync(path.join(dir, "eslint.config.guardrails.mjs")), false);
     assert.equal(fs.existsSync(callLog), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gai lint --changed reports actual runner label (oxlint / vp lint / eslint) when 0 JS/TS files changed", async () => {
+  const { runLint } = await import("../src/doctor.mjs");
+  const { spawnSync } = await import("node:child_process");
+  const dir = makeTemp("gai-skip-label-");
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: dir });
+    spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    spawnSync("git", ["config", "user.name", "Tester"], { cwd: dir });
+    spawnSync("git", ["config", "commit.gpgsign", "false"], { cwd: dir });
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "skip-lbl", type: "module" }));
+    fs.writeFileSync(path.join(dir, "src", "index.js"), "export const x = 1;\n");
+    spawnSync("git", ["add", "."], { cwd: dir });
+    spawnSync("git", ["commit", "-q", "-m", "initial"], { cwd: dir });
+
+    const eslintSkip = await runLint(dir, { changed: true });
+    assert.match(eslintSkip.text, /SKIP\s+guardrails eslint \(changed\)/);
+
+    const binDir = path.join(dir, "node_modules", ".bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, "oxlint"), "#!/usr/bin/env node\n");
+    fs.writeFileSync(path.join(binDir, "oxlint.cmd"), "@echo off\r\n");
+    const oxSkip = await runLint(dir, { changed: true });
+    assert.match(oxSkip.text, /SKIP\s+guardrails oxlint \(changed\)/);
+
+    fs.writeFileSync(path.join(binDir, "vp"), "#!/usr/bin/env node\n");
+    fs.writeFileSync(path.join(binDir, "vp.cmd"), "@echo off\r\n");
+    const vpSkip = await runLint(dir, { changed: true });
+    assert.match(vpSkip.text, /SKIP\s+guardrails vp lint \(changed\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -967,26 +967,31 @@ export function buildPlan(root, options = {}) {
       Boolean(cfg.allowTicketId),
     );
     let skipOptionalEslint = false;
+    let dryRunParityNote = null;
     let oxRunner = null;
-    if (!exists(eslintAbs) && !force && !options.dryRun) {
+    if (!exists(eslintAbs) && !force) {
       const hasOxlintConfig =
         Boolean(info.linter?.oxlint) ||
         OXLINT_OR_VITE_CONFIGS.some((f) => exists(path.join(root, f)));
       if (hasOxlintConfig) {
         oxRunner = findOxlintRunner(root);
         if (oxRunner) {
-          const requiredRules = buildGuardrailsRules({
-            stackKind: info.stack.kind,
-            dirs: info.dirs,
-            level: cfg.lint?.level,
-            strictReact,
-            strict,
-            explanatoryComments,
-            ruleOverrides: cfg.lint?.rules,
-            allowTicketId: Boolean(cfg.allowTicketId),
-            plugins: cfg.lint?.plugins,
-          });
-          skipOptionalEslint = Boolean(tryRunOxlintGuardrails(root, requiredRules, oxRunner).used);
+          if (options.dryRun) {
+            dryRunParityNote = `skipped if ${oxRunner.label} parity gate passes (not spawned during --dry-run)`;
+          } else {
+            const requiredRules = buildGuardrailsRules({
+              stackKind: info.stack.kind,
+              dirs: info.dirs,
+              level: cfg.lint?.level,
+              strictReact,
+              strict,
+              explanatoryComments,
+              ruleOverrides: cfg.lint?.rules,
+              allowTicketId: Boolean(cfg.allowTicketId),
+              plugins: cfg.lint?.plugins,
+            });
+            skipOptionalEslint = Boolean(tryRunOxlintGuardrails(root, requiredRules, oxRunner).used);
+          }
         }
       }
     }
@@ -1004,6 +1009,14 @@ export function buildPlan(root, options = {}) {
         contents: eslintSource,
         kind: "managed",
         note: "upgraded generated config to load guard-ai/eslint-plugin",
+      });
+    } else if (dryRunParityNote) {
+      plans.push({
+        rel: eslintRel,
+        action: "create",
+        contents: eslintSource,
+        kind: "managed",
+        note: dryRunParityNote,
       });
     } else {
       planWrite(plans, root, eslintRel, eslintSource, manifest, force);
