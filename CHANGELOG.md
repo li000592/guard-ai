@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-31
+
 ### Fixed
 - **Cross-platform `npm test` on Windows Node 20**: expand `test/*.test.mjs` inside `scripts/run-tests.mjs` instead of relying on shell/Node-21+ glob expansion, fixing `Could not find 'D:\a\guard-ai\guard-ai\test\*.test.mjs'` on `windows-latest` Node 20 CI.
 - **Pure JS/JSX optional TypeScript parser & `init`/`upgrade` symmetry**: add `resolveBundledTsParser(cwd, { optional: true })` and fall back to ESLint's Espree parser when no TS files or optional TS peers are present, split JS/JSX and TS blocks in `renderEslintConfigSource()`, skip regenerating `.guardrails/instructions/electron-*.md` when all enabled tool-scoped Electron instructions already exist, and skip creating `eslint.config.guardrails.mjs` when an existing oxlint/vite config passes the parity gate (never spawning `vp`/`oxlint` during `--dry-run`).
