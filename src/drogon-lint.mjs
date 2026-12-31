@@ -75,7 +75,7 @@ const ASYNC_CALLEES = new Set([
 const CALL_PREFIX = new Set(["return", "co_return", "co_await", "co_yield"]);
 const CONTROL_KEYWORDS = new Set(["if", "for", "while", "switch", "catch"]);
 
-function walkCppFiles(root) {
+function walkCppFiles(root, ignores = []) {
   const out = [];
   const stack = [root];
   while (stack.length) {
@@ -90,10 +90,10 @@ function walkCppFiles(root) {
       const abs = path.join(cur, ent.name);
       const rel = path.relative(root, abs).split(path.sep).join("/");
       if (ent.isDirectory()) {
-        if (!isIgnoredCppPath(rel + "/")) stack.push(abs);
+        if (!isIgnoredCppPath(rel + "/", ignores)) stack.push(abs);
         continue;
       }
-      if (isCppPath(rel) && !isIgnoredCppPath(rel)) out.push({ abs, rel });
+      if (isCppPath(rel) && !isIgnoredCppPath(rel, ignores)) out.push({ abs, rel });
     }
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
@@ -959,7 +959,8 @@ function resolveLintOptions(root, options = {}) {
       : cfg.multiProduct !== undefined
         ? Boolean(cfg.multiProduct)
         : detectMultiProduct(root, dirs);
-  return { dirs, multiProduct };
+  const ignores = options.ignores !== undefined ? options.ignores : (cfg.ignores ?? []);
+  return { dirs, multiProduct, ignores };
 }
 
 export function runDrogonLint(root, options = {}) {
@@ -967,7 +968,20 @@ export function runDrogonLint(root, options = {}) {
   const findings = [];
   const lintOpts = resolveLintOptions(root, options);
   const cmakeCache = new Map();
-  const files = walkCppFiles(root);
+  const files = Array.isArray(options.files)
+    ? options.files
+        .map((entry) => {
+          const raw = String(entry ?? "").trim();
+          if (!raw) return null;
+          const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+          const rel = path.relative(root, abs).split(path.sep).join("/");
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+          if (!fs.existsSync(abs) || !isCppPath(rel) || isIgnoredCppPath(rel, lintOpts.ignores)) return null;
+          return { abs, rel };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.rel.localeCompare(b.rel))
+    : walkCppFiles(root, lintOpts.ignores);
   for (const file of files) {
     const source = fs.readFileSync(file.abs, "utf8");
     const checkStdoutLogging =

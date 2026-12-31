@@ -143,6 +143,7 @@ function normalizeSingleLayer(raw) {
   if (typeof raw.cppDir === "string" && raw.cppDir.trim()) cfg.cppDir = raw.cppDir.trim();
   if (typeof raw.lintCmd === "string" && raw.lintCmd.trim()) cfg.lintCmd = raw.lintCmd.trim();
   if (Array.isArray(raw.ignores)) cfg.ignores = dedupeStrings(raw.ignores);
+  if (raw.scope === "all" || raw.scope === "changed") cfg.scope = raw.scope;
   if (Array.isArray(raw.customRules)) cfg.customRules = raw.customRules.map((r) => (r && typeof r === "object" ? { ...r } : r));
   if (Array.isArray(raw.boundaries)) cfg.boundaries = raw.boundaries.map((b) => (b && typeof b === "object" ? { ...b } : b));
   if (raw.lint && typeof raw.lint === "object") {
@@ -389,6 +390,7 @@ const KNOWN_CONFIG_KEYS = new Set([
   "cppDir",
   "lintCmd",
   "ignores",
+  "scope",
   "dirs",
   "electronLayout",
   "customRules",
@@ -653,6 +655,8 @@ export function readConfigSync(root) {
 
   const ignores = readStringArrayProp(text, "ignores");
   if (ignores) cfg.ignores = ignores;
+  const scopeM = text.match(/["']?scope["']?\s*:\s*["'](all|changed)["']/);
+  if (scopeM) cfg.scope = scopeM[1];
 
   const dirsBlock = text.match(/["']?dirs["']?\s*:\s*\{([\s\S]*?)\}/);
   if (dirsBlock) {

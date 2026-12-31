@@ -26,6 +26,7 @@ import {
 } from "./diagnostics.mjs";
 import { buildGuardrailsRules } from "./rules-preset.mjs";
 import { findOxlintRunner, tryRunOxlintGuardrails, validateElectronLayoutPaths } from "./oxlint-gate.mjs";
+import { collectChangedFiles } from "./changed-files.mjs";
 import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
@@ -1119,6 +1120,17 @@ export async function runLint(root, options = {}) {
   const explanatoryComments = Boolean(cfg.explanatoryComments);
   const baseline = loadBaseline(root);
   const useStrict = strict || Boolean(baseline?.strict);
+  const useChanged =
+    options?.changed === true || (options?.changed === undefined && cfg.scope === "changed");
+  const changedFiles = useChanged
+    ? collectChangedFiles(root, { base: options?.base ?? cfg?.integrity?.base, staged: Boolean(options?.staged) })
+    : null;
+  const changedJsFiles = changedFiles
+    ? changedFiles.filter((f) => /\.(?:[cm]?[jt]sx?)$/i.test(f))
+    : null;
+  const changedCppFiles = changedFiles
+    ? changedFiles.filter((f) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|inl)$/i.test(f))
+    : null;
 
   if (caps.js && info.stack.kind === "electron" && (cfg.electronLayout || cfg.dirs)) {
     const layoutIssues = validateElectronLayoutPaths(root, cfg.electronLayout ?? cfg.dirs);
@@ -1151,7 +1163,7 @@ export async function runLint(root, options = {}) {
     }
   }
 
-  const runner = caps.js ? findOxlintRunner(root) : null;
+  const runner = caps.js && (!useChanged || (changedJsFiles && changedJsFiles.length > 0)) ? findOxlintRunner(root) : null;
   let oxGate = { used: false, reasons: [] };
   if (runner) {
     const requiredRules = buildGuardrailsRules({
@@ -1181,7 +1193,15 @@ export async function runLint(root, options = {}) {
   }
 
   if (caps.cpp) {
-    const cppRes = runDrogonLint(root, { dirs: cfg.dirs, multiProduct: cfg.multiProduct, userConfig: cfg });
+    const cppRes = useChanged && changedCppFiles.length === 0
+      ? { findings: [], fail: 0, warn: 0, exitCode: 0, text: "PASS  drogon lint (changed) — 0 changed C++ files" }
+      : runDrogonLint(root, {
+          dirs: cfg.dirs,
+          multiProduct: cfg.multiProduct,
+          ignores: cfg.ignores,
+          ...(useChanged ? { files: changedCppFiles } : {}),
+          userConfig: cfg,
+        });
     parts.push(cppRes.text);
     if (Array.isArray(cppRes.findings)) {
       for (const f of cppRes.findings) {
@@ -1196,7 +1216,13 @@ export async function runLint(root, options = {}) {
   }
 
   if (caps.cpp && cfg.openwrt !== false) {
-    const owRes = runOpenWrtLint(root, { uciWriter: cfg.dirs?.uciWriter });
+    const owRes = useChanged && changedCppFiles.length === 0
+      ? { skipped: true, findings: [], fail: 0, warn: 0, exitCode: 0, text: "" }
+      : runOpenWrtLint(root, {
+          uciWriter: cfg.dirs?.uciWriter,
+          ignores: cfg.ignores,
+          ...(useChanged ? { files: changedCppFiles } : {}),
+        });
     if (!owRes.skipped) {
       parts.push(owRes.text);
       for (const f of owRes.findings) {
@@ -1267,6 +1293,11 @@ export async function runLint(root, options = {}) {
     };
   }
 
+  if (useChanged && changedJsFiles.length === 0) {
+    parts.push("PASS  guardrails eslint (changed) — 0 changed JS/TS files");
+    return { text: parts.join("\n"), exitCode: code, rules };
+  }
+
   if (!exists(lintConfig)) {
     parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
     return { text: parts.join("\n"), exitCode: 1 };
@@ -1301,7 +1332,8 @@ export async function runLint(root, options = {}) {
     overrideConfigFile: true,
     overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
   });
-  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(["."]));
+  const lintTargets = useChanged ? changedJsFiles : ["."];
+  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(lintTargets));
   const diagnostics = normalizeEslintResults(root, results);
   rules.push(...diagnosticsToTelemetryRules(diagnostics));
   const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
@@ -1435,9 +1467,19 @@ export async function runCheck(root, options = {}) {
   const effectiveBase = options?.base ?? cfg?.integrity?.base;
   const strictCi = Boolean(options?.strictCi ?? cfg?.integrity?.strictCi);
 
+  const useChanged =
+    options?.changed === true || (options?.changed === undefined && cfg.scope === "changed");
+  const changedForCheck = useChanged
+    ? collectChangedFiles(root, { base: effectiveBase, staged: Boolean(options?.staged) })
+    : null;
   const lintRes = skipSet.has("lint")
     ? { text: "SKIP  lint — skipped via --skip", exitCode: 0, rules: [] }
-    : await runLint(root, { userConfig: cfg });
+    : await runLint(root, {
+        userConfig: cfg,
+        changed: useChanged,
+        base: effectiveBase,
+        staged: Boolean(options?.staged),
+      });
   parts.push(lintRes.text);
   if (lintRes.exitCode !== 0) code = 1;
 
@@ -1508,20 +1550,27 @@ export async function runCheck(root, options = {}) {
       }
     }
 
-    const ev = inspectEvidence(root, cfg, { base: effectiveBase, env: options?.env });
-    if (ev.status === "ok" || ev.status === "fresh") {
-      parts.push(`PASS  verification evidence — ${ev.detail}`);
-    } else if (ev.status === "missing") {
-      const nextCmd = resolveVerifyHarness(cfg).screenshotHint;
-      parts.push(`TODO  verification evidence — ${ev.detail} (next: run ${nextCmd})`);
+    const hasChangedUi = !useChanged || (changedForCheck ?? []).some((f) => /\.(?:jsx|tsx|vue|svelte|css|scss|less|html)$/i.test(f));
+    if (skipSet.has("evidence")) {
+      parts.push("SKIP  verification evidence — skipped via --skip");
+    } else if (!hasChangedUi) {
+      parts.push("PASS  verification evidence — no changed UI/render files");
     } else {
-      parts.push(`FAIL  verification evidence — ${ev.detail}`);
-      rules.push({
-        ruleId: ev.status === "stale" || ev.status === "missing-image" ? "verify/stale-ui-evidence" : "verify/missing-evidence",
-        severity: "error",
-        file: ev.latestUi?.rel ?? ev.evidenceDir ?? ".guardrails/evidence/",
-      });
-      code = 1;
+      const ev = inspectEvidence(root, cfg, { base: effectiveBase, env: options?.env });
+      if (ev.status === "ok" || ev.status === "fresh") {
+        parts.push(`PASS  verification evidence — ${ev.detail}`);
+      } else if (ev.status === "missing") {
+        const nextCmd = resolveVerifyHarness(cfg).screenshotHint;
+        parts.push(`TODO  verification evidence — ${ev.detail} (next: run ${nextCmd})`);
+      } else {
+        parts.push(`FAIL  verification evidence — ${ev.detail}`);
+        rules.push({
+          ruleId: ev.status === "stale" || ev.status === "missing-image" ? "verify/stale-ui-evidence" : "verify/missing-evidence",
+          severity: "error",
+          file: ev.latestUi?.rel ?? ev.evidenceDir ?? ".guardrails/evidence/",
+        });
+        code = 1;
+      }
     }
 
     if (cfg?.verify?.doctorCmd) {

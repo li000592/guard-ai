@@ -8,7 +8,7 @@ const WRITE_API_RE = /\b(?:std::ofstream|ofstream)\b|\b(?:fopen|std::filesystem:
 const UCI_CMD_RE = /aircraft\/uci\/cmd\//;
 const RETAIN_TRUE_RE = /,\s*true\s*\)|retained\s*[:=]\s*true|retain\s*[:=]\s*true/i;
 
-function walkFiles(root) {
+function walkFiles(root, ignores = []) {
   const out = [];
   const stack = [root];
   while (stack.length) {
@@ -23,10 +23,10 @@ function walkFiles(root) {
       const abs = path.join(cur, ent.name);
       const rel = path.relative(root, abs).split(path.sep).join("/");
       if (ent.isDirectory()) {
-        if (!isIgnoredCppPath(rel + "/")) stack.push(abs);
+        if (!isIgnoredCppPath(rel + "/", ignores)) stack.push(abs);
         continue;
       }
-      if (!isIgnoredCppPath(rel)) out.push({ abs, rel });
+      if (!isIgnoredCppPath(rel, ignores)) out.push({ abs, rel });
     }
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
@@ -55,7 +55,21 @@ export function isOpenWrtRepo(root, files = null) {
 
 export function runOpenWrtLint(root, options = {}) {
   const start = Date.now();
-  const files = walkFiles(root);
+  const ignores = Array.isArray(options.ignores) ? options.ignores : [];
+  const files = Array.isArray(options.files)
+    ? options.files
+        .map((entry) => {
+          const raw = String(entry ?? "").trim();
+          if (!raw) return null;
+          const abs = path.isAbsolute(raw) ? raw : path.resolve(root, raw);
+          const rel = path.relative(root, abs).split(path.sep).join("/");
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+          if (!fs.existsSync(abs) || isIgnoredCppPath(rel, ignores)) return null;
+          return { abs, rel };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.rel.localeCompare(b.rel))
+    : walkFiles(root, ignores);
   const enabled = options.force === true || isOpenWrtRepo(root, files);
   if (!enabled) {
     return { skipped: true, findings: [], fail: 0, warn: 0, exitCode: 0, text: "" };

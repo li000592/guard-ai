@@ -232,7 +232,12 @@ async function main() {
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     /** @type {any} */
-    const res = await runLint(root, { userConfig });
+    const res = await runLint(root, {
+      userConfig,
+      changed: opts.changed ? true : undefined,
+      base: opts.base ?? userConfig?.integrity?.base,
+      staged: opts.staged,
+    });
     const rec = appendAutoLog(
       root,
       { cmd: "lint", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },
@@ -341,7 +346,13 @@ async function main() {
     const { config: userConfig } = await loadUserConfig(root);
     const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
-    const res = await runCheck(root, { base: effectiveBase, staged: opts.staged, skip: opts.skip, userConfig });
+    const res = await runCheck(root, {
+      base: effectiveBase,
+      staged: opts.staged,
+      changed: opts.changed ? true : undefined,
+      skip: opts.skip,
+      userConfig,
+    });
     const rec = appendAutoLog(
       root,
       { cmd: "check", exitCode: res.exitCode, durationMs: Date.now() - startMs, rules: res.rules ?? [] },

@@ -42,6 +42,7 @@ export function parseArgs(argv) {
       msg: null,
       offline: false,
       local: undefined,
+      changed: false,
     };
   }
   const cmd = args[0];
@@ -74,6 +75,7 @@ export function parseArgs(argv) {
     msg: null,
     offline: false,
     local: undefined,
+    changed: false,
   };
   const positionals = [];
   for (let i = 1; i < args.length; i++) {
@@ -97,12 +99,13 @@ export function parseArgs(argv) {
     else if (a === "--no-agent") opts.agent = false;
     else if (a === "--no-verify") opts.verify = false;
     else if (a === "--staged") opts.staged = true;
+    else if (a === "--changed") opts.changed = true;
     else if (a === "--force") opts.force = true;
     else if (a === "--skip" || a.startsWith("--skip=")) {
       const val = a === "--skip" ? args[i + 1] : a.slice("--skip=".length);
       if (!val || (a === "--skip" && val.startsWith("-"))) throw new CliUsageError("--skip requires a check name");
       if (a === "--skip") i += 1;
-      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs"]);
+      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs", "evidence"]);
       for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
         if (!ALLOWED_SKIP.has(s)) {
           throw new CliUsageError(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
