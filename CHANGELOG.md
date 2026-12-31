@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-31
+
 ### Added
 - **Opt-in `tsc --noEmit` integration (`typecheck`)**: enable via `typecheck: true`, `typecheck: { cmd, tsconfig }`, or `--typecheck` / `--no-typecheck` in `gai check` (skippable via `--skip typecheck`); parses TypeScript errors into normalized `tsc/TSXXXX` findings.
 - **Clean committed-tree check mode (`gai check --committed`)**: extracts `HEAD` into a temp directory via `git archive` (`src/committed-tree.mjs`), runs `lint` / `typecheck` / `verify` / `docs` against the committed tree (forwarding `--changed` file lists from the real repo root), runs `integrity` against the real git repo, and removes the temp directory on exit.
