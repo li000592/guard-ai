@@ -26,6 +26,7 @@ import {
 } from "./diagnostics.mjs";
 import { buildGuardrailsRules } from "./rules-preset.mjs";
 import { findOxlintRunner, tryRunOxlintGuardrails, validateElectronLayoutPaths } from "./oxlint-gate.mjs";
+import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
 import { runOpenWrtLint } from "./openwrt-lint.mjs";
@@ -824,30 +825,21 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
       add("PASS", "ESLint config", "eslint.config.guardrails.mjs");
     }
     if (info.stack.kind === "electron") {
-      const domains = ["electron-main", "electron-preload-ipc", "electron-renderer"];
-      const adapterMap = {
-        copilot: (id) => `.github/instructions/${id}.instructions.md`,
-        cursor: (id) => `.cursor/rules/${id}.mdc`,
-        claude: (id) => `.claude/rules/${id}.md`,
-      };
-      const enabledAdapters = tools.filter((t) => Object.prototype.hasOwnProperty.call(adapterMap, t));
-      const allCanonical = domains.every((id) => exists(path.join(root, ".guardrails/instructions", id + ".md")));
-      const allToolScoped =
-        enabledAdapters.length > 0 &&
-        domains.every((id) => enabledAdapters.every((t) => exists(path.join(root, adapterMap[t](id)))));
+      const toolScoped = hasToolScopedElectronInstructions(root, tools);
+      const allCanonical = ELECTRON_DOMAINS.every((id) => exists(path.join(root, ".guardrails/instructions", id + ".md")));
       if (allCanonical) {
         add("PASS", "Electron instructions", "path-scoped main/preload/renderer contracts");
-      } else if (allToolScoped) {
+      } else if (toolScoped.ok) {
         add(
           "PASS",
           "Electron instructions",
-          `tool-scoped main/preload/renderer contracts (${enabledAdapters.join(", ")})`,
+          `tool-scoped main/preload/renderer contracts (${toolScoped.adapters.join(", ")})`,
         );
       } else {
-        const missing = domains.filter(
+        const missing = ELECTRON_DOMAINS.filter(
           (id) =>
             !exists(path.join(root, ".guardrails/instructions", id + ".md")) &&
-            !(enabledAdapters.length > 0 && enabledAdapters.every((t) => exists(path.join(root, adapterMap[t](id))))),
+            !(toolScoped.adapters.length > 0 && toolScoped.adapters.every((t) => exists(path.join(root, ELECTRON_TOOL_ADAPTERS[t](id))))),
         );
         add("FAIL", "Electron instructions", "missing " + missing.join(", "));
       }

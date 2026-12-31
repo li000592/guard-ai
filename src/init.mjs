@@ -20,7 +20,9 @@ import {
 import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSync, renderConfigSource, resolveCopilotSkillsDir } from "./config.mjs";
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILL_IDS, renderSkills } from "./prompts.mjs";
-import { electronInstructionFiles, electronInstructionRouteLines } from "./electron-instructions.mjs";
+import { electronInstructionFiles, electronInstructionRouteLines, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
+import { findOxlintRunner, tryRunOxlintGuardrails } from "./oxlint-gate.mjs";
+import { buildGuardrailsRules } from "./rules-preset.mjs";
 import { isYamlFeaturesPath, resolveVerifyHarness } from "./verify-harness.mjs";
 
 export { detectExistingTools };
@@ -805,7 +807,17 @@ export function buildPlan(root, options = {}) {
         }
       }
     }
+    const skipCanonicalElectron = !force && hasToolScopedElectronInstructions(root, tools).ok;
     for (const file of electronInstructionFiles(info, tools)) {
+      if (skipCanonicalElectron && file.rel.startsWith(".guardrails/instructions/")) {
+        plans.push({
+          rel: file.rel,
+          action: "skip-existing",
+          kind: "agent",
+          note: "tool-scoped Electron instruction files already present",
+        });
+        continue;
+      }
       planWrite(plans, root, file.rel, file.contents, manifest, force);
     }
   }
@@ -843,7 +855,38 @@ export function buildPlan(root, options = {}) {
       cfg.ignores,
       Boolean(cfg.allowTicketId),
     );
-    if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
+    let skipOptionalEslint = false;
+    let oxRunner = null;
+    if (!exists(eslintAbs) && !force && !options.dryRun) {
+      const hasOxlintConfig =
+        Boolean(info.linter?.oxlint) ||
+        OXLINT_OR_VITE_CONFIGS.some((f) => exists(path.join(root, f)));
+      if (hasOxlintConfig) {
+        oxRunner = findOxlintRunner(root);
+        if (oxRunner) {
+          const requiredRules = buildGuardrailsRules({
+            stackKind: info.stack.kind,
+            dirs: info.dirs,
+            level: cfg.lint?.level,
+            strictReact,
+            strict,
+            explanatoryComments,
+            ruleOverrides: cfg.lint?.rules,
+            allowTicketId: Boolean(cfg.allowTicketId),
+            plugins: cfg.lint?.plugins,
+          });
+          skipOptionalEslint = Boolean(tryRunOxlintGuardrails(root, requiredRules, oxRunner).used);
+        }
+      }
+    }
+    if (skipOptionalEslint && oxRunner) {
+      plans.push({
+        rel: eslintRel,
+        action: "skip-existing",
+        kind: "managed",
+        note: `optional (${oxRunner.label} parity gate active)`,
+      });
+    } else if (exists(eslintAbs) && !force && isLegacyGuardrailsEslintConfig(readText(eslintAbs))) {
       plans.push({
         rel: eslintRel,
         action: "overwrite",
@@ -1006,6 +1049,22 @@ export function buildPlan(root, options = {}) {
 
   return { info, caps, kind, presets, openwrt, plans, strictReact, burnIn, tools, manifest, multiProduct };
 }
+
+const OXLINT_OR_VITE_CONFIGS = [
+  ".oxlintrc.json",
+  "oxlint.json",
+  ".oxlintrc.jsonc",
+  "vite.config.ts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+  "vite.config.mts",
+  "electron.vite.config.ts",
+  "electron.vite.config.js",
+  "electron.vite.config.mjs",
+  "electron.vite.config.cjs",
+  "electron.vite.config.mts",
+];
 
 const PRETTIER_CONFIG_FILES = [
   ".prettierrc",

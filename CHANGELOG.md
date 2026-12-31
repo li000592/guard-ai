@@ -9,6 +9,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 ## [Unreleased]
 
 ### Fixed
+- **Cross-platform `npm test` on Windows Node 20**: expand `test/*.test.mjs` inside `scripts/run-tests.mjs` instead of relying on shell/Node-21+ glob expansion, fixing `Could not find 'D:\a\guard-ai\guard-ai\test\*.test.mjs'` on `windows-latest` Node 20 CI.
+- **Pure JS/JSX optional TypeScript parser & `init`/`upgrade` symmetry**: add `resolveBundledTsParser(cwd, { optional: true })` and fall back to ESLint's Espree parser when no TS files or optional TS peers are present, split JS/JSX and TS blocks in `renderEslintConfigSource()`, skip regenerating `.guardrails/instructions/electron-*.md` when all enabled tool-scoped Electron instructions already exist, and skip creating `eslint.config.guardrails.mjs` when an existing oxlint/vite config passes the parity gate (never spawning `vp`/`oxlint` during `--dry-run`).
 - **Windows 8.3 short-path normalization**: use `fs.realpathSync.native()` in `realPath()` so short temp paths (`RUNNER~1`) match Git's canonical paths (`runneradmin`) when checking `root !== gitRoot` across `detectExistingTools`, CI workflow skipping, and Copilot placement warnings.
 - **Windows CRLF template substitution & shell shims**: match `\r?\n` for `{{MULTI_PRODUCT_RULES}}` in `renderDrogonRules()`, run `npm` via `shell: process.platform === "win32"` in `scripts/prepare-release.mjs`, and execute `.cmd`/`.bat` wrappers (`clang-tidy`, `oxlint`, `vp`, `vpr`) via `shell` on Windows.
 

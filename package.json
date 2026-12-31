@@ -36,7 +36,7 @@
     "RELEASING.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit",
     "release:check": "node scripts/release-check.mjs",
     "release:prepare": "node scripts/prepare-release.mjs"

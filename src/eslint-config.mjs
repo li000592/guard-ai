@@ -58,8 +58,42 @@ export function resolveSupportedTypescriptPath(cwd = null) {
   );
 }
 
-export function resolveBundledTsParser(cwd = null) {
-  const tsPath = resolveSupportedTypescriptPath(cwd);
+const TS_EXT_RE = /\.(?:[cm]?ts|tsx)$/i;
+const TS_SCAN_SKIP = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", ".nuxt", "out"]);
+
+function hasTypeScriptFiles(root, maxVisited = 2000) {
+  if (!root || !fs.existsSync(root)) return false;
+  const stack = [root];
+  let visited = 0;
+  while (stack.length > 0 && visited < maxVisited) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      visited += 1;
+      if (entry.isDirectory()) {
+        if (!TS_SCAN_SKIP.has(entry.name)) stack.push(path.join(dir, entry.name));
+      } else if (entry.isFile() && TS_EXT_RE.test(entry.name)) {
+        return true;
+      }
+      if (visited >= maxVisited) break;
+    }
+  }
+  return false;
+}
+
+export function resolveBundledTsParser(cwd = null, options = {}) {
+  let tsPath;
+  try {
+    tsPath = resolveSupportedTypescriptPath(cwd);
+  } catch (err) {
+    if (options?.optional) return null;
+    throw err;
+  }
   const originalResolve = Module._resolveFilename;
   Module._resolveFilename = function resolveTypescriptForParser(request, parent, isMain, options) {
     if (request === "typescript") return tsPath;
@@ -75,6 +109,7 @@ export function resolveBundledTsParser(cwd = null) {
       throw firstErr;
     }
   } catch (err) {
+    if (options?.optional) return null;
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
       `Failed to load @typescript-eslint/parser: ${message}. Install optional peers with \`npm i -D eslint @typescript-eslint/parser "typescript@<7"\` or use Oxlint via \`guard-ai/oxlint\`.`,
@@ -109,12 +144,27 @@ export function buildEslintConfigObject(
       plugins: extraPlugins,
     }),
   };
-  const tsParser = resolveBundledTsParser(info.root);
+  const ignores = buildEffectiveIgnores(info.root, extraIgnores);
+  const tsParser = resolveBundledTsParser(info.root, { optional: true });
+  if (tsParser) {
+    return {
+      files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+      ignores,
+      languageOptions: {
+        parser: tsParser,
+        parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
+      },
+      plugins: { "ui-guardrails": pluginImpl, ...extraPlugins },
+      rules,
+    };
+  }
+  if (info.ts === true || hasTypeScriptFiles(info.root)) {
+    resolveBundledTsParser(info.root);
+  }
   return {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    ignores: buildEffectiveIgnores(info.root, extraIgnores),
+    files: ["**/*.{js,mjs,cjs,jsx}"],
+    ignores,
     languageOptions: {
-      parser: tsParser,
       parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
     },
     plugins: { "ui-guardrails": pluginImpl, ...extraPlugins },
@@ -156,30 +206,44 @@ export function renderEslintConfigSource(
   return `import guardrails from "guard-ai/eslint-plugin";
 import { resolveBundledTsParser } from "guard-ai/eslint-config";
 
-const tsParser = resolveBundledTsParser();
+const tsParser = resolveBundledTsParser(null, { optional: true });
 
-${layoutLine}const config = [
+${layoutLine}const rules = {
+  "no-empty": ["error", { allowEmptyCatch: false }],
+  "no-eval": "error",
+  "no-implied-eval": "off",
+${comments}  "ui-guardrails/no-implied-eval": "error",
+  "ui-guardrails/no-suppression-comments": ${
+    allowTicketId ? '["error", { allowTicketId: true }]' : '"error"'
+  },
+  "ui-guardrails/ui-layer-boundary": "error",
+  "ui-guardrails/no-danger": "error",
+  "ui-guardrails/no-sync-ipc-and-exec": "error",
+${strictLines}${boundary}${effect}};
+
+const config = [
   { ignores: ${ignores} },
   {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    files: ["**/*.{js,mjs,cjs,jsx}"],
     languageOptions: {
-      parser: tsParser,
       parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
     },
     plugins: { "ui-guardrails": guardrails },
-    rules: {
-      "no-empty": ["error", { allowEmptyCatch: false }],
-      "no-eval": "error",
-      "no-implied-eval": "off",
-${comments}      "ui-guardrails/no-implied-eval": "error",
-      "ui-guardrails/no-suppression-comments": ${
-        allowTicketId ? '["error", { allowTicketId: true }]' : '"error"'
-      },
-      "ui-guardrails/ui-layer-boundary": "error",
-      "ui-guardrails/no-danger": "error",
-      "ui-guardrails/no-sync-ipc-and-exec": "error",
-${strictLines}${boundary}${effect}    },
+    rules,
   },
+  ...(tsParser
+    ? [
+        {
+          files: ["**/*.{ts,mts,cts,tsx}"],
+          languageOptions: {
+            parser: tsParser,
+            parserOptions: { ecmaFeatures: { jsx: true }, sourceType: "module", ecmaVersion: "latest" },
+          },
+          plugins: { "ui-guardrails": guardrails },
+          rules,
+        },
+      ]
+    : []),
 ];
 
 export default config;

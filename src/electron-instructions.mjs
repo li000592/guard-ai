@@ -88,3 +88,19 @@ export function electronInstructionRouteLines(info, tools = []) {
     return `- ${spec.role}: ${paths} → ${adapters.map((p) => `\`${p}\``).join(", ")}`;
   });
 }
+
+export const ELECTRON_DOMAINS = ["electron-main", "electron-preload-ipc", "electron-renderer"];
+export const ELECTRON_TOOL_ADAPTERS = {
+  copilot: (id) => `.github/instructions/${id}.instructions.md`,
+  cursor: (id) => `.cursor/rules/${id}.mdc`,
+  claude: (id) => `.claude/rules/${id}.md`,
+};
+
+export function hasToolScopedElectronInstructions(root, tools = []) {
+  const enabledAdapters = tools.filter((t) => Object.prototype.hasOwnProperty.call(ELECTRON_TOOL_ADAPTERS, t));
+  if (!enabledAdapters.length) return { ok: false, adapters: [] };
+  const ok = ELECTRON_DOMAINS.every((id) =>
+    enabledAdapters.every((t) => fs.existsSync(path.join(root, ELECTRON_TOOL_ADAPTERS[t](id)))),
+  );
+  return { ok, adapters: enabledAdapters };
+}
