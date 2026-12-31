@@ -51,6 +51,7 @@ export function prepareRelease({ root, bump, date = todayUtc(), dryRun = false }
   const bumped = spawnSync("npm", ["version", version, "--no-git-tag-version"], {
     cwd: root,
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
   if (bumped.status !== 0) {
     throw new Error((bumped.stderr || bumped.stdout || "npm version failed").trim());

@@ -8,6 +8,10 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Windows 8.3 short-path normalization**: use `fs.realpathSync.native()` in `realPath()` so short temp paths (`RUNNER~1`) match Git's canonical paths (`runneradmin`) when checking `root !== gitRoot` across `detectExistingTools`, CI workflow skipping, and Copilot placement warnings.
+- **Windows CRLF template substitution & shell shims**: match `\r?\n` for `{{MULTI_PRODUCT_RULES}}` in `renderDrogonRules()`, run `npm` via `shell: process.platform === "win32"` in `scripts/prepare-release.mjs`, and execute `.cmd`/`.bat` wrappers (`clang-tidy`, `oxlint`, `vp`, `vpr`) via `shell` on Windows.
+
 ## [0.8.3] - 2026-12-30
 
 ### Added

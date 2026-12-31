@@ -245,10 +245,12 @@ export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintR
   }
 
   const printArgs = runner.isVp ? ["lint", "--print-config"] : ["--print-config"];
+  const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(runner.bin);
   const printRes = spawnSync(runner.bin, printArgs, {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
+    shell: useShell,
   });
   if (printRes.status !== 0) {
     return { used: false, reasons: [`${runner.label} --print-config exited ${printRes.status}`] };
@@ -268,6 +270,7 @@ export function tryRunOxlintGuardrails(root, requiredRules, runner = findOxlintR
     cwd: root,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
+    shell: useShell,
   });
   const parsedOut = parseJsonStrict(lintRes.stdout ?? "");
   if (!parsedOut.ok) {

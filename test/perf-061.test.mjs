@@ -50,7 +50,11 @@ function installGitShim(logFile) {
   return shimDir;
 }
 
-test("0.6.1 P0: inspectEvidence does O(1) git calls for 300 ignored evidence files and batches tracked git log", () => {
+test("0.6.1 P0: inspectEvidence does O(1) git calls for 300 ignored evidence files and batches tracked git log", (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX git shim test");
+    return;
+  }
   const dir = makeTemp("gai-061-ev-perf-");
   const logFile = path.join(dir, ".git-calls.log");
   const shimDir = installGitShim(logFile);
@@ -107,11 +111,20 @@ test("0.6.1 P1: applyPlan formats manifest.json and skips rewriting unchanged ma
     fs.mkdirSync(path.join(dir, "node_modules", ".bin"), { recursive: true });
     const fmtLog = path.join(dir, ".fmt-calls.log");
     const vpShim = path.join(dir, "node_modules", ".bin", "vp");
-    fs.writeFileSync(
-      vpShim,
-      `#!/bin/sh\necho "$*" >> "${fmtLog}"\nexit 0\n`,
-    );
-    fs.chmodSync(vpShim, 0o755);
+    if (process.platform === "win32") {
+      const vpScript = path.join(dir, "node_modules", ".bin", "vp.mjs");
+      fs.writeFileSync(
+        vpScript,
+        `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(fmtLog)}, process.argv.slice(2).join(" ") + "\\n");\n`,
+      );
+      fs.writeFileSync(vpShim + ".cmd", '@node "%~dp0vp.mjs" %*\r\n');
+    } else {
+      fs.writeFileSync(
+        vpShim,
+        `#!/bin/sh\necho "$*" >> "${fmtLog}"\nexit 0\n`,
+      );
+      fs.chmodSync(vpShim, 0o755);
+    }
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fmt-demo" }, null, 2));
 
     runInit(dir, { dryRun: false, stack: "web", burnIn: false });

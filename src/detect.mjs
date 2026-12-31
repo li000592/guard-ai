@@ -438,7 +438,9 @@ export function detectStack(root, pkg, overrideStack = null) {
 
 export function realPath(p) {
   try {
-    return fs.realpathSync(p);
+    return typeof fs.realpathSync.native === "function"
+      ? fs.realpathSync.native(p)
+      : fs.realpathSync(p);
   } catch {
     return path.resolve(p);
   }

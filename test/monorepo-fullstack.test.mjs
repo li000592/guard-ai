@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadUserConfig, readConfigSync } from "../src/config.mjs";
-import { detect, detectExistingTools, detectGitRemoteHost, findGitRoot, findNestedPackageJson } from "../src/detect.mjs";
+import { detect, detectExistingTools, detectGitRemoteHost, findGitRoot, findNestedPackageJson, realPath } from "../src/detect.mjs";
 import { filterUnknownRuleDisableResults, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runInit } from "../src/init.mjs";
 import { parseArgs } from "../src/cli-args.mjs";
@@ -98,7 +98,7 @@ test("2. detectExistingTools walks up from deep subdirectory to git root", () =>
     fs.mkdirSync(deep, { recursive: true });
     fs.writeFileSync(path.join(deep, "package.json"), JSON.stringify({ name: "vite-ui" }));
 
-    assert.equal(findGitRoot(deep), fs.realpathSync(repo));
+    assert.equal(findGitRoot(deep), realPath(repo));
     const tools = detectExistingTools(deep);
     assert.ok(tools.includes("copilot"), JSON.stringify(tools));
     assert.ok(tools.includes("cursor"), JSON.stringify(tools));

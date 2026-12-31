@@ -335,10 +335,26 @@ test("runClangTidyCheck finds nested compile_commands.json, skips cleanly when m
   assert.equal(missingBin.status, "WARN");
   assert.equal(missingBin.exitCode, 0);
 
-  const mockBin = path.join(dir, "mock-clang-tidy.sh");
-  fs.writeFileSync(
-    mockBin,
-    `#!/bin/sh
+  let mockBin;
+  if (process.platform === "win32") {
+    const mockScript = path.join(dir, "mock-clang-tidy.mjs");
+    fs.writeFileSync(
+      mockScript,
+      `if (process.argv.includes("--version")) { console.log("mock clang-tidy 18.0"); process.exit(0); }
+if (process.env.MOCK_MODE === "fail") {
+  console.log(${JSON.stringify(`${srcFile}:1:1: error: use after move [bugprone-use-after-move]`)});
+  process.exit(1);
+}
+process.exit(0);
+`,
+    );
+    mockBin = path.join(dir, "mock-clang-tidy.cmd");
+    fs.writeFileSync(mockBin, `@node "${mockScript}" %*\r\n`);
+  } else {
+    mockBin = path.join(dir, "mock-clang-tidy.sh");
+    fs.writeFileSync(
+      mockBin,
+      `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "mock clang-tidy 18.0"; exit 0; fi
 if [ "$MOCK_MODE" = "fail" ]; then
   echo "${srcFile}:1:1: error: use after move [bugprone-use-after-move]"
@@ -346,8 +362,9 @@ if [ "$MOCK_MODE" = "fail" ]; then
 fi
 exit 0
 `,
-  );
-  fs.chmodSync(mockBin, 0o755);
+    );
+    fs.chmodSync(mockBin, 0o755);
+  }
 
   const prevMode = process.env.MOCK_MODE;
   try {

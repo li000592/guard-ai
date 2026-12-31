@@ -133,7 +133,7 @@ function buildMatrixRows(info, strictReact, caps, cfg = {}) {
 export function renderDrogonRules(multiProduct) {
   const multi = multiProduct ? template("templates/drogon-multi-product.md").trimEnd() + "\n\n" : "";
   return template("templates/drogon-cpp-rules.md")
-    .replace("{{MULTI_PRODUCT_RULES}}\n", multi)
+    .replace(/\{\{MULTI_PRODUCT_RULES\}\}\r?\n/, multi)
     .replace("{{TEST_SECTION}}", multiProduct ? "4" : "3")
     .replace("{{GATE_SECTION}}", multiProduct ? "5" : "4");
 }

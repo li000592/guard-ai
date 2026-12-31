@@ -261,6 +261,9 @@ process.exit(1);
 `,
   );
   fs.chmodSync(mockOx, 0o755);
+  if (process.platform === "win32") {
+    fs.writeFileSync(path.join(runDir, "node_modules", ".bin", "oxlint.cmd"), '@node "%~dp0oxlint" %*\r\n');
+  }
 
   const prevZero = process.env.MOCK_OX_ZERO;
   try {

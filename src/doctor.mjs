@@ -482,7 +482,8 @@ export function runClangTidyCheck(root, { cfg = /** @type {any} */ ({}), clangTi
       text: "WARN  clang-tidy — skipped (compile_commands.json not found; configure CMake with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)",
     };
   }
-  const ver = spawnSync(clangTidyBin, ["--version"], { encoding: "utf8" });
+  const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(clangTidyBin);
+  const ver = spawnSync(clangTidyBin, ["--version"], { encoding: "utf8", shell: useShell });
   if (ver.error || ver.status !== 0) {
     return {
       status: "WARN",
@@ -520,6 +521,7 @@ export function runClangTidyCheck(root, { cfg = /** @type {any} */ ({}), clangTi
     encoding: "utf8",
     timeout: 60000,
     maxBuffer: 16 * 1024 * 1024,
+    shell: useShell,
   });
   const combined = ((res.stdout ?? "") + "\n" + (res.stderr ?? "")).trim();
   const diagRe = /^(.+?):(\d+):\d+:\s+(warning|error):\s+(.+?)(?:\s+\[([^\]]+)\])?$/;
@@ -1076,7 +1078,8 @@ function formatExternalRepoLint(root, runner, cfg) {
   const bin = useVpr ? vprBin : runner.bin;
   const args = ["lint"];
   const label = useVpr ? "vpr lint" : "vp lint";
-  const lint = spawnSync(bin, args, { cwd: root, encoding: "utf8" });
+  const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(bin);
+  const lint = spawnSync(bin, args, { cwd: root, encoding: "utf8", shell: useShell });
   const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
   return {
     text: (lint.status === 0 ? "PASS" : "FAIL") + `  ${label} (${Date.now() - start}ms)` + (out ? "\n" + out : ""),

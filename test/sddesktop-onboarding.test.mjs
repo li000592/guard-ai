@@ -299,6 +299,9 @@ for (const f of args.filter((a) => !a.startsWith("-") && a !== "fmt")) {
 `,
   );
   fs.chmodSync(vpPath, 0o755);
+  if (process.platform === "win32") {
+    fs.writeFileSync(path.join(binDir, "vp.cmd"), '@node "%~dp0vp" %*\r\n');
+  }
 
   const dry = runInit(dir, { dryRun: true, strictReact: false, force: false, tools: ["antigravity"], stack: "web" });
   assert.equal(fs.existsSync(logFile), false, "dry-run must not run formatter");

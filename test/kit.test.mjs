@@ -1114,6 +1114,7 @@ test("generated CI uses repo-local gai and fails without it even if another gai 
   const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", pkgRoot], {
     cwd: dir,
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
   assert.equal(install.status, 0, install.stdout + install.stderr);
   const present = spawnSync("sh", ["-c", "./node_modules/.bin/gai check"], {
@@ -1232,12 +1233,14 @@ test("lint parses TypeScript when the target repo exposes TypeScript 7", async (
   const packed = spawnSync("npm", ["pack", "--silent", "--pack-destination", packDir], {
     cwd: pkgRoot,
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
   assert.equal(packed.status, 0, packed.stdout + packed.stderr);
   const tarball = path.join(packDir, packed.stdout.trim());
   const install = spawnSync("npm", ["install", "--no-fund", "--no-audit", tarball], {
     cwd: dir,
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
   assert.equal(install.status, 0, install.stdout + install.stderr);
 
@@ -1248,7 +1251,11 @@ test("lint parses TypeScript when the target repo exposes TypeScript 7", async (
     const dst = path.join(dir, "node_modules", peer);
     if (!fs.existsSync(dst)) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.symlinkSync(path.join(pkgRoot, "node_modules", peer), dst);
+      fs.symlinkSync(
+        path.join(pkgRoot, "node_modules", peer),
+        dst,
+        process.platform === "win32" ? "junction" : "dir",
+      );
     }
   }
 
