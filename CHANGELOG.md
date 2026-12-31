@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-31
+
 ### Fixed
 - **Clarify `eslint.config.guardrails.mjs` dry-run plan when Oxlint / Vite+ is present**: keep `--dry-run` free of spawning `oxlint`/`vp`, and annotate the plan line with `skipped if <vp lint|oxlint> parity gate passes (not spawned during --dry-run)` instead of a bare `create`.
 - **Report actual runner in 0-changed-files `SKIP` line**: use `findOxlintRunner(root)?.label ?? "eslint"` in `src/doctor.mjs` so `gai lint --changed` prints `vp lint` or `oxlint` instead of always saying `eslint`.
