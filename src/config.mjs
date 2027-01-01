@@ -352,53 +352,6 @@ function normalizeLoadedConfig(raw) {
 
 let loadSeq = 0;
 
-function stripJsComments(text) {
-  let out = "";
-  let quote = null;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (quote) {
-      out += ch;
-      if (ch === "\\" && i + 1 < text.length) {
-        out += next;
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      i += 1;
-      while (i + 1 < text.length && text[i + 1] !== "\n" && text[i + 1] !== "\r") {
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 1;
-      let newlines = "";
-      while (i + 1 < text.length) {
-        i += 1;
-        if (text[i] === "\n") newlines += "\n";
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 1;
-          break;
-        }
-      }
-      out += newlines || " ";
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
 const VALID_SCOPES = new Set(["all", "changed"]);
 
 export const CONFIG_SCHEMA = Object.freeze({
@@ -407,7 +360,7 @@ export const CONFIG_SCHEMA = Object.freeze({
     __preset: { type: "other" },
     kind: { type: "enum", values: VALID_KINDS, lowercase: true },
     stack: { type: "string", pattern: /^[a-z0-9_-]+$/i, lowercase: true },
-    ci: { type: "enum", values: VALID_CI_MODES, lowercase: true, lexical: true },
+    ci: { type: "enum", values: VALID_CI_MODES, lowercase: true },
     lint: { type: "object" },
     agents: { type: "object" },
     tools: { type: "stringArrayLower" },
@@ -431,7 +384,7 @@ export const CONFIG_SCHEMA = Object.freeze({
     verify: { type: "object" },
     integrity: { type: "object" },
     verifyDeps: { type: "object" },
-    typecheck: { type: "booleanOrObject", lexical: true },
+    typecheck: { type: "booleanOrObject" },
     openwrt: { type: "boolean" },
   }),
   nested: Object.freeze({
@@ -623,27 +576,137 @@ function parseQuotedString(token) {
   return null;
 }
 
-const STRING_LITERAL_SRC = `(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')`;
-
-function readStringProp(text, key) {
-  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*(${STRING_LITERAL_SRC})`));
-  return m ? parseQuotedString(m[1]) : null;
+function readLexicalString(raw, prop) {
+  if (!prop) return undefined;
+  const span = readStringSpan(raw, prop.valueStart);
+  if (!span) return undefined;
+  const parsed = parseQuotedString(raw.slice(span.start, span.end));
+  return parsed === null ? undefined : parsed;
 }
 
-function readStringArrayProp(text, key) {
-  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*\\[([^\\]]*)\\]`));
-  if (!m) return null;
+function readLexicalBoolean(raw, prop) {
+  if (!prop) return undefined;
+  const lit = raw.slice(prop.valueStart, prop.valueEnd).trim();
+  if (lit === "true") return true;
+  if (lit === "false") return false;
+  return undefined;
+}
+
+function readLexicalPositiveInt(raw, prop) {
+  if (!prop) return undefined;
+  const lit = raw.slice(prop.valueStart, prop.valueEnd).trim();
+  if (!/^\d+$/.test(lit)) return undefined;
+  const n = Number(lit);
+  return n > 0 ? n : undefined;
+}
+
+function readLexicalStringArray(raw, prop) {
+  if (!prop || raw[prop.valueStart] !== "[") return undefined;
   const items = [];
-  for (const hit of m[1].matchAll(new RegExp(STRING_LITERAL_SRC, "g"))) {
-    const parsed = parseQuotedString(hit[0]);
-    if (parsed !== null) items.push(parsed);
+  let i = prop.valueStart + 1;
+  while (i < prop.valueEnd) {
+    i = skipTrivia(raw, i);
+    if (i >= prop.valueEnd || raw[i] === "]") return items;
+    if (raw[i] === ",") {
+      i += 1;
+      continue;
+    }
+    const ch = raw[i];
+    if (ch === "'" || ch === '"') {
+      const end = scanStringLiteral(raw, i);
+      const parsed = parseQuotedString(raw.slice(i, end));
+      if (parsed !== null) items.push(parsed);
+      i = end;
+      continue;
+    }
+    i = skipValue(raw, i);
   }
   return items;
 }
 
-function readBooleanProp(text, key) {
-  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*(true|false)\\b`));
-  return m ? m[1] === "true" : undefined;
+/**
+ * @param {string} raw
+ * @param {{ valueStart: number, valueEnd: number } | null} prop
+ * @param {{ type: string, values?: Set<string>, pattern?: RegExp, lowercase?: boolean, nonEmpty?: boolean }} spec
+ */
+function readLexicalValue(raw, prop, spec) {
+  if (!prop) return undefined;
+  if (spec.type === "boolean") return readLexicalBoolean(raw, prop);
+  if (spec.type === "positiveInt") return readLexicalPositiveInt(raw, prop);
+  if (spec.type === "enum") {
+    const val = readLexicalString(raw, prop);
+    if (!val) return undefined;
+    const norm = spec.lowercase ? val.toLowerCase() : val;
+    return spec.values?.has(norm) ? norm : undefined;
+  }
+  if (spec.type === "string") {
+    const val = readLexicalString(raw, prop);
+    if (val === undefined) return undefined;
+    if (spec.nonEmpty !== false && !val) return undefined;
+    if (spec.pattern && !spec.pattern.test(val)) return undefined;
+    return spec.lowercase ? val.toLowerCase() : val;
+  }
+  if (spec.type === "stringArray") return readLexicalStringArray(raw, prop);
+  if (spec.type === "stringArrayLower") {
+    const list = readLexicalStringArray(raw, prop);
+    return list ? list.map((s) => s.toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s)) : undefined;
+  }
+  return undefined;
+}
+
+const SYNC_NESTED_SPECS = {
+  integrity: {
+    base: { type: "string" },
+    strictCi: { type: "boolean" },
+  },
+  verifyDeps: {
+    offline: { type: "boolean" },
+  },
+  dirs: Object.fromEntries(CONFIG_SCHEMA.nested.dirs.map((k) => [k, { type: "stringArray" }])),
+  electronLayout: Object.fromEntries(CONFIG_SCHEMA.nested.electronLayout.map((k) => [k, { type: "stringArray" }])),
+  agents: {
+    tools: { type: "stringArrayLower" },
+    compact: { type: "boolean" },
+    skillsDir: { type: "string" },
+    maxLines: { type: "positiveInt" },
+    maxBytes: { type: "positiveInt" },
+  },
+  verify: {
+    cmd: { type: "string" },
+    url: { type: "string" },
+    screenshot: { type: "boolean" },
+    evidenceDir: { type: "string" },
+    evidence: { type: "string" },
+    doctorCmd: { type: "string" },
+    run: { type: "string" },
+    features: { type: "string" },
+    screenshotCmd: { type: "string" },
+    fuzzCmd: { type: "string" },
+    failOnConsoleError: { type: "boolean" },
+    buildDir: { type: "string" },
+    clangTidy: { type: "boolean" },
+    testCmd: { type: "string" },
+  },
+  typecheck: {
+    enabled: { type: "boolean" },
+    cmd: { type: "string" },
+    tsconfig: { type: "string" },
+  },
+  lint: {
+    level: { type: "enum", values: VALID_LEVELS, lowercase: true },
+  },
+};
+
+/** @returns {Record<string, any> | null} */
+function readLexicalSection(raw, parentBrace, sectionName, fieldSpecs) {
+  const prop = findObjectProperty(raw, parentBrace, sectionName);
+  if (!prop || raw[prop.valueStart] !== "{") return null;
+  const out = {};
+  for (const [key, spec] of Object.entries(fieldSpecs)) {
+    const val = readLexicalValue(raw, findObjectProperty(raw, prop.valueStart, key), spec);
+    if (val !== undefined) out[key] = val;
+  }
+  return out;
 }
 
 /** @deprecated Prefer async loadUserConfig(root). */
@@ -651,160 +714,53 @@ export function readConfigSync(root) {
   const rel = findConfigFile(root);
   if (!rel) return { file: null, config: {} };
   const raw = fs.readFileSync(path.join(root, rel), "utf8");
-  const text = stripJsComments(raw);
-  const cfg = {};
+  const openBrace = findExportObjectOpenBrace(raw);
+  if (openBrace < 0) return { file: rel, config: {} };
 
-  /** @type {Array<[string, { type: string, values?: Set<string>, pattern?: RegExp, lowercase?: boolean, lexical?: boolean }]>} */
+  const cfg = {};
+  /** @type {Array<[string, { type: string, values?: Set<string>, pattern?: RegExp, lowercase?: boolean }]>} */
   const topEntries = Object.entries(CONFIG_SCHEMA.top);
   for (const [key, spec] of topEntries) {
-    if (spec.lexical) continue;
-    if (spec.type === "boolean") {
-      const val = readBooleanProp(text, key);
-      if (val !== undefined) cfg[key] = val;
-    } else if (spec.type === "enum") {
-      const val = readStringProp(text, key);
-      if (val) {
-        const norm = spec.lowercase ? val.toLowerCase() : val;
-        if (spec.values?.has(norm)) cfg[key] = norm;
-      }
-    } else if (spec.type === "string") {
-      const val = readStringProp(text, key);
-      if (val && (!spec.pattern || spec.pattern.test(val))) {
-        cfg[key] = spec.lowercase ? val.toLowerCase() : val;
-      }
-    } else if (spec.type === "stringArray") {
-      const list = readStringArrayProp(text, key);
-      if (list) cfg[key] = list;
-    } else if (spec.type === "stringArrayLower") {
-      const list = readStringArrayProp(text, key);
-      if (list) cfg[key] = list.map((s) => s.toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s));
-    }
+    if (spec.type === "object" || spec.type === "other" || spec.type === "booleanOrObject") continue;
+    const val = readLexicalValue(raw, findObjectProperty(raw, openBrace, key), spec);
+    if (val !== undefined) cfg[key] = val;
   }
 
-  const integrityBlock = text.match(/["']?integrity["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (integrityBlock) {
-    const ig = {};
-    const base = readStringProp(integrityBlock[1], "base");
-    const strictCi = readBooleanProp(integrityBlock[1], "strictCi");
-    if (base) ig.base = base;
-    if (strictCi !== undefined) ig.strictCi = strictCi;
-    if (Object.keys(ig).length) cfg.integrity = ig;
-  }
-
-  const verifyDepsBlock = text.match(/["']?verifyDeps["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (verifyDepsBlock) {
-    const offline = readBooleanProp(verifyDepsBlock[1], "offline");
-    if (offline !== undefined) cfg.verifyDeps = { offline };
-  }
-
-  const dirsBlock = text.match(/["']?dirs["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (dirsBlock) {
-    cfg.dirs = {};
-    for (const key of CONFIG_SCHEMA.nested.dirs) {
-      const list = readStringArrayProp(dirsBlock[1], key);
-      if (list) cfg.dirs[key] = list;
-    }
-  }
-
-  const electronBlock = text.match(/["']?electronLayout["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (electronBlock) {
-    cfg.electronLayout = {};
-    for (const key of CONFIG_SCHEMA.nested.electronLayout) {
-      const list = readStringArrayProp(electronBlock[1], key);
-      if (list) cfg.electronLayout[key] = list;
-    }
-  }
-
-  const agentsBlock = text.match(/["']?agents["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (agentsBlock) {
-    const ag = {};
-    const agTools = readStringArrayProp(agentsBlock[1], "tools");
-    if (agTools) {
-      ag.tools = agTools.map((s) => s.toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s));
-    }
-    const agCompact = readBooleanProp(agentsBlock[1], "compact");
-    if (agCompact !== undefined) ag.compact = agCompact;
-    const agSkillsDir = readStringProp(agentsBlock[1], "skillsDir");
-    if (agSkillsDir) ag.skillsDir = normalizeSkillsDir(agSkillsDir);
-    const agMaxLinesM = agentsBlock[1].match(/["']?maxLines["']?\s*:\s*(\d+)\b/);
-    if (agMaxLinesM && Number(agMaxLinesM[1]) > 0) ag.maxLines = Number(agMaxLinesM[1]);
-    const agMaxBytesM = agentsBlock[1].match(/["']?maxBytes["']?\s*:\s*(\d+)\b/);
-    if (agMaxBytesM && Number(agMaxBytesM[1]) > 0) ag.maxBytes = Number(agMaxBytesM[1]);
-    if (Object.keys(ag).length) cfg.agents = ag;
-    if (ag.tools && !cfg.tools) cfg.tools = ag.tools;
-    if (typeof ag.compact === "boolean" && cfg.compactAgents === undefined) cfg.compactAgents = ag.compact;
-  }
-
-  const verifyBlock = text.match(/["']?verify["']?\s*:\s*\{([\s\S]*?)\}/);
-  if (verifyBlock) {
-    const v = {};
-    const cmd = readStringProp(verifyBlock[1], "cmd");
-    const url = readStringProp(verifyBlock[1], "url");
-    const shot = readBooleanProp(verifyBlock[1], "screenshot");
-    const evDir = readStringProp(verifyBlock[1], "evidenceDir");
-    const docCmd = readStringProp(verifyBlock[1], "doctorCmd") || readStringProp(verifyBlock[1], "run");
-    const features = readStringProp(verifyBlock[1], "features");
-    const evidenceAlias = readStringProp(verifyBlock[1], "evidence");
-    const shotCmd = readStringProp(verifyBlock[1], "screenshotCmd");
-    const fuzzCmd = readStringProp(verifyBlock[1], "fuzzCmd");
-    const failConsole = readBooleanProp(verifyBlock[1], "failOnConsoleError");
-    const buildDir = readStringProp(verifyBlock[1], "buildDir");
-    const tidy = readBooleanProp(verifyBlock[1], "clangTidy");
-    const testCmd = readStringProp(verifyBlock[1], "testCmd");
-    if (cmd) v.cmd = cmd;
-    if (url) v.url = url;
-    if (shot !== undefined) v.screenshot = shot;
-    if (evDir) v.evidenceDir = evDir;
-    else if (evidenceAlias) v.evidenceDir = evidenceAlias;
-    if (docCmd) v.doctorCmd = docCmd;
-    if (features) v.features = features;
-    if (shotCmd) v.screenshotCmd = shotCmd;
-    if (fuzzCmd) v.fuzzCmd = fuzzCmd;
-    if (failConsole !== undefined) v.failOnConsoleError = failConsole;
-    if (buildDir) v.buildDir = buildDir;
-    if (tidy !== undefined) v.clangTidy = tidy;
-    if (testCmd) v.testCmd = testCmd;
-    if (Object.keys(v).length) cfg.verify = v;
-  }
-
-  const openBrace = findExportObjectOpenBrace(raw);
-  if (openBrace >= 0) {
-    const ciProp = findObjectProperty(raw, openBrace, "ci");
-    if (ciProp) {
-      const span = readStringSpan(raw, ciProp.valueStart);
-      const val = span ? parseQuotedString(raw.slice(span.start, span.end))?.toLowerCase() : null;
-      if (val && VALID_CI_MODES.has(val)) cfg.ci = val;
-    }
-
-    const tcProp = findObjectProperty(raw, openBrace, "typecheck");
-    if (tcProp) {
+  for (const [section, fieldSpecs] of Object.entries(SYNC_NESTED_SPECS)) {
+    if (section === "typecheck") {
+      const tcProp = findObjectProperty(raw, openBrace, "typecheck");
+      if (!tcProp) continue;
       if (raw[tcProp.valueStart] === "{") {
-        const tc = {};
-        const enabledProp = findObjectProperty(raw, tcProp.valueStart, "enabled");
-        if (enabledProp) {
-          const lit = raw.slice(enabledProp.valueStart, enabledProp.valueEnd).trim();
-          if (lit === "true" || lit === "false") tc.enabled = lit === "true";
-        }
-        for (const strKey of ["cmd", "tsconfig"]) {
-          const sp = findObjectProperty(raw, tcProp.valueStart, strKey);
-          const span = sp ? readStringSpan(raw, sp.valueStart) : null;
-          const val = span ? parseQuotedString(raw.slice(span.start, span.end)) : null;
-          if (val) tc[strKey] = val;
-        }
-        if (Object.keys(tc).length) cfg.typecheck = tc;
+        const tc = readLexicalSection(raw, openBrace, "typecheck", fieldSpecs);
+        if (tc && Object.keys(tc).length) cfg.typecheck = tc;
       } else {
-        const lit = raw.slice(tcProp.valueStart, tcProp.valueEnd).trim();
-        if (lit === "true" || lit === "false") cfg.typecheck = lit === "true";
+        const boolVal = readLexicalBoolean(raw, tcProp);
+        if (boolVal !== undefined) cfg.typecheck = boolVal;
       }
+      continue;
     }
 
-    const lintProp = findObjectProperty(raw, openBrace, "lint");
-    if (lintProp && raw[lintProp.valueStart] === "{") {
-      const levelProp = findObjectProperty(raw, lintProp.valueStart, "level");
-      const span = levelProp ? readStringSpan(raw, levelProp.valueStart) : null;
-      if (span && VALID_LEVELS.has(span.value.toLowerCase())) {
-        cfg.lint = { ...(cfg.lint ?? {}), level: span.value.toLowerCase() };
+    const sectionObj = readLexicalSection(raw, openBrace, section, fieldSpecs);
+    if (!sectionObj) continue;
+
+    if (section === "dirs" || section === "electronLayout") {
+      cfg[section] = sectionObj;
+    } else if (section === "agents") {
+      if (sectionObj.skillsDir) sectionObj.skillsDir = normalizeSkillsDir(sectionObj.skillsDir);
+      if (Object.keys(sectionObj).length) cfg.agents = sectionObj;
+      if (sectionObj.tools && !cfg.tools) cfg.tools = sectionObj.tools;
+      if (typeof sectionObj.compact === "boolean" && cfg.compactAgents === undefined) {
+        cfg.compactAgents = sectionObj.compact;
       }
+    } else if (section === "verify") {
+      const v = { ...sectionObj };
+      if (!v.evidenceDir && v.evidence) v.evidenceDir = v.evidence;
+      delete v.evidence;
+      if (!v.doctorCmd && v.run) v.doctorCmd = v.run;
+      delete v.run;
+      if (Object.keys(v).length) cfg.verify = v;
+    } else if (Object.keys(sectionObj).length) {
+      cfg[section] = sectionObj;
     }
   }
 

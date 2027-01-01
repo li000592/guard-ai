@@ -8,6 +8,13 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Prevent nested keys from hoisting in `readConfigSync` (`src/config.mjs`)**: switch all top-level and nested reads to lexical object scanning (`findExportObjectOpenBrace` + `findObjectProperty`) driven by `CONFIG_SCHEMA` and `SYNC_NESTED_SPECS`, removing dead regex helpers (`stripJsComments`, `readStringProp`, `readStringArrayProp`, `readBooleanProp`) so nested `lint.ignores` or `verify.ci` never leak to the top level.
+- **Harden Windows `tsc` argument quoting (`src/lint-gate.mjs`)**: export `quoteWinArg` and quote/escape `cmd.exe` metacharacters (`&`, `()`, `^`, `|`, `<`, `>`, `!`, `;`, `,`, `=`, `%`, `"`) in addition to whitespace.
+
+### Changed
+- **Remove dead `src/changed-files.mjs` shim**: delete the 1-line re-export wrapper, import `collectChangedFiles` directly from `src/git-workspace.mjs` in tests, and sync `AGENTS.md`.
+
 ## [0.12.3] - 2027-01-01
 
 ### Changed

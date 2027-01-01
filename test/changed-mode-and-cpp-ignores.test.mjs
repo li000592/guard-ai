@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isIgnoredCppPath } from "../src/cpp-scan.mjs";
 import { runDrogonLint } from "../src/drogon-lint.mjs";
-import { collectChangedFiles } from "../src/changed-files.mjs";
+import { collectChangedFiles } from "../src/git-workspace.mjs";
 
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BIN = path.join(REPO_ROOT, "bin", "guard-ai.mjs");

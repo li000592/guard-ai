@@ -582,6 +582,17 @@ export function isTypecheckEnabled(cfg, explicitFlag = undefined) {
   return false;
 }
 
+/**
+ * Quote a single argument for Windows `cmd.exe /d /s /c` when `spawnSync(..., { shell: true })` is used.
+ */
+export function quoteWinArg(arg) {
+  const s = String(arg ?? "");
+  if (!s) return '""';
+  if (!/[\s&()^|<>!;,=%"]/.test(s)) return s;
+  // cmd.exe expands %VAR% even inside double quotes; break out with ^%.
+  return `"${s.replace(/"/g, '""').replace(/%/g, '"^%"')}"`;
+}
+
 /** @param {string} root @param {{ cfg?: Record<string, any> }} [options] */
 export function runTypecheck(root, { cfg = {} } = {}) {
   const tcCfg = cfg?.typecheck && typeof cfg.typecheck === "object" ? cfg.typecheck : {};
@@ -602,7 +613,6 @@ export function runTypecheck(root, { cfg = {} } = {}) {
     const args = ["--noEmit"];
     if (tcCfg.tsconfig) args.push("-p", tcCfg.tsconfig);
     const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(localTsc);
-    const quoteWinArg = (s) => (/\s/.test(s) ? `"${s}"` : s);
     res = spawnSync(
       useShell ? quoteWinArg(localTsc) : localTsc,
       useShell ? args.map(quoteWinArg) : args,

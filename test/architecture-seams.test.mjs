@@ -14,12 +14,14 @@ import {
 import os from "node:os";
 import { CONFIG_SCHEMA, readConfigSync } from "../src/config.mjs";
 import { formatJsonResult, integrityFindingsToRules, normalizeFinding } from "../src/diagnostics.mjs";
-import { runLint } from "../src/lint-gate.mjs";
+import { quoteWinArg, runLint } from "../src/lint-gate.mjs";
 import { globToRegExp, matchGlob, matchesIgnorePattern, parseGitignoreToGlobs } from "../src/path-match.mjs";
 
 const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 
 test("module boundaries stay acyclic and free of reverse imports into init.mjs", () => {
+  assert.equal(fs.existsSync(path.join(SRC_DIR, "changed-files.mjs")), false);
+
   const cppScan = fs.readFileSync(path.join(SRC_DIR, "cpp-scan.mjs"), "utf8");
   assert.doesNotMatch(cppScan, /from\s+["']\.\/custom-rules\.mjs["']/);
 
@@ -118,23 +120,36 @@ test("CONFIG_SCHEMA keeps readConfigSync aligned with nested dirs, ci, and typec
       tsconfig: "tsconfig.app.json",
     });
 
-    // Nested ci/typecheck strings inside another object must not pollute top-level config
+    // Nested ci/typecheck/ignores/strict inside another object must not hoist to top-level config
     fs.writeFileSync(
       path.join(dir, "guard.config.mjs"),
       [
         "export default {",
         '  kind: "ui",',
         "  typecheck: false,",
-        '  verify: { cmd: "npm test", ci: "github" },',
+        '  lint: { level: "strict", ignores: ["dist/**"] },',
+        '  verify: { cmd: "npm test", ci: "github", strict: true },',
         "};",
       ].join("\n"),
     );
     const second = readConfigSync(dir).config;
     assert.equal(second.ci, undefined);
+    assert.equal(second.ignores, undefined);
+    assert.equal(second.strict, undefined);
     assert.equal(second.typecheck, false);
+    assert.deepEqual(second.lint, { level: "strict" });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("quoteWinArg leaves plain paths bare and quotes spaces and cmd.exe metacharacters", () => {
+  assert.equal(quoteWinArg("tsconfig.json"), "tsconfig.json");
+  assert.equal(quoteWinArg("C:\\My App\\tsconfig.json"), '"C:\\My App\\tsconfig.json"');
+  assert.equal(quoteWinArg("C:\\a&b(1)\\tsconfig.json"), '"C:\\a&b(1)\\tsconfig.json"');
+  assert.equal(quoteWinArg("a%VAR%b"), '"a"^%"VAR"^%"b"');
+  assert.equal(quoteWinArg('say"hi'), '"say""hi"');
+  assert.equal(quoteWinArg(""), '""');
 });
 
 test("diagnostics canonical helpers normalize findings, integrity rules, and JSON output", () => {
