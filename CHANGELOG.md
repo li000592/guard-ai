@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.12.1] - 2027-01-01
+
 ### Fixed
 - **Protect real security/boundary/integrity rule IDs in `gai report`**: align `INVARIANT_RULE_RE` in `src/telemetry.mjs` with actual emitted IDs (`openwrt/no-system-or-popen`, `openwrt/no-direct-uci-write-outside-writer`, `cpp/*` integrity/shell rules, `drogon/*` boundary/sync/test-integrity rules, and unprefixed `src/integrity.mjs` kinds including `skipped-or-focused-test`, `lowered-coverage`, `rule-removed`, `rule-disabled`, `rule-downgraded`, `config-file-deleted`, and `weakened-assertions`), removing dead patterns (`drogon/no-system`, `skip-test`, `only-test`, `coverage-lowered`).
 - **Eliminate false `auto-catch` and baseline-noise hints in `src/telemetry.mjs`**: block cross-command false catches (`gai check` → `gai lint` on `tsc/*`, `clang-tidy/*`, `verify/*`, and integrity findings), respect `skipped` phases, `rulesTruncated`, and `committed` mode; update `prev.baselineCount` when a baseline is created while raw hits remain; avoid flagging legacy passing-baselined runs as noise; show manual `catch` counts in `High-value`; keep manual-caught invariants out of `noisyInvariants`; and only show the generic remove/tighten FP hint for non-invariant or untagged false positives.
