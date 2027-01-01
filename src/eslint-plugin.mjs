@@ -172,6 +172,12 @@ const layoutSchema = {
   additionalProperties: false,
 };
 
+const GUARD_CONFIG_FILE_RE = /(?:^|\/)(?:guard|guardrails)\.config\.[cm]?[jt]s$/;
+
+function isGuardConfigFile(filename) {
+  return GUARD_CONFIG_FILE_RE.test(normalizePath(filename));
+}
+
 const noExplanatoryComments = {
   meta: {
     type: "suggestion",
@@ -184,7 +190,7 @@ const noExplanatoryComments = {
   },
   create(context) {
     const filename = context.filename ?? context.getFilename?.() ?? "";
-    if (isTestFile(filename)) return {};
+    if (isTestFile(filename) || isGuardConfigFile(filename)) return {};
     const sourceCode = context.sourceCode;
     return {
       Program() {

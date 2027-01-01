@@ -802,6 +802,41 @@ function formatVerifyLines(verifyEntries) {
   ].join("\n");
 }
 
+function formatOptionalExamplesBlock(resolvedKind, hasLintKey = false) {
+  const customRules = [];
+  const boundaries = [];
+  if (resolvedKind !== "cpp") {
+    customRules.push(
+      `    { id: "no-raw-sql", files: ["src/**/*.ts"], match: "db\\\\.query\\\\(", message: "Use parameterized queries." },`,
+    );
+    boundaries.push(
+      `    { id: "ui-no-db", from: "src/ui/**", forbidImportFrom: ["src/db/**"], message: "UI cannot import DB layer." },`,
+    );
+  }
+  if (resolvedKind !== "ui") {
+    customRules.push(
+      `    { id: "no-raw-new", files: ["src/**/*.cpp"], match: "\\\\bnew\\\\s+\\\\w+", message: "Use std::make_unique." },`,
+    );
+    boundaries.push(
+      `    { id: "core-no-hal", from: "src/core/**", forbidImportFrom: ["src/hal/**", "hal/**"], message: "Core cannot include HAL headers." },`,
+    );
+  }
+  const lintLine =
+    resolvedKind === "cpp" || hasLintKey
+      ? ""
+      : `  // lint: { rules: { "ui-guardrails/no-raw-timers": "warn" } },`;
+  return [
+    `  // Optional settings (https://github.com/li000592/guard-ai#configuration):`,
+    ...(lintLine ? [lintLine] : []),
+    `  // customRules: [`,
+    ...customRules.map((line) => `  //${line.slice(1)}`),
+    `  // ],`,
+    `  // boundaries: [`,
+    ...boundaries.map((line) => `  //${line.slice(1)}`),
+    `  // ],`,
+  ].join("\n");
+}
+
 export function renderConfigSource({
   kind,
   stack,
@@ -857,9 +892,10 @@ export function renderConfigSource({
   const extendsJson = JSON.stringify(resolvedExtends);
   const toolsJson = JSON.stringify(tools);
   const resolvedUrl = verify?.url || devUrl || "http://127.0.0.1:5173";
+  const hasLintKey = level === "essential" || level === "strict";
   const commonExtras = [];
   if (local) commonExtras.push(`  local: true,`);
-  if (level === "essential" || level === "strict") commonExtras.push(`  lint: { level: ${JSON.stringify(level)} },`);
+  if (hasLintKey) commonExtras.push(`  lint: { level: ${JSON.stringify(level)} },`);
   if (Array.isArray(ignores) && ignores.length) commonExtras.push(`  ignores: ${JSON.stringify(ignores)},`);
   if (lintCmd) commonExtras.push(`  lintCmd: ${JSON.stringify(lintCmd)},`);
   if (compactAgents) commonExtras.push(`  compactAgents: true,`);
@@ -883,6 +919,7 @@ export default {
   burnIn: ${Boolean(burnIn)},
   multiProduct: ${Boolean(multiProduct)},
 ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${formatOptionalExamplesBlock(resolvedKind, hasLintKey)}
 };
 `;
   }
@@ -914,6 +951,7 @@ export default {
   explanatoryComments: ${Boolean(explanatoryComments)},
   multiProduct: ${Boolean(multiProduct)},
 ${fullExtras.length ? fullExtras.join("\n") + "\n" : ""}${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${formatOptionalExamplesBlock(resolvedKind, hasLintKey)}
 };
 `;
   }
@@ -937,6 +975,7 @@ export default {
   strictReact: ${Boolean(strictReact)},
   explanatoryComments: ${Boolean(explanatoryComments)},
 ${commonExtras.length ? commonExtras.join("\n") + "\n" : ""}${electronBlock ? electronBlock + "\n" : ""}${dirsBlock ? dirsBlock + "\n" : ""}${formatVerifyLines(verifyEntries)}
+${formatOptionalExamplesBlock(resolvedKind, hasLintKey)}
 };
 `;
 }

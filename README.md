@@ -205,6 +205,7 @@ node scripts/sync-plugin.mjs --check
 ```
 
 - Changes live in [`CHANGELOG.md`](CHANGELOG.md)
+- Contract test recipes (`customRules` / `boundaries` / Zod ↔ generated types): [`docs/recipes-contract-tests.md`](docs/recipes-contract-tests.md)
 - Upgrading from `0.x` to `1.0`: [`docs/migration-v1.md`](docs/migration-v1.md)
 - Maintainer release flow: [`RELEASING.md`](RELEASING.md)
 

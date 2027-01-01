@@ -8,6 +8,10 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Added
+- **Drogon-style commented optional examples in generated `guard.config.mjs` (`src/config.mjs`, `src/eslint-plugin.mjs`)**: `renderConfigSource()` now appends `//`-commented optional examples tailored to `ui`, `cpp`, or `fullstack` (`lint.rules`, `customRules`, `boundaries`) verified to work end-to-end when uncommented (including `#include "hal/..."` and avoiding duplicate `lint:` keys when `level` is set); `ui-guardrails/no-explanatory-comments` skips `guard.config.*` / `guardrails.config.*` while keeping `no-suppression-comments` and `integrity` active.
+- **Contract test recipes (`docs/recipes-contract-tests.md`)**: copy-pasteable recipes for generated-file edit guards, Electron IPC + `forbidTypeImports`, Zod ↔ generated type contract tests, and C++/Fullstack `core-no-hal` boundaries, linked from `README.md`.
+
 ## [0.13.0] - 2027-01-01
 
 ### Added
