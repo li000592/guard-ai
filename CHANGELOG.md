@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.12.2] - 2027-01-01
+
 ### Changed
 - **Deepen JS/TS lint execution & ratchet gate (`src/lint-gate.mjs`)**: consolidate `probeOxlintParity` (previously duplicated across `doctor.mjs` ×3 and `init.mjs`), `runEslintAdapter`, `evaluateRatchet`, compact diagnostic spilling, `runLint`, `runBaseline`, `isTypecheckEnabled`, and `runTypecheck` into one module. `src/doctor.mjs` shrinks by 567 lines while re-exporting compatibility helpers, and `bin/guard-ai.mjs` imports `runLint`/`runBaseline`/`isTypecheckEnabled` directly from `src/lint-gate.mjs`.
 - **Extract `src/git-workspace.mjs` & `src/path-match.mjs`**: move git exclude/subproject-prefix/tracked-files, `collectChangedFiles`, and full-line-anchored `$`-safe managed-block helpers into `src/git-workspace.mjs` (removing reverse imports from `doctor.mjs` and `hooks.mjs` into `init.mjs` and preventing root/subproject exclude-marker prefix collisions); move glob, ignore-pattern, and gitignore parsing into acyclic `src/path-match.mjs` (breaking the `custom-rules.mjs` ↔ `cpp-scan.mjs` import cycle).
