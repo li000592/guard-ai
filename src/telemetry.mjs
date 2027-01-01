@@ -285,7 +285,30 @@ export function formatBurnInHint(root, enabled = undefined, rules = [], options 
 }
 
 const INVARIANT_RULE_RE =
-  /^(?:no-eval|ui-guardrails\/(?:no-implied-eval|no-suppression-comments|electron-boundary|no-exposed-ipc-renderer|no-danger|no-sync-ipc-and-exec|ui-layer-boundary)|drogon\/(?:no-system|no-sync-db-and-orm)|integrity\/|tsc\/|skip-test$|only-test$|coverage-lowered$|bare-suppression$)/;
+  /^(?:no-eval$|ui-guardrails\/(?:no-implied-eval|no-suppression-comments|electron-boundary|no-exposed-ipc-renderer|no-danger|no-sync-ipc-and-exec|ui-layer-boundary)$|drogon\/(?:no-platform-include-in-shared|no-sync-db-and-orm|no-sync-http-and-redis|no-sync-future-wait|test-integrity|unit-test-no-drogon)$|openwrt\/(?:no-system-or-popen|no-direct-uci-write-outside-writer)$|cpp\/(?:no-shell-exec|gtest-integrity|no-mixed-test-frameworks)$|integrity\/|tsc\/|(?:skipped-or-focused-test|lowered-coverage|bare-suppression|rule-removed|rule-disabled|rule-downgraded|config-file-deleted|weakened-assertions|empty-test|weak-assertion|ci-base-missing|integrity-git-error)$)/;
+
+const INTEGRITY_KIND_RE =
+  /^(?:skipped-or-focused-test|lowered-coverage|bare-suppression|rule-removed|rule-disabled|rule-downgraded|config-file-deleted|weakened-assertions|empty-test|weak-assertion|ci-base-missing|integrity-git-error|integrity\/)/;
+
+function rulePhase(ruleId) {
+  const id = String(ruleId ?? "");
+  if (id.startsWith("tsc/")) return "typecheck";
+  if (id.startsWith("verify/")) return "evidence";
+  if (id === "clang-tidy" || id.startsWith("clang-tidy/")) return "clang-tidy";
+  if (INTEGRITY_KIND_RE.test(id)) return "integrity";
+  return "lint";
+}
+
+function canRecordCoverRule(entry, skippedSet, prev) {
+  if (entry.rulesTruncated > 0) return false;
+  if (Boolean(entry.committed) !== prev.committed) return false;
+  const phase = rulePhase(prev.ruleId);
+  if (skippedSet.has(phase)) return false;
+  if (phase === "clang-tidy" && skippedSet.has("lint")) return false;
+  if (phase === "evidence" && skippedSet.has("verify")) return false;
+  if (entry.cmd === "lint" && phase !== "lint") return false;
+  return true;
+}
 
 export function isInvariantRule(ruleId) {
   return INVARIANT_RULE_RE.test(String(ruleId ?? ""));
@@ -309,6 +332,7 @@ export function analyzeRuleOutcomes(entries, { fileExists = (_rel) => true } = {
     if (isManual) continue;
     if (e.cmd !== "lint" && e.cmd !== "check") continue;
 
+    const hasBaselineByRule = Object.prototype.hasOwnProperty.call(e, "baselineByRule");
     const curBaselineByRule =
       e.baselineByRule && typeof e.baselineByRule === "object" ? e.baselineByRule : null;
     if (curBaselineByRule && prevBaselineByRule) {
@@ -334,13 +358,22 @@ export function analyzeRuleOutcomes(entries, { fileExists = (_rel) => true } = {
 
     const isFullScope = e.scope === "all";
     const scannedSet = Array.isArray(e.scannedFiles) ? new Set(e.scannedFiles) : null;
+    const skippedSet = new Set(
+      Array.isArray(e.skipped) ? e.skipped.map((s) => String(s).trim().toLowerCase()) : [],
+    );
     const runBaselined = typeof e.baselined === "number" ? e.baselined : 0;
+    const isCommitted = Boolean(e.committed);
 
     for (const [key, prev] of [...pending.entries()]) {
       if (curHits.has(key)) {
         prev.count = curHits.get(key);
+        if (curBaselineByRule !== null) {
+          prev.baselineCount = Number(curBaselineByRule[prev.ruleId]) || 0;
+        }
+        prev.runBaselined = runBaselined;
         continue;
       }
+      if (!canRecordCoverRule(e, skippedSet, prev)) continue;
       const covered = isFullScope || (scannedSet !== null && prev.file !== "" && scannedSet.has(prev.file));
       if (!covered) continue;
 
@@ -374,12 +407,18 @@ export function analyzeRuleOutcomes(entries, { fileExists = (_rel) => true } = {
         ruleId,
         file,
         count,
+        originCmd: e.cmd,
+        committed: isCommitted,
         baselineCount: curBaselineByRule ? (Number(curBaselineByRule[ruleId]) || 0) : 0,
         runBaselined,
       });
     }
 
-    if (curBaselineByRule) prevBaselineByRule = curBaselineByRule;
+    if (curBaselineByRule) {
+      prevBaselineByRule = curBaselineByRule;
+    } else if (hasBaselineByRule && e.baselineByRule === null && isFullScope) {
+      prevBaselineByRule = null;
+    }
   }
 
   return { autoCatches, baselineSilenced };
@@ -444,6 +483,8 @@ export function formatReport(root, options = {}) {
     }
 
     if (Array.isArray(e.rules)) {
+      const isPassingBaselinedRun =
+        Number(e.baselined) > 0 && (!e.exitCode || e.exitCode === 0);
       const firedInRun = new Set();
       for (const r of e.rules) {
         if (!r || !r.ruleId) continue;
@@ -451,7 +492,15 @@ export function formatReport(root, options = {}) {
         const count = Number.isFinite(r.count) && r.count > 0 ? Math.floor(r.count) : 1;
         let st = ruleStats.get(id);
         if (!st) {
-          st = { ruleId: id, hits: 0, runs: 0, cleanStreak: 0, severity: r.severity ?? "warn", lastTs: "" };
+          st = {
+            ruleId: id,
+            hits: 0,
+            runs: 0,
+            passingBaselinedRuns: 0,
+            cleanStreak: 0,
+            severity: r.severity ?? "warn",
+            lastTs: "",
+          };
           ruleStats.set(id, st);
         }
         st.hits += count;
@@ -460,7 +509,9 @@ export function formatReport(root, options = {}) {
         firedInRun.add(id);
       }
       for (const id of firedInRun) {
-        ruleStats.get(id).runs += 1;
+        const st = ruleStats.get(id);
+        st.runs += 1;
+        if (isPassingBaselinedRun) st.passingBaselinedRuns += 1;
       }
       ruleRuns.push(firedInRun);
     }
@@ -479,7 +530,15 @@ export function formatReport(root, options = {}) {
     ...baselineSilenced.keys(),
   ])) {
     if (!ruleStats.has(target)) {
-      ruleStats.set(target, { ruleId: target, hits: 0, runs: 0, cleanStreak: 0, severity: "warn", lastTs: "" });
+      ruleStats.set(target, {
+        ruleId: target,
+        hits: 0,
+        runs: 0,
+        passingBaselinedRuns: 0,
+        cleanStreak: 0,
+        severity: "warn",
+        lastTs: "",
+      });
     }
   }
 
@@ -547,20 +606,37 @@ export function formatReport(root, options = {}) {
     const fp = fpByTarget.get(r.ruleId) ?? 0;
     if (auto > 0 || manual > 0) return false;
     if (isInvariantRule(r.ruleId)) return false;
-    return fp > 0 || sil > 0 || (r.hits >= 5 && r.runs >= 3);
+    const onlyPassingBaselined = r.runs > 0 && r.passingBaselinedRuns === r.runs;
+    return fp > 0 || sil > 0 || (!onlyPassingBaselined && r.hits >= 5 && r.runs >= 3);
   });
   const noisyInvariants = sortedRules.filter((r) => {
     if (!isInvariantRule(r.ruleId)) return false;
     const auto = autoCatches.get(r.ruleId) ?? 0;
+    const manual = catchByTarget.get(r.ruleId)?.count ?? 0;
     const fp = fpByTarget.get(r.ruleId) ?? 0;
     const sil = baselineSilenced.get(r.ruleId) ?? 0;
-    return auto === 0 && (fp > 0 || sil > 0);
+    return auto === 0 && manual === 0 && (fp > 0 || sil > 0);
   });
+  const nonInvariantFalsePositives = [...fpByTarget.entries()].reduce(
+    (sum, [target, count]) => (isInvariantRule(target) ? sum : sum + count),
+    0,
+  );
+  const untaggedFalsePositives = Math.max(
+    0,
+    falsePositives - [...fpByTarget.values()].reduce((sum, c) => sum + c, 0),
+  );
+  const actionableFalsePositives = nonInvariantFalsePositives + untaggedFalsePositives;
 
   lines.push("", "Improvement hints:");
   if (highValue.length > 0) {
     lines.push(
-      `  - High-value (keep error): ${highValue.map((r) => `${r.ruleId} (auto=${autoCatches.get(r.ruleId) ?? 0})`).join(", ")}`,
+      `  - High-value (keep error): ${highValue
+        .map((r) => {
+          const auto = autoCatches.get(r.ruleId) ?? 0;
+          const manual = catchByTarget.get(r.ruleId)?.count ?? 0;
+          return manual > 0 ? `${r.ruleId} (auto=${auto}, manual=${manual})` : `${r.ruleId} (auto=${auto})`;
+        })
+        .join(", ")}`,
     );
   }
   if (noiseCandidates.length > 0) {
@@ -580,8 +656,8 @@ export function formatReport(root, options = {}) {
       `  - ${gradReady.length} rule(s) clean for >=5 consecutive runs: ${gradReady.map((r) => r.ruleId).join(", ")}`,
     );
   }
-  if (falsePositives > 0) {
-    lines.push(`  - ${falsePositives} false positive(s): tighten or remove noisy rules.`);
+  if (actionableFalsePositives > 0) {
+    lines.push(`  - ${actionableFalsePositives} false positive(s): tighten or remove noisy rules.`);
   }
   if (overrides > 0) {
     lines.push(`  - ${overrides} override(s): investigate why the rule was bypassed.`);

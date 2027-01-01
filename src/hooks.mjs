@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { exists, findGitRoot } from "./detect.mjs";
@@ -27,12 +28,21 @@ function getCustomHooksPath(gitRoot) {
   return val || null;
 }
 
+function expandLeadingTilde(filePath) {
+  if (filePath === "~") return os.homedir();
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) {
+    return path.join(os.homedir(), filePath.slice(2));
+  }
+  return filePath;
+}
+
 function resolvePrePushTarget(gitRoot) {
   const customHooksPath = getCustomHooksPath(gitRoot);
   if (customHooksPath) {
-    const absHooksPath = path.isAbsolute(customHooksPath)
-      ? customHooksPath
-      : path.resolve(gitRoot, customHooksPath);
+    const expanded = expandLeadingTilde(customHooksPath);
+    const absHooksPath = path.isAbsolute(expanded)
+      ? expanded
+      : path.resolve(gitRoot, expanded);
     const norm = customHooksPath.replace(/\\/g, "/").replace(/\/+$/, "");
     // Vite+ sets core.hooksPath to `<hooks-dir>/_` (default `.vite-hooks/_`) and runs `<hooks-dir>/<hook>`.
     if (norm === ".vite-hooks/_" || norm.endsWith("/.vite-hooks/_")) {
@@ -71,11 +81,16 @@ function shQuote(str) {
   return `'${String(str).replace(/'/g, "'\\''")}'`;
 }
 
+function existingHookReadsStdin(text) {
+  return /(^|[;&|\s])read(\s|$)/m.test(String(text ?? ""));
+}
+
 export function renderPrePushBlock({
   subPrefix = "",
   typecheck = false,
   skip = ["evidence"],
   base = "",
+  ignoreEmptyStdin = false,
 } = {}) {
   const { start, end } = hookMarkers(subPrefix);
   const skipList = Array.isArray(skip)
@@ -88,22 +103,36 @@ export function renderPrePushBlock({
   const lines = [
     start,
     "( # guard-ai pre-push gate (bypass once with: git push --no-verify)",
-    '  ZERO="0000000000000000000000000000000000000000"',
+    '  ZERO40="0000000000000000000000000000000000000000"',
+    '  ZERO64="0000000000000000000000000000000000000000000000000000000000000000"',
     '  GAI_HAS_PUSH=0',
     '  GAI_BASE=""',
-    '  while read -r _local_ref local_sha _remote_ref remote_sha; do',
-    '    [ -z "$local_sha" ] && continue',
-    '    if [ "$local_sha" != "$ZERO" ]; then',
-    '      GAI_HAS_PUSH=1',
-    '      if [ -n "$remote_sha" ] && [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then',
-    '        GAI_BASE="$remote_sha"',
-    '      fi',
-    '    fi',
-    '  done',
-    '  if [ "$GAI_HAS_PUSH" -eq 0 ] && [ ! -t 0 ]; then',
-    '    exit 0',
-    '  fi',
   ];
+
+  if (ignoreEmptyStdin) {
+    lines.push("  # Preceding hook may already have consumed stdin; always run committed check.");
+  } else {
+    lines.push(
+      '  while read -r _local_ref local_sha _remote_ref remote_sha; do',
+      '    [ -z "$local_sha" ] && continue',
+      '    case "$local_sha" in',
+      '      "$ZERO40"|"$ZERO64") continue ;;',
+      '    esac',
+      '    GAI_HAS_PUSH=1',
+      '    case "$remote_sha" in',
+      '      ""|"$ZERO40"|"$ZERO64") ;;',
+      '      *)',
+      '        if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then',
+      '          GAI_BASE="$remote_sha"',
+      '        fi',
+      '        ;;',
+      '    esac',
+      '  done',
+      '  if [ "$GAI_HAS_PUSH" -eq 0 ] && [ ! -t 0 ]; then',
+      '    exit 0',
+      '  fi',
+    );
+  }
 
   if (base) {
     lines.push(`  [ -z "$GAI_BASE" ] && GAI_BASE=${shQuote(base)}`);
@@ -125,6 +154,8 @@ export function renderPrePushBlock({
   }
   lines.push('  if [ -x "./node_modules/.bin/gai" ]; then');
   lines.push('    GAI_BIN="./node_modules/.bin/gai"');
+  lines.push('  elif [ -x "$GAI_REPO_ROOT/node_modules/.bin/gai" ]; then');
+  lines.push('    GAI_BIN="$GAI_REPO_ROOT/node_modules/.bin/gai"');
   lines.push('  elif command -v gai >/dev/null 2>&1; then');
   lines.push('    GAI_BIN="gai"');
   lines.push('  else');
@@ -146,19 +177,35 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function managedBlockRegex(markers, flags = "m") {
+  return new RegExp(
+    `^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}(?=\\r?\\n|$)`,
+    flags,
+  );
+}
+
 function hasManagedBlock(text, markers) {
-  const re = new RegExp(`${escapeRegExp(markers.start)}[\\s\\S]*?${escapeRegExp(markers.end)}`);
-  return re.test(text);
+  return managedBlockRegex(markers, "m").test(text);
 }
 
 function replaceManagedBlock(text, markers, block) {
-  const re = new RegExp(`${escapeRegExp(markers.start)}[\\s\\S]*?${escapeRegExp(markers.end)}`);
-  return text.replace(re, block);
+  return text.replace(managedBlockRegex(markers, "m"), () => block);
 }
 
 function removeManagedBlock(text, markers) {
-  const re = new RegExp(`\\r?\\n?${escapeRegExp(markers.start)}[\\s\\S]*?${escapeRegExp(markers.end)}\\r?\\n?`, "g");
+  const re = new RegExp(
+    `\\r?\\n?^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}\\r?\\n?`,
+    "gm",
+  );
   return text.replace(re, "\n");
+}
+
+function chmodBestEffort(hookPath) {
+  try {
+    fs.chmodSync(hookPath, 0o755);
+  } catch {
+    // Best-effort on Windows
+  }
 }
 
 export function getPrePushHookStatus(root) {
@@ -202,7 +249,7 @@ export function installPrePushHook(root, options = {}) {
   const subPrefix = getSubprojectPrefix(root);
   const { hookPath, customHooksPath, isVitePlus, isExternal } = resolvePrePushTarget(gitRoot);
   const markers = hookMarkers(subPrefix);
-  const block = renderPrePushBlock({
+  const baseBlock = renderPrePushBlock({
     subPrefix,
     typecheck: Boolean(options?.typecheck),
     skip: options?.skip ?? ["evidence"],
@@ -216,11 +263,11 @@ export function installPrePushHook(root, options = {}) {
       hookPath,
       customHooksPath,
       isVitePlus: false,
-      snippet: block,
+      snippet: baseBlock,
       text: [
         `WARN  hook install — core.hooksPath is set to '${customHooksPath}' (external hook manager detected).`,
         "      Skipped writing automatically. Add this block to your pre-push hook (or re-run with --force):",
-        block,
+        baseBlock,
       ].join("\n"),
     };
   }
@@ -229,6 +276,17 @@ export function installPrePushHook(root, options = {}) {
   fs.mkdirSync(path.dirname(hookPath), { recursive: true });
   if (exists(hookPath)) {
     const current = fs.readFileSync(hookPath, "utf8");
+    const outsideText = hasManagedBlock(current, markers) ? removeManagedBlock(current, markers) : current;
+    const readsStdin = existingHookReadsStdin(outsideText);
+    const block = readsStdin
+      ? renderPrePushBlock({
+          subPrefix,
+          typecheck: Boolean(options?.typecheck),
+          skip: options?.skip ?? ["evidence"],
+          base: options?.base ?? "",
+          ignoreEmptyStdin: true,
+        })
+      : baseBlock;
     if (hasManagedBlock(current, markers)) {
       const next = replaceManagedBlock(current, markers, block);
       if (next === current) {
@@ -241,11 +299,7 @@ export function installPrePushHook(root, options = {}) {
         };
       }
       fs.writeFileSync(hookPath, next);
-      try {
-        fs.chmodSync(hookPath, 0o755);
-      } catch {
-        // Best-effort on Windows
-      }
+      chmodBestEffort(hookPath);
       return {
         ok: true,
         status: "updated",
@@ -256,27 +310,22 @@ export function installPrePushHook(root, options = {}) {
     }
     const sep = current.endsWith("\n") ? "\n" : "\n\n";
     fs.writeFileSync(hookPath, current + sep + block + "\n");
-    try {
-      fs.chmodSync(hookPath, 0o755);
-    } catch {
-      // Best-effort on Windows
-    }
+    chmodBestEffort(hookPath);
+    const stdinNote = readsStdin
+      ? "\nWARN  existing pre-push hook appears to read stdin; guard-ai block will always run committed checks instead of skipping on EOF."
+      : "";
     return {
       ok: true,
       status: "appended",
       hookPath,
       isVitePlus,
-      text: `PASS  ${label} — appended guard-ai block to existing hook (${hookPath})`,
+      text: `PASS  ${label} — appended guard-ai block to existing hook (${hookPath})${stdinNote}`,
     };
   }
 
-  const content = `#!/bin/sh\nset -e\n\n${block}\n`;
+  const content = `#!/bin/sh\nset -e\n\n${baseBlock}\n`;
   fs.writeFileSync(hookPath, content, { mode: 0o755 });
-  try {
-    fs.chmodSync(hookPath, 0o755);
-  } catch {
-    // Best-effort on Windows
-  }
+  chmodBestEffort(hookPath);
   return {
     ok: true,
     status: "created",

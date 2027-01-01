@@ -61,7 +61,9 @@ test("init respects verify.run/features and does not point agents at a parallel 
   const skill = fs.readFileSync(path.join(dir, ".agents", "skills", "create-verification-skill", "SKILL.md"), "utf8");
   assert.ok(skill.includes("features.yaml"), skill);
   assert.ok(skill.includes("npm run verify"), skill);
-  assert.ok(skill.includes("Do **not** create a parallel"), skill);
+  assert.ok(skill.includes("Write only to the configured harness paths above"), skill);
+  assert.ok(!skill.includes("scripts/verify.mjs"), skill);
+  assert.ok(!skill.includes("docs/feature-map.md"), skill);
 
   const rendered = renderConfigSource({
     kind: "ui",

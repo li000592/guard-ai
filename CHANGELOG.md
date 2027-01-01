@@ -8,6 +8,14 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Protect real security/boundary/integrity rule IDs in `gai report`**: align `INVARIANT_RULE_RE` in `src/telemetry.mjs` with actual emitted IDs (`openwrt/no-system-or-popen`, `openwrt/no-direct-uci-write-outside-writer`, `cpp/*` integrity/shell rules, `drogon/*` boundary/sync/test-integrity rules, and unprefixed `src/integrity.mjs` kinds including `skipped-or-focused-test`, `lowered-coverage`, `rule-removed`, `rule-disabled`, `rule-downgraded`, `config-file-deleted`, and `weakened-assertions`), removing dead patterns (`drogon/no-system`, `skip-test`, `only-test`, `coverage-lowered`).
+- **Eliminate false `auto-catch` and baseline-noise hints in `src/telemetry.mjs`**: block cross-command false catches (`gai check` → `gai lint` on `tsc/*`, `clang-tidy/*`, `verify/*`, and integrity findings), respect `skipped` phases, `rulesTruncated`, and `committed` mode; update `prev.baselineCount` when a baseline is created while raw hits remain; avoid flagging legacy passing-baselined runs as noise; show manual `catch` counts in `High-value`; keep manual-caught invariants out of `noisyInvariants`; and only show the generic remove/tighten FP hint for non-invariant or untagged false positives.
+- **Harden `src/hooks.mjs` pre-push hook manager**: anchor managed `# guard-ai:start` / `# guard-ai:end` regexes to full lines so root hooks cannot collide with subproject hooks; use a replacer function to avoid `$` expansion; detect preceding stdin-reading hooks so appended blocks do not silently exit `0` on EOF; resolve hoisted `$GAI_REPO_ROOT/node_modules/.bin/gai`; handle 64-hex SHA-256 zero refs; and expand leading `~` in `core.hooksPath`.
+- **Align `gai init --hook` and `check --committed` CLI behavior**: forward wizard-resolved `force`, `skip`, `base`, and `--dry-run` preview in `init --hook`, exit non-zero when hook installation fails, remove redundant dynamic `doctor.mjs` imports, pre-collect `changedFiles` under `--committed` when `userConfig.scope === "changed"`, and record `committed`/`skipped` metadata in auto-telemetry.
+- **Run real `oxlint` dual-engine parity test in release verification**: install `oxlint` and set `OXLINT_BIN` inside `.github/workflows/release.yml`'s `verify` matrix (matching `.github/workflows/ci.yml`).
+- **Sync CLI help, workflow prompts, and migration docs**: regroup `--burn-in`/`--json`/`--offline` and document `--all` for `verify-deps` in `gai --help`; expand `no-comments` suppression examples and reference `gai lint` in `src/prompts.mjs`; fix non-interactive refusal exit code (`2`) and `--json` command list in `docs/migration-v1.md`.
+
 ## [0.12.0] - 2026-12-31
 
 ### Added

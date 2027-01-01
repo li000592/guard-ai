@@ -32,10 +32,10 @@ Read-only audit and plan first — do NOT edit files yet.
    - Explains what code does -> delete (rename/split if unclear)
    - Explains workaround/hack -> identify root cause and propose root fix
    - Constraint ("do not remove", "careful") -> propose lowest-cost type, runtime check, test, or lint
-   - Suppression (eslint-disable, @ts-ignore, @ts-expect-error) -> propose root fix removing suppression
+   - Suppression (eslint-disable, oxlint-disable, biome-ignore, @ts-ignore, @ts-expect-error, @ts-nocheck, NOLINT, # type: ignore, # noqa, #[allow(...)]) -> propose root fix removing suppression
    - External URL (upstream bug/spec) -> keep
 2. Pick the highest viable level: Type/Data model -> Lint (naming the fix) -> Test -> Refactor.
-3. Report how many comments are flagged by \`guardrails:lint\`.
+3. Report how many comments are flagged by \`gai lint\` (or your repo's \`guardrails:lint\` script).
 
 Output table: File:Line | Comment | Category | Action | Root cause.
 Wait for approval before editing.
@@ -53,7 +53,7 @@ Use the harness already configured in \`guard.config.mjs\`:
 - Feature registry: \`{{FEATURES_PATH}}\`
 - Evidence directory: \`{{EVIDENCE_DIR}}\`
 
-Do **not** create a parallel \`scripts/verify.mjs\` or \`docs/feature-map.md\` when those paths are not the configured harness.
+Write only to the configured harness paths above (\`{{VERIFY_RUN}}\`, \`{{FEATURES_PATH}}\`, and \`{{EVIDENCE_DIR}}\`).
 
 1. Inspect the repo first (only ask what cannot be read from code):
    - Dev command, base URL/port, seed data, login flow, whether parallel instances are safe.

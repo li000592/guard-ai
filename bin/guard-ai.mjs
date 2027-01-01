@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CliUsageError, parseArgs, resolveInitMode } from "../src/cli-args.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
-import { runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import { isTypecheckEnabled, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import {
@@ -56,7 +56,6 @@ Options (init / upgrade):
   --multi-product               Inject Drogon multi-product hardware isolation rules
   --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
   --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
-  --burn-in / --no-burn-in      Enable or disable local-only burn-in logging (.guardrails/log.jsonl; no upload)
   --hook                        Install pre-push hook (gai check --committed) after init
   --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
   --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
@@ -71,13 +70,17 @@ Options (check / lint / integrity):
   --typecheck / --no-typecheck  Force-enable or disable tsc --noEmit in gai check
   --committed                   Run check against a clean git archive of HEAD (catches half-committed files)
   --skip <list>                 Explicitly skip checks (integrity, lint, verify, docs, evidence, typecheck); always printed as SKIP
-  --offline                     Skip npm registry requests in verify-deps (warn instead of waiting on network)
-  --json                        Emit machine-readable JSON output
+
+Options (verify-deps):
+  --all                         Check all dependencies in package.json instead of only diff-added ones
+  --offline                     Skip npm registry requests (warn instead of waiting on network)
 
 Options (report):
   --since <date|Nd>             Filter telemetry entries since ISO date (e.g. 2026-12-01) or duration (e.g. 7d, 24h)
 
 Global options:
+  --burn-in / --no-burn-in      Enable or disable local-only burn-in logging (.guardrails/log.jsonl; no upload)
+  --json                        Emit machine-readable JSON output (lint, check, integrity, baseline, verify-deps, doctor)
   -v, --version                 Print version
   -h, --help                    Show this help
 
@@ -225,20 +228,28 @@ async function main() {
     });
     console.log(BANNER);
     console.log(formatStatusOutput(text, styler));
-    if (!opts.dryRun) {
+    if (opts.dryRun) {
       if (opts.hook) {
-        const { isTypecheckEnabled } = await import("../src/doctor.mjs");
+        console.log(formatStatusOutput("PLAN  hook pre-push — would install (skipped during --dry-run)", styler));
+      }
+    } else {
+      let hookExit = 0;
+      if (opts.hook) {
         const hookRes = installPrePushHook(root, {
-          force: opts.force,
+          force,
           typecheck: isTypecheckEnabled(userConfig, opts.typecheck),
+          skip: opts.skip.length ? opts.skip : ["evidence"],
+          base: opts.base ?? userConfig?.integrity?.base ?? "",
         });
         console.log(formatStatusOutput(hookRes.text, styler));
+        if (!hookRes.ok) hookExit = 1;
       }
       appendAutoLog(
         root,
-        { cmd: opts.cmd, exitCode: 0, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
+        { cmd: opts.cmd, exitCode: hookExit, durationMs: Date.now() - startMs, target: plan.info.stack.kind },
         plan.burnIn,
       );
+      if (hookExit !== 0) process.exit(hookExit);
     }
   } else if (opts.cmd === "baseline") {
     if (!opts.json) console.log(BANNER);
@@ -377,7 +388,8 @@ async function main() {
     let res;
     if (opts.committed) {
       const { collectChangedFiles } = await import("../src/changed-files.mjs");
-      const preChanged = opts.changed
+      const wantChanged = Boolean(opts.changed || userConfig?.scope === "changed");
+      const preChanged = wantChanged
         ? collectChangedFiles(root, { base: effectiveBase, staged: false })
         : undefined;
       try {
@@ -386,7 +398,7 @@ async function main() {
           const workRes = await runCheck(workRoot, {
             base: effectiveBase,
             staged: false,
-            changed: opts.changed ? true : undefined,
+            changed: wantChanged ? true : undefined,
             changedFiles: preChanged,
             typecheck: opts.typecheck,
             skip: skipWork,
@@ -442,6 +454,8 @@ async function main() {
         exitCode: res.exitCode,
         durationMs: Date.now() - startMs,
         rules: res.rules ?? [],
+        ...(opts.committed ? { committed: true } : {}),
+        ...(opts.skip.length > 0 ? { skipped: opts.skip } : {}),
         ...(res.scope ? { scope: res.scope } : {}),
         ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
         ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
@@ -463,7 +477,6 @@ async function main() {
   } else if (opts.cmd === "hook") {
     if (opts.mode === "install") {
       const { config: userConfig } = await loadUserConfig(root);
-      const { isTypecheckEnabled } = await import("../src/doctor.mjs");
       const res = installPrePushHook(root, {
         force: opts.force,
         typecheck: isTypecheckEnabled(userConfig, opts.typecheck),

@@ -28,6 +28,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install oxlint for dual-engine parity test
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/oxlint" --no-save --no-audit --no-fund oxlint
+          if [ -f "$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint.cmd" ]; then
+            echo "OXLINT_BIN=$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint.cmd" >> "$GITHUB_ENV"
+          else
+            echo "OXLINT_BIN=$RUNNER_TEMP/oxlint/node_modules/.bin/oxlint" >> "$GITHUB_ENV"
+          fi
+
       - name: Verify tag, package version, and changelog
         shell: bash
         run: |

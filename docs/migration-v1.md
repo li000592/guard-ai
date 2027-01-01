@@ -31,9 +31,9 @@ Run `gai upgrade --yes` (preview first with `gai upgrade --dry-run`). It refresh
 
 - Exit codes across CLI commands:
   - `0` — pass (including warnings or baselined ratchet passes)
-  - `1` — guardrail failure (lint, integrity, doctor `FAIL`, or non-interactive `init`/`upgrade` refusal without `--yes`)
-  - `2` — invalid CLI usage or config argument error (unknown command/flag, missing flag value)
-- `gai lint --json`, `gai check --json`, and `gai integrity --json` emit:
+  - `1` — guardrail failure (lint, integrity, doctor `FAIL`, or failed hook operation)
+  - `2` — invalid CLI usage, config argument error (unknown command/flag, missing flag value), or non-interactive `init`/`upgrade` refusal without `--yes`
+- `gai lint --json`, `gai check --json`, `gai integrity --json`, `gai baseline --json`, `gai verify-deps --json`, and `gai doctor --json` emit normalized JSON with no banner/ANSI noise:
   ```json
   {
     "command": "integrity",
