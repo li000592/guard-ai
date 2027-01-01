@@ -98,6 +98,8 @@ export function evaluatePerfMetrics(current, { baseline = null, budgets = {}, de
     }
     if (deltaPct !== null && deltaPct > maxRegPct) {
       reasons.push(`regressed +${deltaPct.toFixed(1)}% > +${maxRegPct}% (${baseVal} -> ${value})`);
+    } else if (baseVal === 0 && value > 0 && maxBudget === null) {
+      reasons.push(`regressed from baseline 0 -> ${value}`);
     }
 
     const status = reasons.length > 0 ? "FAIL" : "PASS";

@@ -1092,7 +1092,9 @@ const noHotPathAllocations = {
       ArrowFunctionExpression: enterFn,
       "ArrowFunctionExpression:exit": exitFn,
       NewExpression(node) {
-        if (fnDepth > 0) context.report({ node, messageId: "alloc", data: { kind: "new" } });
+        if (fnDepth <= 0) return;
+        if (node.parent?.type === "ThrowStatement") return;
+        context.report({ node, messageId: "alloc", data: { kind: "new" } });
       },
       ObjectExpression(node) {
         if (fnDepth > 0) context.report({ node, messageId: "alloc", data: { kind: "{}" } });

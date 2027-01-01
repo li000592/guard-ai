@@ -41,11 +41,22 @@ const SECRET_PATTERNS = [
 const SECRET_PLACEHOLDER_RE = /(?:EXAMPLE|DUMMY|PLACEHOLDER|YOUR_|XXXX|<[^>]+>)/i;
 
 function detectSecretKind(line) {
-  if (!line || SECRET_PLACEHOLDER_RE.test(line)) return null;
+  if (!line) return null;
   for (const pat of SECRET_PATTERNS) {
-    if (pat.re.test(line)) return pat.id;
+    const m = line.match(pat.re);
+    if (!m) continue;
+    if (SECRET_PLACEHOLDER_RE.test(m[0])) continue;
+    return pat.id;
   }
   return null;
+}
+
+function isSecretScanIgnored(file) {
+  if (!file) return true;
+  if (file === ".guardrails" || file.startsWith(".guardrails/")) return true;
+  if (file === "node_modules" || file.startsWith("node_modules/") || file.includes("/node_modules/")) return true;
+  if (/(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$|\.lock$/.test(file)) return true;
+  return /\.(?:md|mdx)$/.test(file);
 }
 
 const COVERAGE_METRIC_RE =
@@ -418,7 +429,7 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
       }
     }
 
-    if (isAdd && !isDocOrConfigIgnored(currentFile) && !isTestFile(currentFile)) {
+    if (isAdd && !isSecretScanIgnored(currentFile) && !isTestFile(currentFile)) {
       const secretKind = detectSecretKind(body);
       if (secretKind) {
         findings.push({
@@ -428,6 +439,9 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
           message: `${currentFile}: possible secret/credential added (${secretKind}). Remove it (redacted), rotate if real, and load via environment variables.`,
         });
       }
+    }
+
+    if (isAdd && !isDocOrConfigIgnored(currentFile) && !isTestFile(currentFile)) {
       const trimmed = body.trim();
       const isStringLiteralRuleDef =
         /^["'`].*["'`]\s*,?$/.test(trimmed) ||

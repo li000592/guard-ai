@@ -33,8 +33,8 @@ test("findStaleDocPaths checks expanded extensions and directories while ignorin
       [
         "Valid: `src/main.cpp`, `src/util.h`, `src/`, `.cursor/rules/`.",
         "Ignored headers: `gtest/gtest.h`, `drogon/drogon_test.h`, `trantor/utils/Logger.h`.",
-        "Ignored template dirs: `components/ui/`, `src/generated/`, `tests/unit/`, `core/`, `hal/`, `infra/`.",
-        "Stale: `src/missing.cpp`, `src/missing.py`, `src/missing.h`, `tools/gone/`, `.claude/missing/`.",
+        "Ignored template dirs: `components/ui/`, `apps/web/components/ui/`, `packages/ui/src/generated/`, `src/generated/`, `tests/unit/`, `core/`, `hal/`, `infra/`.",
+        "Stale: `src/missing.cpp`, `src/missing.py`, `src/missing.h`, `tools/gone/`, `apps/web/missing-dir/`, `.claude/missing/`.",
       ].join("\n"),
     );
 
@@ -42,6 +42,7 @@ test("findStaleDocPaths checks expanded extensions and directories while ignorin
     const refs = stale.map((s) => s.ref).sort();
     assert.deepEqual(refs, [
       ".claude/missing/",
+      "apps/web/missing-dir/",
       "src/missing.cpp",
       "src/missing.h",
       "src/missing.py",

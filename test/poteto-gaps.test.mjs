@@ -109,6 +109,7 @@ export function tick() {
     const cleanHot = `
 const scratch = { y: 0 };
 export function tick(v) {
+  if (v < 0) throw new Error("negative");
   scratch.y = v;
   return scratch.y;
 }
@@ -163,30 +164,44 @@ test("perf baseline saves metrics and flags regressions or budget violations", (
 
     assert.deepEqual(parsePerfMetricsJson("info line\n{\"metrics\":{\"fps\":60}}"), { fps: 60 });
     assert.equal(evaluatePerfMetrics({ a: 120 }, { baseline: { metrics: { a: 100 } } }).exitCode, 1);
+    assert.equal(evaluatePerfMetrics({ errors: 1 }, { baseline: { metrics: { errors: 0 } } }).exitCode, 1);
+    assert.equal(evaluatePerfMetrics({ errors: 0 }, { baseline: { metrics: { errors: 0 } } }).exitCode, 0);
+    assert.equal(
+      evaluatePerfMetrics({ errors: 1 }, { baseline: { metrics: { errors: 0 } }, budgets: { errors: { max: 2 } } }).exitCode,
+      0,
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("integrity catches added secrets without echoing raw values and ignores placeholders", () => {
-  const fakeAws = ["AKIA", "IOSFODNN7EXAMPLE"].join(""); // placeholder ignored
+  const fakeAws = ["AKIA", "IOSFODNN7EXAMPLE"].join(""); // placeholder token ignored
   const realShapeAws = ["AKIA", "1234567890ABCDEF"].join("");
   const privKey = ["-----BEGIN ", "RSA PRIVATE KEY-----"].join("");
   const diff = [
     "diff --git a/src/config.ts b/src/config.ts",
     "--- a/src/config.ts",
     "+++ b/src/config.ts",
-    "@@ -0,0 +1,4 @@",
+    "@@ -0,0 +1,5 @@",
     `+const sample = "${fakeAws}";`,
     `+const leaked = "${realShapeAws}";`,
+    `+const disguised = "${realShapeAws}"; // example`,
     `+const key = "${privKey}";`,
     `+const normal = "hello";`,
+    "diff --git a/config/app.json b/config/app.json",
+    "--- a/config/app.json",
+    "+++ b/config/app.json",
+    "@@ -0,0 +1,3 @@",
+    "{",
+    `+  "awsKey": "${realShapeAws}"`,
+    "}",
   ].join("\n");
 
   const findings = analyzeDiffIntegrity(diff);
   const secrets = findings.filter((f) => f.kind === "secret-detected");
-  assert.equal(secrets.length, 2, JSON.stringify(secrets));
-  assert.ok(secrets.some((f) => f.message.includes("aws-access-key")));
+  assert.equal(secrets.length, 4, JSON.stringify(secrets));
+  assert.ok(secrets.some((f) => f.file === "config/app.json" && f.message.includes("aws-access-key")));
   assert.ok(secrets.some((f) => f.message.includes("private-key")));
   for (const f of secrets) {
     assert.equal(f.message.includes(realShapeAws), false, "secret value must be redacted");

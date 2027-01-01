@@ -8,6 +8,13 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Fixed
+- **Tighten secret scan, `no-hot-path-allocations`, `perf` zero-baseline, and `TEMPLATE_DIR_SKIP`**:
+  - Test `SECRET_PLACEHOLDER_RE` against the matched secret token (not the whole line) and scan `.json`/`.yaml`/`.yml`/`.toml`/`.env` config files in `src/integrity.mjs` (still skipping `.guardrails/`, `node_modules/`, lockfiles, `*.md`, and tests).
+  - Allow cold-path `throw new Error(...)` inside `*.hot.*` files in `ui-guardrails/no-hot-path-allocations` (`src/eslint-plugin.mjs`).
+  - Fail `evaluatePerfMetrics()` when a metric regresses from baseline `0` to `> 0` without an explicit `budget.max` (`src/perf.mjs`).
+  - Match monorepo-prefixed template dirs (e.g. `apps/web/components/ui/`) in `findStaleDocPaths()` (`src/doctor.mjs`).
+
 ## [0.13.1] - 2027-01-01
 
 ### Added

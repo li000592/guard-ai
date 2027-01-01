@@ -575,15 +575,8 @@ const THIRD_PARTY_HEADER_PREFIXES = new Set([
   "fmt",
   "std",
 ]);
-const TEMPLATE_DIR_SKIP = new Set([
-  "components/ui/",
-  "src/generated/",
-  "tests/unit/",
-  "dist/",
-  "build/",
-  "target/",
-  "node_modules/",
-]);
+const TEMPLATE_DIR_SKIP_RE =
+  /(?:^|\/)(?:components\/ui|src\/generated|tests\/unit|dist|build|target|node_modules)\/$/;
 const DOT_CONFIG_DIR_PREFIX_RE = /^\.(?:cursor|claude|agents|github|guardrails)\//;
 const SCRIPT_RUNNERS = new Set(["node", "tsx", "bun", "bash", "sh", "zsh", "python", "python3", "pwsh", "powershell"]);
 const INLINE_CODE_FLAGS = new Set(["-e", "-p", "-c", "--eval", "--print", "-m", "-command"]);
@@ -622,7 +615,7 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
       }
 
       if (token.endsWith("/")) {
-        if (TEMPLATE_DIR_SKIP.has(token)) continue;
+        if (TEMPLATE_DIR_SKIP_RE.test(token)) continue;
         const segments = token.split("/").filter(Boolean);
         if (!segments.length) continue;
         const isCheckableDir =
