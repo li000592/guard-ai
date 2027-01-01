@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
 ### Added
 - **Docs, commands, and `verify.*` compatibility checks in `gai doctor` / `gai check`**: expand `findStaleDocPaths()` (C++/Python/Go/CMake/shell/Windows extensions, directory refs, excluding third-party header prefixes and template dirs), scan `CLAUDE.md` / `.github/copilot-instructions.md` / `.guardrails/principles.md` / `.cursor/rules/*.mdc`, add `findStaleCommandRefs()` / `findStaleDocCommands()`, and validate `verify.cmd` (`WARN`) plus `verify.doctorCmd` / `screenshotCmd` / `fuzzCmd` / `perfCmd` / `formalCmd` / `testCmd` (`FAIL`).
 - **Zero-LLM continual learning (`gai learn`, `gai learn --capture`, and `learn` skill)**: add `src/learn.mjs` keeping session-end capture separate from Git pre-push `gai hook install|uninstall|status`; append `source: "hook"` records to `.guardrails/log.jsonl` (deduplicated per session, always exit `0`), print digest with `>=2x` rule promotion candidates, support `gai learn --add` into an isolated 12-bullet-capped `<!-- guard-ai:learned:start/end -->` block, and warn in `gai doctor` on overflow.
