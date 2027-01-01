@@ -72,6 +72,7 @@ export const DEFAULT_RULES = {
   "ui-guardrails/ui-layer-boundary": "error",
   "ui-guardrails/no-danger": "error",
   "ui-guardrails/no-sync-ipc-and-exec": "error",
+  "ui-guardrails/no-hot-path-allocations": "error",
 };
 
 export const STRICT_BANLIST_RULES = {
@@ -108,6 +109,7 @@ const PLUGIN_RULE_NAMES = new Set([
   "no-explicit-any",
   "no-unsafe-cast",
   "no-sync-ipc-and-exec",
+  "no-hot-path-allocations",
   "no-raw-timers",
   "no-raw-json-parse",
   "no-raw-local-storage",
@@ -140,11 +142,15 @@ export function commentsRuleEnabled(strictReact, strict, explanatoryComments = f
 }
 
 export function normalizeLayout(dirs = {}) {
-  return {
+  const layout = {
     main: Array.isArray(dirs.main) ? dirs.main : [],
     preload: Array.isArray(dirs.preload) ? dirs.preload : [],
     renderer: Array.isArray(dirs.renderer) ? dirs.renderer : ["src"],
   };
+  if (dirs.forbidTypeImports === true) {
+    /** @type {any} */ (layout).forbidTypeImports = true;
+  }
+  return layout;
 }
 
 export function buildGuardrailsRules({

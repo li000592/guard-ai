@@ -1,6 +1,6 @@
-# 🛡️ guard-ai (`gai`)
+# guard-ai (`gai`)
 
-> **Unified AI engineering guardrails** — one short `gai` CLI + `guard.config.mjs` (`defineConfig`) to keep AI coding agents deterministic, self-verifying, and continuously calibrated across **Desktop Apps, Web UI, and beyond**.
+> **Unified AI engineering guardrails** — one short `gai` CLI and a single `guard.config.mjs` to keep AI coding agents deterministic, self-verifying, and continuously calibrated across **Web, Electron, Tauri, and C++**.
 
 ![CI](https://github.com/li000592/guard-ai/actions/workflows/ci.yml/badge.svg)
 [![npm version](https://img.shields.io/npm/v/guard-ai?color=cb3837&logo=npm)](https://www.npmjs.com/package/guard-ai)
@@ -10,83 +10,90 @@
 
 ---
 
-## 🎯 Why `guard-ai`?
-
-Most "AI rules" are giant markdown files that drift out of date and get ignored. Inspired by **Vite+** (`vite-plus` → `vp`), **`guard-ai`** pairs an obvious package name with a **3-letter daily command (`gai`)** and a single declarative **`guard.config.mjs`**:
-
-1. **Enforce deterministically** — Move constraints up the inverse pyramid into architecture boundaries, types, teaching-style lints (`vp lint` / ESLint / `clang-tidy`), and runnable verification scripts.
-2. **Calibrate with real data** — **Burn-In Mode** logs real catches vs. false positives to `.guardrails/log.jsonl` (toggle anytime with `gai burn-in on|off`).
-3. **One command for humans & AI** — `gai check` runs guardrail lint, **diff test-integrity checks** (catching `.skip`/`.only`, lowered coverage, and bare suppressions across TS/Python/Rust/C++), doc path validation, and verification health in milliseconds, plus `gai verify-deps` to block hallucinated (404) npm packages.
-
-### Supported & Planned Stacks
-
-| Stack | Status | Notes |
-| --- | --- | --- |
-| **Tauri v2** | ✅ Ready | Auto-detected; defaults to `vp lint` (`oxlint`) when `vite-plus` is present |
-| **Web (React / Vite)** | ✅ Ready | Auto-detected; `ui-layer-boundary` + optional `strictReact` (`useEffect` ban) and `explanatoryComments` |
-| **Electron** | ✅ Ready | Includes `main` / `preload` / `renderer` boundary lint |
-| **OpenWrt C++ Apps** | ✅ Ready | CMake `-Werror` check, `.clang-tidy` baseline (`src/templates/clang-tidy.yaml`), `system()`/`popen()` ban, UCI single-writer & `retained=false` enforcement |
-| **Drogon Web Server** | ✅ Phase 1.5 | Lexical `gai lint` for NOLINT, DrogonTest/GTest integrity, FastDbClient/sync API checks, and optional multi-product boundaries |
-| **Python / Go / Monorepos** | 🗺️ Planned | Plug-in presets & language-specific checks |
-
----
-
-## 🤖 Install with AI (Copy-Paste Prompt)
-
-Paste this into Cursor, Claude Code, Copilot, or Antigravity opened in your target repo:
-
-```text
-Install guard-ai into this repository:
-1. Install it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`).
-2. Run `./node_modules/.bin/gai init . --dry-run` first and show me the plan.
-3. After confirming no unexpected overwrites, run `./node_modules/.bin/gai init . --yes`.
-4. Populate the configured feature registry (`docs/feature-map.md` or `verify.features`) with the repo's real dev command, routes, and core user flows, and record at least one real verification artifact in the configured evidence directory.
-5. Run `./node_modules/.bin/gai doctor` and `./node_modules/.bin/gai check`, and report the observed output as Evidence.
-```
-
----
-
-## 🚀 Quick Start
+## Quick Start
 
 ```bash
-# Official install (required so CI and npm scripts run pinned local `gai`)
-pnpm add -D guard-ai              # or: npm i -D guard-ai
+# 1. Install locally (pinned for CI and npm scripts)
+pnpm add -D guard-ai        # or: npm i -D guard-ai
 
-# Interactive setup wizard (shows detected stack/layout/CI sources & previews file counts)
-./node_modules/.bin/gai init
+# 2. Initialize (wizard in TTY; add --yes in CI / agent shells, --dry-run to preview)
+pnpm exec gai init          # or: npx gai init
 
-# Non-interactive scaffold (required in CI / agent shells)
-./node_modules/.bin/gai init --yes   # preview first: ./node_modules/.bin/gai init --dry-run
-./node_modules/.bin/gai upgrade --yes  # refresh managed templates safely (preserves edited files)
+# 3. Run the all-in-one check
+pnpm exec gai check         # or: npm run guardrails:check
+```
 
-# Unified all-in-one check (lint + diff integrity + doc refs + feature-map + evidence + verify --doctor)
-# On a freshly initialized clean repo, untouched placeholders & initial missing evidence report TODO (exit 0).
-npm run guardrails:check          # runs local `gai check`
+Want to preview without installing first? Run `npx guard-ai@latest init . --dry-run`.
 
-# Individual commands (CI uses ./node_modules/.bin/gai check --base origin/main)
-./node_modules/.bin/gai lint         # runs vp lint / oxlint (via parity gate) or guard-ai ESLint rules
-./node_modules/.bin/gai integrity --base origin/main  # catch committed .skip/.only, lowered coverage, bare suppressions
-./node_modules/.bin/gai integrity --staged            # pre-commit: check only staged index changes
-./node_modules/.bin/gai check --skip integrity        # single-commit staged exports (always prints SKIP)
-./node_modules/.bin/gai verify-deps  # verifies package.json deps exist on npm (blocks 404 hallucinated packages)
-./node_modules/.bin/gai doctor       # checks install health, config keys, Electron layout & stale doc refs
-./node_modules/.bin/gai baseline     # snapshots legacy violations at configured strictness level
+### Install with AI
 
-# 📊 Burn-in calibration mode
-./node_modules/.bin/gai burn-in status
-./node_modules/.bin/gai burn-in off  # updates `burnIn: false` in guard.config.mjs (or `on`)
-./node_modules/.bin/gai log --event catch --target vp-lint --msg "caught forbidden store import in ui/"
-./node_modules/.bin/gai report
+Paste into Cursor, Claude Code, Copilot, or Antigravity inside your target repo:
 
-# Preview-only (does NOT make CI runnable until guard-ai is added to devDependencies)
-npx guard-ai@latest init . --dry-run
+```text
+Install and calibrate guard-ai for this repository:
+1. Inspect the repo first (stack, package manager, linter, layout, tests, existing CI/hooks) without editing files.
+2. Add it as a dev dependency (`pnpm add -D guard-ai` or `npm i -D guard-ai`).
+3. Run `pnpm exec gai init --dry-run` (or `npx gai init --dry-run`) with flags matching what you found (`--stack`, `--tools`, `--local` to try untracked, or `--hook` for pre-push), show me the plan, and wait for confirmation before running `--yes`.
+4. Tune `guard.config.mjs` (layout, `verify.*`, initial `boundaries` / `customRules` if obvious) and populate `docs/feature-map.md` (or `verify.features`) with real dev/build commands, routes, and core flows. For UI repos, capture one real artifact via `node scripts/verify.mjs --screenshot` (or `--snapshot`).
+5. Run the initial burn-in calibration pass:
+   - Run `pnpm exec gai doctor` and `pnpm exec gai check` (use `pnpm exec gai baseline` if legacy violations exist so only new regressions fail).
+   - If any check is noisy or misses a real repo rule, log it with `gai log --event false-positive|catch --target <rule> --msg "<reason>"` and check `gai report`.
+   - Report the observed output as Evidence and propose the smallest next adjustment.
 ```
 
 ---
 
-## ⚙️ Configuration (`guard.config.ts` / `guard.config.mjs`)
+## Why `guard-ai`?
 
-Author configs with orthogonal composable presets in `extends` (strings like `["react", "drogon"]` or helpers from **`guard-ai/presets`**: `react`, `electron`, `tauri`, `web`, `cpp`, `drogon`, `openwrt`), grouped blocks (`lint`, `verify`, `integrity`, `agents`, `ci`), or legacy flat keys (`kind: "ui" | "cpp" | "fullstack"` kept as backwards-compatible aliases):
+Giant markdown rule files drift and get ignored. `guard-ai` shifts constraints into deterministic tools:
+
+1. **Architecture & static rules first** — Boundaries, `*.hot.*` allocation bans, teaching-style lints (`vp lint` / Oxlint / ESLint / `clang-tidy`), and `gai integrity` (blocking `.skip`/`.only`, lowered coverage, bare suppressions, and newly added secrets).
+2. **Real runtime & perf checks** — Interactive Playwright `--snapshot` / `--aria-click`, screenshot freshness, `gai perf` regression/budget gates, and optional `verify.formalCmd`.
+3. **Zero-LLM continual learning** — Burn-in telemetry + `gai learn --capture` turn real catches into permanent rules instead of bloated prose.
+
+![help agents write good code: low trust vs high trust feedback loop](docs/assets/trust_loop.svg)
+
+---
+
+## Supported Stacks
+
+| Stack | Status | Key Guardrails |
+| --- | --- | --- |
+| **Web (React / Vite)** | Ready | `ui-layer-boundary`, optional `strictReact` (`useEffect` ban), `*.hot.*` allocation ban |
+| **Electron** | Ready | `main` / `preload` / `renderer` isolation (opt-in `forbidTypeImports`), path-scoped instructions |
+| **Tauri v2** | Ready | Auto-detected; defaults to `vp lint` (`oxlint`) when `vite-plus` is present |
+| **OpenWrt C++** | Ready | CMake `-Werror`, `.clang-tidy`, `system()`/`popen()` ban, UCI single-writer & `retained=false` |
+| **Drogon C++** | Phase 1.5 | Lexical lint for `NOLINT`, DrogonTest/GTest integrity, FastDbClient/sync API checks, multi-product boundaries |
+| **Python / Go / Monorepos** | Planned | Plug-in presets & language-specific checks |
+
+---
+
+## Commands
+
+Run with `pnpm exec gai`, `npx gai`, or `./node_modules/.bin/gai` when not on your `PATH`.
+
+| Command | Purpose |
+| --- | --- |
+| `gai init [dir] [--yes] [--dry-run]` | Scaffold `guard.config.mjs`, `AGENTS.md`, rules, tool adapters, CI, and verify harness |
+| `gai upgrade [dir] [--yes] [--dry-run]` | Refresh managed templates safely (preserves user-edited files) |
+| `gai check [--base <ref>] [--changed] [--json]` | All-in-one gate: lint, integrity + secrets, doc/command refs, `verify --doctor`, optional `verify.formalCmd` |
+| `gai lint [--changed]` | Run `vp lint` / Oxlint parity gate, `guard-ai` ESLint rules, C++/Drogon/OpenWrt checks, and `customRules` |
+| `gai integrity [--base <ref> \| --staged]` | Catch `.skip`/`.only`, lowered coverage, bare suppressions, and newly added secrets (redacted) |
+| `gai doctor` | Check install health, config keys, Electron layout, stale doc/command/`verify.*` refs, and `learned` cap |
+| `gai baseline` | Snapshot legacy violations into `.guardrails/baseline.json` (ratchet mode) |
+| `gai verify-deps [--offline]` | Block hallucinated (404), deprecated, or `<7d`-old npm packages |
+| `gai perf [--input <file.json>] [--update]` | Compare benchmark JSON metrics against `.guardrails/perf-baseline.json` and `verify.perfBudgets` |
+| `gai hook [install \| status \| uninstall]` | Manage Git `pre-push` hook (native `.vite-hooks/pre-push` or `.git/hooks/`) |
+| `gai learn [--capture \| --add "<rule>"]` | Summarize telemetry, receive zero-LLM session-end hooks, or append capped notes to `AGENTS.md` |
+| `gai burn-in [on \| off \| status \| reset]` | Toggle, inspect, or reset local-only telemetry (`.guardrails/log.jsonl`) |
+| `gai log --event <type> [--target <rule>]` | Record `catch`, `false-positive`, `override`, `skill`, or `note` |
+| `gai report [--since <date\|Nd>]` | Summarize rule signal-vs-noise and promotion candidates |
+
+---
+
+## Configuration (`guard.config.ts` / `guard.config.mjs`)
+
+Compose orthogonal presets via `extends` (strings like `["react", "drogon"]` or helpers from **`guard-ai/presets`**: `react`, `electron`, `tauri`, `web`, `cpp`, `drogon`, `openwrt`):
 
 ```js
 import { defineConfig } from "guard-ai";
@@ -98,6 +105,7 @@ export default defineConfig({
       main: "src/electron",
       preload: "src/electron/preload.ts",
       renderer: "src/renderer",
+      forbidTypeImports: true, // optional: block cross-process `import type`
     }),
     react({ effects: "ban" }),
   ],
@@ -106,22 +114,20 @@ export default defineConfig({
     rules: { "ui-guardrails/no-product-use-effect": "warn" },
   },
   verify: {
-    run: "npm run verify -- {feature}",
+    doctorCmd: "npm run verify -- --doctor",
     features: "features.yaml",
-    evidence: "artifacts",
+    evidenceDir: "artifacts",
+    perfCmd: "node scripts/bench.mjs",
+    perfBudgets: { typingP90Ms: { max: 16.6 }, coldLaunchMs: { maxRegressionPct: 5 } },
+    formalCmd: "tlc specs/auth.tla", // optional: run in `gai check`
   },
-  integrity: {
-    base: "origin/main", // default base ref for CI
-    strictCi: true,      // fail (not warn) in CI if base ref cannot be resolved
-  },
-  agents: { tools: ["copilot", "claude"], compact: true },
-  ci: "none",
+  integrity: { base: "origin/main", strictCi: true },
+  agents: { tools: ["cursor", "claude"], compact: true },
+  ci: "github",
 });
 ```
 
-### Vite+ / Oxlint Integration
-
-Pass the same config object directly to `createOxlintConfig()` from **`guard-ai/oxlint`**:
+### Vite+ / Oxlint
 
 ```ts
 import { defineConfig } from "vite-plus";
@@ -133,16 +139,11 @@ export default defineConfig({
 });
 ```
 
-*(Native `guard.config.ts` works on Node ≥ 22.18. Precedence: **CLI flags > `guard.config` > `.guardrails/manifest.json` > auto-detect**.)*
-
-### Custom Rules & Boundaries (`v0.7.0`)
+### Custom Rules & Boundaries
 
 ```js
 export default defineConfig({
-  lint: {
-    plugins: ["eslint-plugin-import"],
-    rules: { "import/no-cycle": "error" },
-  },
+  lint: { plugins: ["eslint-plugin-import"], rules: { "import/no-cycle": "error" } },
   customRules: [
     { id: "no-raw-sql", files: ["src/**/*.ts"], match: "db\\.query\\(", message: "Use parameterized queries." },
     { id: "no-raw-new", files: ["src/**/*.cpp"], match: "\\bnew\\s+\\w+", message: "Use std::make_unique." },
@@ -154,54 +155,59 @@ export default defineConfig({
 });
 ```
 
-Promote recurring catches from `gai log --event catch --target <rule> --msg "<fix>"` into permanent `customRules` or `boundaries`; `integrity` locks existing rules one-way so agents cannot weaken them.
+*(Native `guard.config.ts` works on Node ≥ 22.18. Precedence: **CLI flags > `guard.config` > `.guardrails/manifest.json` > auto-detect**.)*
 
 ---
 
-## 📦 What Gets Installed
+## Plugins, Continual Learning & Outer Loop
+
+- **Dual Cursor + Claude Code plugins**: ships `.cursor-plugin/plugin.json` (`hooks/cursor-hooks.json`), `.claude-plugin/plugin.json` (`hooks/hooks.json`), and shared `skills/<id>/SKILL.md` generated from `src/prompts.mjs` (`npm run plugin:sync`; drift-checked by `npm run release:check`). Plugins distribute the **agent layer** (9 skills + zero-LLM stop capture hook); `gai init` owns repo-level lint, CI, and `guard.config.mjs`.
+- **Continual learning (zero LLM)**: `gai learn --capture --event stop` records session-end captures and recent failed runs to `.guardrails/log.jsonl` (always exits `0`; distinct from Git pre-push `gai hook`). Review promotion candidates with `gai learn`, or append durable judgment to the isolated, 12-bullet-capped `<!-- guard-ai:learned:start/end -->` block with `gai learn --add "<rule>"`.
+- **Inner loop vs outer loop**: `guard-ai` owns the **inner loop** (rules, integrity + secret diff scan, runtime/perf/formal verification, normalized `--json` with exit codes `0 / 1 / 2`). External outer-loop systems (CI, Linear/Slack/Sentry bots) call `gai check --json` rather than embedding bot logic in this CLI.
+
+---
+
+## What Gets Installed
 
 | Path | Purpose |
 | --- | --- |
-| `guard.config.mjs` / `.ts` | Single source of configuration (`extends`, `lint`, `verify`, `integrity`, `agents`, `ci`, plus legacy flat keys) |
-| `AGENTS.md` | Compact hard rules + **Enforcement Matrix** + **AI Pre-Delivery Checklist** (skip with `--no-agent`) |
-| `.guardrails/BACKGROUND.md` | Inverse pyramid, verification skills, anti-prose rationale & real-world case studies |
-| `guard-ai/eslint-plugin` | Teaching-style rules loaded from the installed package (`no-explanatory-comments`, `no-suppression-comments`, `ui-layer-boundary`, `electron-boundary`, `no-product-use-effect`, `no-implied-eval`) |
-| `eslint.config.guardrails.mjs` | Flat ESLint config that imports `guard-ai/eslint-plugin` (respects `.gitignore`, `.worktrees/`, `dist-*/`) |
-| `.clang-tidy` / `.clang-format` / `.editorconfig` | High-ROI C++20/23 baseline and formatting defaults (only scaffolded when C/C++ sources are detected) |
-| `scripts/verify.mjs` | `--doctor` / `--launch` / `--screenshot` (supports offline `verify.screenshotCmd`) / `--evidence` / `--cleanup` (skip with `--no-verify` or `verify.run`) |
-| `docs/feature-map.md` or `verify.features` | Sitemap/contract template adapted to selected presets (UI, C++ routes/MQTT/UCI, or combined); honors a configured `features.yaml` |
-| `.agents/`, `.cursor/`, `.claude/`, `.github/skills/` | Multi-tool adapters (**Antigravity**, **Cursor**, **Claude Code**, **Copilot**, auto-detected up to git root) + 8 workflows. Copilot reuses `.agents/skills/` when Antigravity is also selected |
-| `.github/workflows/ui-guardrails.yml` | CI workflow running repo-local `gai check` (skipped on non-GitHub remotes, nested subdirs, `ci: "none"`, or `--no-ci`) |
+| `guard.config.mjs` / `.ts` | Single source of configuration |
+| `AGENTS.md` | Compact hard rules, Enforcement Matrix, and Pre-Delivery Checklist (skip with `--no-agent`) |
+| `.guardrails/BACKGROUND.md` | Inverse pyramid rationale, verification skills, and case studies |
+| `.guardrails/principles.md` | Short design-principle, project-goal, and empirical-research anchors |
+| `eslint.config.guardrails.mjs` | Flat ESLint config loading `guard-ai/eslint-plugin` (skipped when Oxlint parity gate is active) |
+| `.clang-tidy` / `.clang-format` / `.editorconfig` | C++20/23 baseline defaults (C/C++ repos only) |
+| `scripts/verify.mjs` | `--doctor`, `--launch`, `--screenshot`, `--snapshot`, `--aria-click`, `--fuzz`, `--evidence`, `--cleanup` |
+| `docs/feature-map.md` (or `verify.features`) | Feature/contract registry template |
+| `.agents/`, `.cursor/`, `.claude/`, `.github/skills/` | Multi-tool adapters + 9 workflow skills (including `learn`) |
+| `.github/workflows/ui-guardrails.yml` | CI running pinned local `gai check` (skipped on non-GitHub remotes, subdirs, or `--no-ci`) |
 
 ---
 
-## 🔁 How Humans & AI Evolve This System
+## How It Works
 
-```mermaid
-flowchart LR
-    A["🚀 gai init\n(guard.config.mjs)"] --> B["🧱 Hard Constraints\n(Types + Lint + Verify)"]
-    B --> C["📊 Burn-In Mode\n(.guardrails/log.jsonl)"]
-    C --> D["🔁 Shift Left\n(gai check)"]
-    D --> B
-```
+![how guard-ai builds trust: the inverted pyramid](docs/assets/trust_pyramid.svg)
 
-1. **Require Evidence before claiming done** — Run the real artifact and report `Command run`, `Observed result`, and `Before/After or test output`.
-2. **Shift left after every correction** — Prefer **1. Architecture / types** → **2. Lint / test** (error message names the fix) → **3. Script / skill** → **4. Prose** (last resort).
-3. **Prove every new check fails** — Confirm it fails on a real defect and passes after fixing.
-4. **Review burn-in reports** — Run `gai report` periodically and prune rules that only create noise.
+1. **Shift left after every correction** — Fix the defect, then push prevention up: **architecture/types** → **lint/test** → **script/skill** → **prose** (last resort).
+2. **Prove every check** — Confirm new checks fail on a real bad input and pass after fixing.
+3. **Require Evidence** — Run the real artifact (CLI/API/UI) before claiming done.
+4. **Calibrate with `gai report` / `gai learn`** — Promote recurring catches to rules; prune noisy ones.
 
 ---
 
-## 🧪 Development
+## Development
 
 ```bash
 npm test
+npm run typecheck
 npm run release:check
-node bin/guard-ai.mjs --help
+node scripts/sync-plugin.mjs --check
 ```
 
-User-facing changes belong in [`CHANGELOG.md`](CHANGELOG.md). Upgrading from `0.x` to `1.0`? See [`docs/migration-v1.md`](docs/migration-v1.md). Maintainers ship with [`RELEASING.md`](RELEASING.md).
+- Changes live in [`CHANGELOG.md`](CHANGELOG.md)
+- Upgrading from `0.x` to `1.0`: [`docs/migration-v1.md`](docs/migration-v1.md)
+- Maintainer release flow: [`RELEASING.md`](RELEASING.md)
 
-## 📄 License
+## License
 
 MIT

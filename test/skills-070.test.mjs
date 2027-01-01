@@ -11,6 +11,7 @@ import { runCheck, runDoctor } from "../src/doctor.mjs";
 import plugin from "../src/eslint-plugin.mjs";
 import { buildGuardrailsRules } from "../src/rules-preset.mjs";
 import { createOxlintConfig } from "../src/oxlint.mjs";
+import { SKILL_IDS } from "../src/prompts.mjs";
 
 function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -113,7 +114,7 @@ test("Copilot reuses .agents/skills when Antigravity is also selected, and write
   assert.equal(fs.existsSync(path.join(shared, ".github", "prompts", "execute.prompt.md")), false);
   assert.equal(fs.existsSync(path.join(shared, ".github", "skills", "execute", "SKILL.md")), false);
   const sharedDoc = runDoctor(shared);
-  assert.ok(sharedDoc.text.includes("PASS  Copilot skills — 8 workflows reused from .agents/skills"), sharedDoc.text);
+  assert.ok(sharedDoc.text.includes(`PASS  Copilot skills — ${SKILL_IDS.length} workflows reused from .agents/skills`), sharedDoc.text);
 
   const copilotOnly = makeTemp("gai-copilot-only-");
   fs.mkdirSync(path.join(copilotOnly, "src"), { recursive: true });
@@ -122,7 +123,7 @@ test("Copilot reuses .agents/skills when Antigravity is also selected, and write
   assert.equal(fs.existsSync(path.join(copilotOnly, ".github", "skills", "quality", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(copilotOnly, ".github", "prompts", "quality.prompt.md")), false);
   const onlyDoc = runDoctor(copilotOnly);
-  assert.ok(onlyDoc.text.includes("PASS  Copilot skills — 8 workflows in .github/skills"), onlyDoc.text);
+  assert.ok(onlyDoc.text.includes(`PASS  Copilot skills — ${SKILL_IDS.length} workflows in .github/skills`), onlyDoc.text);
 
   fs.unlinkSync(path.join(copilotOnly, ".github", "skills", "quality", "SKILL.md"));
   const broken = runDoctor(copilotOnly);

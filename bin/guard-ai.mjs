@@ -25,6 +25,8 @@ import {
 import { withCommittedTree } from "../src/committed-tree.mjs";
 import { getPrePushHookStatus, installPrePushHook, uninstallPrePushHook } from "../src/hooks.mjs";
 import { createStyler, formatBanner, formatBurnInOutput, formatStatusOutput } from "../src/ui.mjs";
+import { buildLearnDigest, captureHookEvent, formatLearnDigest, upsertLearnedBullets } from "../src/learn.mjs";
+import { runPerf } from "../src/perf.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8"));
@@ -485,6 +487,74 @@ async function main() {
     if (opts.event === "catch") {
       console.log(formatBurnInOutput(formatCatchPrompt(root, opts.target, opts.msg), styler));
     }
+  } else if (opts.cmd === "learn") {
+    if (opts.capture) {
+      let stdinText = "";
+      if (!process.stdin.isTTY) {
+        try {
+          stdinText = fs.readFileSync(0, "utf8");
+        } catch {
+          stdinText = "";
+        }
+      }
+      const { config: userConfig } = await loadUserConfig(root);
+      const burnOn = isBurnInEnabled(root, userConfig, opts.burnIn);
+      const res = captureHookEvent(root, {
+        event: opts.event ?? "stop",
+        target: opts.target ?? undefined,
+        msg: opts.msg ?? undefined,
+        stdinText,
+        burnIn: burnOn,
+        userConfig,
+      });
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "learn", mode: "capture", ok: true, exitCode: 0, ...res }, null, 2));
+      } else if (res.skipped) {
+        console.log(`Skipped: ${res.reason}`);
+      } else {
+        console.log("Captured:", JSON.stringify(res.record));
+      }
+    } else if (opts.add !== null) {
+      const maxVal = opts.max === null ? undefined : Number(opts.max);
+      if (maxVal !== undefined && (!Number.isInteger(maxVal) || maxVal <= 0)) {
+        throw new CliUsageError("--max must be a positive integer (e.g. gai learn --max 12)");
+      }
+      const res = upsertLearnedBullets(root, [opts.add], { maxBullets: maxVal });
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "learn", ok: res.ok, exitCode: res.ok ? 0 : 1, ...res }, null, 2));
+      } else if (!res.ok && res.overflow) {
+        console.error(
+          `FAIL  guard-ai:learned is full (${res.count}/${res.maxBullets} bullets). Promote recurring items to customRules/tests or prune AGENTS.md before adding more.`,
+        );
+      } else if (res.changed) {
+        console.log(`PASS  updated AGENTS.md guard-ai:learned (${res.count}/${res.maxBullets} bullets)`);
+      } else {
+        console.log(`PASS  already present in AGENTS.md guard-ai:learned (${res.count}/${res.maxBullets} bullets)`);
+      }
+      if (!res.ok) process.exit(1);
+    } else {
+      const digest = buildLearnDigest(root);
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "learn", ok: true, exitCode: 0, ...digest }, null, 2));
+      } else {
+        console.log(BANNER);
+        console.log(formatBurnInOutput(formatLearnDigest(digest), styler));
+      }
+    }
+  } else if (opts.cmd === "perf") {
+    const { config: userConfig } = await loadUserConfig(root);
+    const res = runPerf(root, {
+      cfg: userConfig,
+      inputPath: opts.input,
+      update: Boolean(opts.update),
+    });
+    if (opts.json) {
+      console.log(formatJsonResult("perf", res, res.findings ?? []));
+    } else {
+      console.log(BANNER);
+      console.log(formatStatusOutput(res.text, styler));
+    }
+    process.exit(res.exitCode);
   } else if (opts.cmd === "report") {
     console.log(BANNER);
     let text;

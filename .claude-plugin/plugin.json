@@ -1,0 +1,20 @@
+{
+  "name": "guard-ai",
+  "version": "0.12.3",
+  "description": "Unified AI engineering guardrails: 9 workflow skills and a zero-LLM stop capture hook for continual learning.",
+  "author": {
+    "name": "guard-ai maintainers"
+  },
+  "homepage": "https://github.com/li000592/guard-ai#readme",
+  "repository": "https://github.com/li000592/guard-ai",
+  "license": "MIT",
+  "keywords": [
+    "guardrails",
+    "lint",
+    "verification",
+    "continual-learning",
+    "agents"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json"
+}

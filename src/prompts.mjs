@@ -109,7 +109,7 @@ Source: https://x.com/poteto/status/2104744961904394699
 
 1. Extract all states, events, transitions, and variables from code (citing file + function).
 2. Model in TLA+ outside the repo (or Mermaid stateDiagram if TLC is unavailable): write explicit INVARIANTs; do not weaken invariants to pass.
-3. Run TLC model checking; report shortest counterexample or checked bounds/assumptions.
+3. Run TLC model checking (or wire \`verify.formalCmd\` in \`guard.config.mjs\` so \`gai doctor\` / \`gai check\` runs it); report shortest counterexample or checked bounds/assumptions.
 4. Draw a user-facing Mermaid \`stateDiagram\`.
 5. Prove the check catches bugs using a deliberately broken variant.
 6. Stop and report before changing product code.
@@ -144,6 +144,22 @@ Source: https://x.com/poteto/status/2119521036660314339
    - Reject: each item needs \`file:line\`, the broken invariant, and the fix direction.
 
 Do not invent speculative nits without command output.
+`,
+  },
+  {
+    id: "learn",
+    description: "Distill session hook captures and burn-in telemetry into deterministic rules first, or concise capped bullets inside guard-ai:learned.",
+    body: `Review recent mistakes and session captures without bloating \`AGENTS.md\`.
+
+1. Run \`gai learn --json\` (or \`gai learn\`) to inspect failed runs, recurring rule hits, catches, overrides, and session captures from \`.guardrails/log.jsonl\`.
+2. Classify each takeaway by the highest viable level:
+   - Mechanically enforceable or seen >=2x -> propose a \`customRules\` / \`boundaries\` entry in \`guard.config.mjs\` or a unit test. Do NOT add prose.
+   - Irreducible project judgment -> propose one concise line for \`gai learn --add "<rule>"\`.
+3. Never edit inside \`<!-- ui-guardrails:start -->\` ... \`<!-- ui-guardrails:end -->\`. Use \`gai learn --add\` so updates stay isolated in \`<!-- guard-ai:learned:start -->\` ... \`<!-- guard-ai:learned:end -->\` (max 12 bullets).
+4. If the learned block is full, promote or delete stale bullets before adding new ones.
+
+Output table: Signal | Count | Level (Rule/Test | Learned Bullet | Drop) | Concrete change.
+Wait for approval before modifying \`guard.config.mjs\` or \`AGENTS.md\`.
 `,
   },
 ];

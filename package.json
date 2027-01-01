@@ -38,6 +38,7 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit",
+    "plugin:sync": "node scripts/sync-plugin.mjs",
     "release:check": "node scripts/release-check.mjs",
     "release:prepare": "node scripts/prepare-release.mjs"
   },

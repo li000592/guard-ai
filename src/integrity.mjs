@@ -30,6 +30,24 @@ const DEEP_ASSERT_RE =
 const SUPPRESSION_RE =
   /\b(?:eslint-disable(?:-next-line|-line)?|oxlint-disable(?:-next-line|-line)?|biome-ignore)\b|@ts-(?:ignore|expect-error|nocheck)\b|#\s*(?:type:\s*ignore|noqa)\b|#\[\s*allow\s*\(/;
 
+const SECRET_PATTERNS = [
+  { id: "private-key", re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { id: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+  { id: "github-token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}\b/ },
+  { id: "api-secret-key", re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b|\bsk_live_[A-Za-z0-9]{20,}\b/ },
+  { id: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{24,}\b/ },
+  { id: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+];
+const SECRET_PLACEHOLDER_RE = /(?:EXAMPLE|DUMMY|PLACEHOLDER|YOUR_|XXXX|<[^>]+>)/i;
+
+function detectSecretKind(line) {
+  if (!line || SECRET_PLACEHOLDER_RE.test(line)) return null;
+  for (const pat of SECRET_PATTERNS) {
+    if (pat.re.test(line)) return pat.id;
+  }
+  return null;
+}
+
 const COVERAGE_METRIC_RE =
   /\b(lines|functions|branches|statements|perFile|fail_under)\b\s*[:=]\s*(\d+(?:\.\d+)?)/;
 
@@ -401,6 +419,15 @@ export function analyzeDiffIntegrity(diffText, options = {}) {
     }
 
     if (isAdd && !isDocOrConfigIgnored(currentFile) && !isTestFile(currentFile)) {
+      const secretKind = detectSecretKind(body);
+      if (secretKind) {
+        findings.push({
+          severity: "FAIL",
+          kind: "secret-detected",
+          file: currentFile,
+          message: `${currentFile}: possible secret/credential added (${secretKind}). Remove it (redacted), rotate if real, and load via environment variables.`,
+        });
+      }
       const trimmed = body.trim();
       const isStringLiteralRuleDef =
         /^["'`].*["'`]\s*,?$/.test(trimmed) ||

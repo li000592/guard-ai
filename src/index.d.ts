@@ -61,6 +61,12 @@ export interface UiVerifyConfig {
   screenshotCmd?: string;
   /** Optional external exploratory fuzzing / property-testing command run by `scripts/verify.mjs --fuzz` (e.g. Bombadil). */
   fuzzCmd?: string;
+  /** Optional benchmark command printing a JSON object of numeric metrics, checked by `gai perf`. */
+  perfCmd?: string;
+  /** Optional per-metric absolute budgets and regression thresholds for `gai perf`. */
+  perfBudgets?: Record<string, { max?: number; maxRegressionPct?: number }>;
+  /** Optional formal verification command (e.g. TLC / Lean `lake build`) checked by `gai doctor` and run by `gai check`. */
+  formalCmd?: string;
   /** Fail `scripts/verify.mjs --screenshot` on Playwright `pageerror`, `console.error`, or blank screen (default: `true`). */
   failOnConsoleError?: boolean;
 }
@@ -72,12 +78,16 @@ export interface CppVerifyConfig {
   clangTidy?: boolean;
   /** Optional C++ test command (e.g. `"ctest --test-dir build --output-on-failure"`). */
   testCmd?: string;
+  /** Optional formal verification command (e.g. TLC / Lean `lake build`) checked by `gai doctor` and run by `gai check`. */
+  formalCmd?: string;
 }
 
 export interface UiDirsConfig {
   main?: string[];
   preload?: string[];
   renderer?: string[];
+  /** When true, `ui-guardrails/electron-boundary` also forbids `import type` / `export type` across processes. */
+  forbidTypeImports?: boolean;
 }
 
 export interface CppDirsConfig {

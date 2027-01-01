@@ -437,6 +437,7 @@ export function formatReport(root, options = {}) {
   let failedRuns = 0;
   let autoCount = 0;
   let manualCount = 0;
+  let hookCount = 0;
 
   const manualByEvent = new Map();
   const fpByTarget = new Map();
@@ -446,6 +447,10 @@ export function formatReport(root, options = {}) {
   const ruleRuns = [];
 
   for (const e of entries) {
+    if (e.source === "hook") {
+      hookCount += 1;
+      continue;
+    }
     const isManual = e.source === "manual" || (!e.cmd && Boolean(e.event));
     if (isManual) {
       manualCount += 1;
@@ -549,7 +554,7 @@ export function formatReport(root, options = {}) {
   const sinceTag = sinceSpec ? ` [since=${sinceSpec.label}]` : "";
   const lines = [
     `guard-ai burn-in report [mode=${enabled ? "ON" : "OFF"}]${sinceTag} (${entries.length} records, ${LOG_REL})`,
-    `CLI runs: ${runs} (${failedRuns} failed) · auto-telemetry: ${autoCount} · manual logs: ${manualCount}`,
+    `CLI runs: ${runs} (${failedRuns} failed) · auto-telemetry: ${autoCount} · hook captures: ${hookCount} · manual logs: ${manualCount}`,
   ];
 
   const sortedRules = [...ruleStats.values()].sort(

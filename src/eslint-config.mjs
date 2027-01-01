@@ -220,6 +220,7 @@ ${comments}  "ui-guardrails/no-implied-eval": "error",
   "ui-guardrails/ui-layer-boundary": "error",
   "ui-guardrails/no-danger": "error",
   "ui-guardrails/no-sync-ipc-and-exec": "error",
+  "ui-guardrails/no-hot-path-allocations": "error",
 ${strictLines}${boundary}${effect}};
 
 const config = [

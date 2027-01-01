@@ -8,6 +8,8 @@ export const COMMANDS = Object.freeze([
   "integrity",
   "verify-deps",
   "doctor",
+  "learn",
+  "perf",
   "burn-in",
   "log",
   "report",
@@ -57,6 +59,8 @@ Usage:
   gai integrity [dir] [--base <ref>] [--json]  Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
   gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
   gai doctor [dir]                       Inspect installation health, config & stale doc refs
+  gai learn [dir] [--capture|--add]      Summarize/capture session telemetry or append capped note to AGENTS.md
+  gai perf [dir] [--input|--update]      Compare benchmark JSON metrics against .guardrails/perf-baseline.json
   gai burn-in [dir] [on|off|status|reset]  Toggle, inspect, or reset burn-in telemetry
   gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
   gai report [dir] [--since <date|Nd>]   Summarize burn-in telemetry & rule signal-vs-noise
@@ -324,6 +328,41 @@ Examples:
   gai report
   gai report --since 7d
   gai report apps/web --since 2026-12-01`,
+
+  learn: `Summarize telemetry/hook captures, receive editor session-end hooks (--capture), or append a capped note to AGENTS.md (--add).
+
+Usage:
+  gai learn [dir] [options]
+
+Options:
+  --capture                     Zero-LLM session-end hook receiver (reads optional JSON from stdin; always exits 0)
+  --event <name>                Hook event label when used with --capture (default: stop)
+  --target <name>               Optional target label for --capture
+  --msg <text>                  Optional summary note for --capture
+  --add <bullet>                Append a deduplicated bullet inside <!-- guard-ai:learned:start/end -->
+  --max <n>                     Max bullets in guard-ai:learned block (default: 12)
+  --json                        Emit machine-readable JSON output
+
+Examples:
+  gai learn
+  gai learn --json
+  gai learn --add "Check generated types before modifying Zod schemas"
+  echo '{"session_id":"abc","status":"completed"}' | gai learn --capture --event stop --json`,
+
+  perf: `Compare JSON performance metrics against .guardrails/perf-baseline.json and verify.perfBudgets.
+
+Usage:
+  gai perf [dir] [options]
+
+Options:
+  --input <file.json>           Read metrics from a JSON file instead of running verify.perfCmd
+  --update                      Save current metrics as .guardrails/perf-baseline.json
+  --json                        Emit machine-readable JSON output
+
+Examples:
+  gai perf --input bench.json --update
+  gai perf --input bench.json --json
+  gai perf`,
 };
 
 export function formatCommandHelp(cmd, banner) {

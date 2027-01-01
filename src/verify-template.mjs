@@ -466,6 +466,201 @@ async function screenshot(rest) {
   }
 }
 
+async function resolveLiveUrlAndServer(opts, cfg, label) {
+  const state = readState();
+  const url = opts.url || process.env.VERIFY_URL || state?.url || cfg.url || "http://127.0.0.1:5173";
+  const devCmd = process.env.VERIFY_CMD || cfg.cmd || "";
+  let spawnedChild = null;
+  let reachable = await isReachable(url);
+  if (!reachable && devCmd && !opts.noLaunch) {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    const logFd = fs.openSync(LOG_FILE, "a");
+    spawnedChild = spawn(devCmd, {
+      cwd: ROOT,
+      shell: true,
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+    });
+    spawnedChild.unref();
+    const deadline = Date.now() + opts.timeoutMs;
+    while (Date.now() < deadline) {
+      if (await isReachable(url)) {
+        reachable = true;
+        break;
+      }
+      await sleep(300);
+    }
+    if (!reachable) {
+      const tail = readLogTail();
+      console.error(`FAIL  ${label} — timed out waiting for ${url} after launching '${devCmd}'`);
+      if (tail) console.error(tail);
+      if (spawnedChild?.pid) stopPid(spawnedChild.pid);
+      process.exit(1);
+    }
+  } else if (!reachable) {
+    console.error(`FAIL  ${label} — ${url} is not reachable (start the server or omit --no-launch).`);
+    process.exit(1);
+  }
+  return { url, spawnedChild };
+}
+
+function parseAriaArgs(rest) {
+  const opts = {
+    url: null,
+    role: null,
+    name: null,
+    out: null,
+    snapshot: false,
+    waitMs: 800,
+    timeoutMs: 30000,
+    noLaunch: false,
+    allowConsoleErrors: false,
+    fullPage: true,
+  };
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i];
+    if (a === "--role") opts.role = rest[++i] ?? null;
+    else if (a === "--name" || a === "--accessible-name") opts.name = rest[++i] ?? null;
+    else if (a === "--out") opts.out = rest[++i] ?? null;
+    else if (a === "--snapshot") opts.snapshot = true;
+    else if (a === "--wait") opts.waitMs = Number(rest[++i] ?? 800);
+    else if (a === "--timeout") opts.timeoutMs = Number(rest[++i] ?? 30000);
+    else if (a === "--no-launch") opts.noLaunch = true;
+    else if (a === "--allow-console-errors") opts.allowConsoleErrors = true;
+    else if (a === "--no-full-page") opts.fullPage = false;
+    else if (!a.startsWith("-") && !opts.url) opts.url = a;
+  }
+  return opts;
+}
+
+async function getAriaSnapshotText(page) {
+  const body = page.locator("body");
+  if (typeof body.ariaSnapshot === "function") {
+    return await body.ariaSnapshot();
+  }
+  if (page.accessibility && typeof page.accessibility.snapshot === "function") {
+    const tree = await page.accessibility.snapshot();
+    return JSON.stringify(tree ?? {}, null, 2);
+  }
+  throw new Error("installed Playwright version does not expose ariaSnapshot() or accessibility.snapshot()");
+}
+
+async function snapshot(rest) {
+  const opts = parseAriaArgs(rest);
+  const cfg = await readVerifyConfig();
+  const pw = resolvePlaywright();
+  if (!pw) {
+    console.error("FAIL  snapshot — Playwright is required for accessibility snapshots.");
+    console.error("      Install Playwright (`npm i -D playwright && npx playwright install chromium`).");
+    process.exit(1);
+  }
+  const evidenceRel =
+    typeof cfg.evidenceDir === "string" && cfg.evidenceDir.trim()
+      ? cfg.evidenceDir.trim().replace(/\\/g, "/").replace(/\/+$/, "")
+      : ".guardrails/evidence";
+  const evidenceAbs = path.resolve(ROOT, evidenceRel);
+  const { url, spawnedChild } = await resolveLiveUrlAndServer(opts, cfg, "snapshot");
+  let browser = null;
+  try {
+    browser = await pw.chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.goto(url, { waitUntil: "networkidle", timeout: opts.timeoutMs });
+    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    const ariaText = await getAriaSnapshotText(page);
+    if (opts.out) {
+      fs.mkdirSync(evidenceAbs, { recursive: true });
+      const target = path.isAbsolute(opts.out) ? opts.out : path.join(evidenceAbs, opts.out);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, ariaText + "\n");
+      const rel = path.relative(ROOT, target).split(path.sep).join("/");
+      console.log(`PASS  snapshot — ${rel} (engine=${pw.name}, url=${url})`);
+    } else {
+      console.log(`PASS  snapshot — url=${url} (engine=${pw.name})`);
+      console.log(ariaText);
+    }
+  } finally {
+    if (browser) await browser.close();
+    if (spawnedChild?.pid) stopPid(spawnedChild.pid);
+  }
+}
+
+async function ariaClick(rest) {
+  const opts = parseAriaArgs(rest);
+  if (!opts.name && !opts.role) {
+    console.error("FAIL  aria-click — pass --accessible-name <label> (and optionally --role <role>).");
+    console.error('      Example: node scripts/verify.mjs --aria-click --accessible-name "Settings" --snapshot');
+    process.exit(2);
+  }
+  const cfg = await readVerifyConfig();
+  const pw = resolvePlaywright();
+  if (!pw) {
+    console.error("FAIL  aria-click — Playwright is required for semantic aria-click.");
+    console.error("      Install Playwright (`npm i -D playwright && npx playwright install chromium`).");
+    process.exit(1);
+  }
+  const evidenceRel =
+    typeof cfg.evidenceDir === "string" && cfg.evidenceDir.trim()
+      ? cfg.evidenceDir.trim().replace(/\\/g, "/").replace(/\/+$/, "")
+      : ".guardrails/evidence";
+  const evidenceAbs = path.resolve(ROOT, evidenceRel);
+  const failOnError = !opts.allowConsoleErrors && cfg.failOnConsoleError !== false;
+  const { url, spawnedChild } = await resolveLiveUrlAndServer(opts, cfg, "aria-click");
+  let browser = null;
+  try {
+    browser = await pw.chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err?.message || String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.goto(url, { waitUntil: "networkidle", timeout: opts.timeoutMs });
+    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+
+    const locator = opts.role
+      ? page.getByRole(opts.role, opts.name ? { name: opts.name, exact: true } : undefined)
+      : page.getByLabel(opts.name, { exact: true }).or(page.getByRole("button", { name: opts.name, exact: true })).or(page.getByRole("link", { name: opts.name, exact: true })).or(page.getByText(opts.name, { exact: true }));
+    const count = await locator.count();
+    if (count === 0) {
+      console.error(
+        `FAIL  aria-click — no element matched ${opts.role ? `role=${opts.role} ` : ""}name=${JSON.stringify(opts.name)} at ${url}. Run --snapshot to inspect accessible names.`,
+      );
+      process.exit(1);
+    }
+    if (count > 1) {
+      console.error(
+        `FAIL  aria-click — matched ${count} elements for ${opts.role ? `role=${opts.role} ` : ""}name=${JSON.stringify(opts.name)}; pass --role <role> to disambiguate.`,
+      );
+      process.exit(1);
+    }
+    await locator.first().click({ timeout: opts.timeoutMs });
+    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+
+    const targetDesc = `${opts.role ? `role=${opts.role} ` : ""}name=${JSON.stringify(opts.name)}`;
+    const errors = [...pageErrors, ...consoleErrors];
+    if (opts.out) {
+      const outFile = resolveOutputPng(opts.out, evidenceAbs);
+      await page.screenshot({ path: outFile, fullPage: opts.fullPage });
+      const rel = path.relative(ROOT, outFile).split(path.sep).join("/");
+      console.log(`PASS  aria-click — clicked ${targetDesc} -> ${rel}`);
+    } else {
+      console.log(`PASS  aria-click — clicked ${targetDesc} at ${page.url()}`);
+    }
+    if (opts.snapshot) {
+      const ariaText = await getAriaSnapshotText(page);
+      console.log(ariaText);
+    }
+    if (errors.length && failOnError) {
+      console.error(`FAIL  aria-click — runtime error(s) after click: ${errors.join(" | ")}`);
+      process.exit(1);
+    }
+  } finally {
+    if (browser) await browser.close();
+    if (spawnedChild?.pid) stopPid(spawnedChild.pid);
+  }
+}
+
 async function fuzz(rest) {
   const cfg = await readVerifyConfig();
   const evidenceRel =
@@ -540,6 +735,16 @@ else if (cmd === "--screenshot") {
     console.error("FAIL  screenshot —", err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+} else if (cmd === "--snapshot") {
+  snapshot(args.slice(1)).catch((err) => {
+    console.error("FAIL  snapshot —", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+} else if (cmd === "--aria-click") {
+  ariaClick(args.slice(1)).catch((err) => {
+    console.error("FAIL  aria-click —", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 } else if (cmd === "--fuzz") {
   fuzz(args.slice(1)).catch((err) => {
     console.error("FAIL  fuzz —", err instanceof Error ? err.message : String(err));
@@ -548,6 +753,6 @@ else if (cmd === "--screenshot") {
 } else if (cmd === "--evidence") evidence();
 else if (cmd === "--cleanup") cleanup();
 else {
-  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch] [--allow-console-errors] | --fuzz [url] | --evidence | --cleanup]");
+  console.error("Usage: node scripts/verify.mjs [--doctor | --launch | --screenshot [url] [--out <name.png>] [--wait <ms>] [--timeout <ms>] [--no-full-page] [--no-launch] [--allow-console-errors] | --snapshot [url] [--out <name.txt>] [--no-launch] | --aria-click [--role <role>] --accessible-name <label> [--snapshot] [--out <name.png>] [--no-launch] | --fuzz [url] | --evidence | --cleanup]");
   process.exit(2);
 }

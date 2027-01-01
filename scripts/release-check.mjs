@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPluginFiles } from "./sync-plugin.mjs";
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const HEADING_RE = /^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?(?: \[YANKED\])?\s*$/;
@@ -194,7 +195,11 @@ export function runReleaseCheck(argv = process.argv.slice(2), io = process) {
     requireNotes: opts.requireNotes,
   });
   const readmeLinks = checkReadmeLinks(opts.root, pkg.files);
-  const allErrors = [...result.errors, ...readmeLinks.errors];
+  const pluginCheck = fs.existsSync(path.join(opts.root, ".cursor-plugin", "plugin.json")) ||
+    fs.existsSync(path.join(opts.root, ".claude-plugin", "plugin.json"))
+    ? checkPluginFiles(opts.root, pkg)
+    : { ok: true, errors: [] };
+  const allErrors = [...result.errors, ...readmeLinks.errors, ...pluginCheck.errors];
   if (allErrors.length > 0) {
     for (const error of allErrors) io.stderr.write(`${error}\n`);
     return 1;

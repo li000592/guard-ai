@@ -670,7 +670,7 @@ test("doctor and check flag placeholder feature-map, reject fake evidence, and p
   const dir = makeTemp("ui-g-doc-ready-");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "index.ts"), "export const ok = 1;\n");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ready-demo", devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "ready-demo", scripts: { dev: "vite" }, devDependencies: { "guard-ai": "0.2.0" } }, null, 2));
   runInit(dir, { dryRun: false, stack: "web" });
 
   assert.equal(isFeatureMapPlaceholder(dir), true);
@@ -1378,7 +1378,7 @@ test("UI screenshot freshness gate blocks stale PNG and text-only evidence, pass
   spawnSync("git", ["config", "user.name", "dev"], { cwd: dir });
   fs.mkdirSync(path.join(dir, "src", "pages"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "pages", "LogsPage.tsx"), "export function LogsPage() { return null; }\n");
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fresh-demo", devDependencies: { "guard-ai": "0.3.0" } }, null, 2));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fresh-demo", scripts: { dev: "vite" }, devDependencies: { "guard-ai": "0.3.0" } }, null, 2));
   runInit(dir, { dryRun: false, stack: "web" });
   fs.writeFileSync(path.join(dir, "docs", "feature-map.md"), "# Feature Map\n\n## Logs\nRoute `#/logs`.\n");
   spawnSync("git", ["add", "."], { cwd: dir });

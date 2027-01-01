@@ -22,6 +22,7 @@ import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstruct
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { integrityFindingsToRules } from "./diagnostics.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
+import { MAX_LEARNED_BULLETS, countLearnedBullets } from "./learn.mjs";
 import { collectChangedFiles, findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./git-workspace.mjs";
 
 export {
@@ -52,6 +53,28 @@ export function isFeatureMapPlaceholder(root) {
 function featureDocRels(cfg) {
   const harness = resolveVerifyHarness(cfg);
   return harness.features ? ["AGENTS.md", harness.features] : ["AGENTS.md"];
+}
+
+function agentDocRels(root, cfg) {
+  const rels = new Set(featureDocRels(cfg));
+  for (const extra of ["CLAUDE.md", ".github/copilot-instructions.md", ".guardrails/principles.md"]) {
+    if (exists(path.join(root, extra))) rels.add(extra);
+  }
+  const cursorRulesDir = path.join(root, ".cursor", "rules");
+  if (exists(cursorRulesDir)) {
+    try {
+      const ruleFiles = fs
+        .readdirSync(cursorRulesDir)
+        .filter((name) => name.endsWith(".mdc"))
+        .sort();
+      for (const name of ruleFiles) {
+        rels.add(`.cursor/rules/${name}`);
+      }
+    } catch {
+      // Ignore unreadable rules directory
+    }
+  }
+  return [...rels];
 }
 
 function copilotSkillStatus(root, tools, cfg = {}) {
@@ -533,7 +556,45 @@ function has(root, rel, needle) {
   return fs.readFileSync(p, "utf8").includes(needle);
 }
 
-const KNOWN_EXT_RE = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|yml|yaml|toml|rs|css|html|sh|jsonl|conf)$/;
+const KNOWN_EXT_RE =
+  /\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts|json|md|mdc|yml|yaml|toml|rs|css|html|sh|bash|zsh|jsonl|conf|cpp|cc|cxx|c|h|hpp|py|go|cmake|bat|cmd|ps1|txt)$/;
+const SCRIPT_EXT_RE = /\.(?:mjs|cjs|js|ts|mts|cts|sh|bash|zsh|py|ps1|bat|cmd)$/;
+const THIRD_PARTY_HEADER_PREFIXES = new Set([
+  "gtest",
+  "gmock",
+  "drogon",
+  "trantor",
+  "boost",
+  "openssl",
+  "sys",
+  "arpa",
+  "netinet",
+  "linux",
+  "nlohmann",
+  "spdlog",
+  "fmt",
+  "std",
+]);
+const TEMPLATE_DIR_SKIP = new Set([
+  "components/ui/",
+  "src/generated/",
+  "tests/unit/",
+  "dist/",
+  "build/",
+  "target/",
+  "node_modules/",
+]);
+const DOT_CONFIG_DIR_PREFIX_RE = /^\.(?:cursor|claude|agents|github|guardrails)\//;
+const SCRIPT_RUNNERS = new Set(["node", "tsx", "bun", "bash", "sh", "zsh", "python", "python3", "pwsh", "powershell"]);
+const INLINE_CODE_FLAGS = new Set(["-e", "-p", "-c", "--eval", "--print", "-m", "-command"]);
+
+function hasPlaceholderChars(token) {
+  return /[*?<>{}$]|:\//.test(token);
+}
+
+function isAbsoluteRef(token) {
+  return token.startsWith("/") || /^[A-Za-z]:[\\/]/.test(token);
+}
 
 export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-map.md"]) {
   const stale = [];
@@ -543,26 +604,43 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
     const text = fs.readFileSync(abs, "utf8");
     const seen = new Set();
     for (const m of text.matchAll(/`([^`\n]+)`/g)) {
-      const token = m[1].trim().replace(/^\.\//, "");
+      const raw = m[1].trim();
+      const hadDotSlash = raw.startsWith("./");
+      const token = raw.replace(/^\.\//, "").replace(/\\/g, "/");
       if (
         !token ||
         seen.has(token) ||
         token.includes(" ") ||
-        token.includes("*") ||
-        token.includes("<") ||
-        token.includes(">") ||
-        token.includes("://") ||
-        token.startsWith("/") ||
+        hasPlaceholderChars(token) ||
+        isAbsoluteRef(token) ||
         token.startsWith("-") ||
         token.startsWith("dist/") ||
         token.endsWith("log.jsonl") ||
-        token.endsWith("compile_commands.json") ||
-        (!token.includes("/") && token.startsWith("."))
+        token.endsWith("compile_commands.json")
       ) {
         continue;
       }
-      if (!token.includes("/") && !KNOWN_EXT_RE.test(token)) continue;
+
+      if (token.endsWith("/")) {
+        if (TEMPLATE_DIR_SKIP.has(token)) continue;
+        const segments = token.split("/").filter(Boolean);
+        if (!segments.length) continue;
+        const isCheckableDir =
+          hadDotSlash || DOT_CONFIG_DIR_PREFIX_RE.test(token) || segments.length >= 2;
+        if (!isCheckableDir) continue;
+        seen.add(token);
+        if (!exists(path.join(root, token))) {
+          stale.push({ doc: rel, ref: token });
+        }
+        continue;
+      }
+
+      if (!token.includes("/") && token.startsWith(".")) continue;
       if (!KNOWN_EXT_RE.test(token)) continue;
+      if (/\.(?:h|hpp)$/.test(token) && token.includes("/")) {
+        const firstSeg = token.split("/")[0];
+        if (THIRD_PARTY_HEADER_PREFIXES.has(firstSeg)) continue;
+      }
       seen.add(token);
       if (!exists(path.join(root, token))) {
         stale.push({ doc: rel, ref: token });
@@ -570,6 +648,255 @@ export function findStaleDocPaths(root, docRels = ["AGENTS.md", "docs/feature-ma
     }
   }
   return stale;
+}
+
+function splitShellChain(cmd) {
+  const segments = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < cmd.length; i += 1) {
+    const ch = cmd[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < cmd.length) {
+        cur += cmd[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ";" || (ch === "&" && cmd[i + 1] === "&") || (ch === "|" && cmd[i + 1] === "|")) {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = "";
+      if (ch !== ";") i += 1;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+function tokenizeShellSegment(seg) {
+  const tokens = [];
+  let cur = "";
+  let quote = null;
+  let hasToken = false;
+  for (let i = 0; i < seg.length; i += 1) {
+    const ch = seg[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < seg.length) {
+        cur += seg[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(cur);
+        cur = "";
+        hasToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(cur);
+  return tokens;
+}
+
+function stripRunnerExt(token) {
+  const base = path.basename(token).toLowerCase();
+  return base.replace(/\.(?:exe|cmd|bat)$/, "");
+}
+
+function isLocalScriptCandidate(token) {
+  if (!token || token.startsWith("-") || token.includes("=")) return false;
+  if (hasPlaceholderChars(token) || isAbsoluteRef(token)) return false;
+  return SCRIPT_EXT_RE.test(token.replace(/\\/g, "/"));
+}
+
+export function findStaleCommandRefs(cmd, root, uiDir = ".") {
+  if (typeof cmd !== "string" || !cmd.trim()) return [];
+  const stale = [];
+  const seen = new Set();
+  const pushStale = (item) => {
+    const key = `${item.kind}:${item.ref}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    stale.push(item);
+  };
+
+  let cwd = root;
+  let cwdUnknown = false;
+  for (const segment of splitShellChain(cmd)) {
+    const tokens = tokenizeShellSegment(segment);
+    if (!tokens.length) continue;
+
+    let idx = 0;
+    while (idx < tokens.length && (tokens[idx] === "env" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]))) {
+      idx += 1;
+    }
+    if (idx >= tokens.length) continue;
+
+    const head = tokens[idx];
+    if (head === "cd") {
+      const target = tokens[idx + 1];
+      if (!target || hasPlaceholderChars(target) || target === "-") {
+        cwdUnknown = true;
+      } else {
+        const nextCwd = path.resolve(cwd, target);
+        if (exists(nextCwd)) {
+          cwd = nextCwd;
+          cwdUnknown = false;
+        } else {
+          cwdUnknown = true;
+        }
+      }
+      continue;
+    }
+
+    if (cwdUnknown) continue;
+
+    const candidateDirs = [cwd];
+    if (cwd === root && uiDir && uiDir !== ".") {
+      const uiAbs = path.resolve(root, uiDir);
+      if (exists(uiAbs)) candidateDirs.push(uiAbs);
+    }
+
+    const headName = stripRunnerExt(head);
+    if (["npm", "pnpm", "yarn", "bun"].includes(headName) && tokens[idx + 1] === "run") {
+      let scriptIdx = idx + 2;
+      while (scriptIdx < tokens.length && tokens[scriptIdx].startsWith("-")) {
+        scriptIdx += 1;
+      }
+      const scriptName = tokens[scriptIdx];
+      if (
+        scriptName &&
+        !hasPlaceholderChars(scriptName) &&
+        !scriptName.includes("=") &&
+        !isAbsoluteRef(scriptName) &&
+        !SCRIPT_EXT_RE.test(scriptName)
+      ) {
+        const pkgs = candidateDirs
+          .map((d) => path.join(d, "package.json"))
+          .filter((p) => exists(p))
+          .map((p) => readJson(p))
+          .filter(Boolean);
+        if (pkgs.length > 0 && !pkgs.some((pkg) => typeof pkg?.scripts?.[scriptName] === "string")) {
+          pushStale({
+            kind: "missing-script",
+            ref: `${headName} run ${scriptName}`,
+            detail: `script '${scriptName}' not found in package.json`,
+          });
+        }
+      }
+      if (headName !== "bun" || !scriptName || !SCRIPT_EXT_RE.test(scriptName)) {
+        continue;
+      }
+    }
+
+    if (SCRIPT_RUNNERS.has(headName) || (headName === "deno" && tokens[idx + 1] === "run")) {
+      let argIdx = headName === "deno" ? idx + 2 : idx + 1;
+      if (headName === "bun" && tokens[argIdx] === "run") argIdx += 1;
+      let inlineMode = false;
+      while (argIdx < tokens.length && tokens[argIdx].startsWith("-")) {
+        const flag = tokens[argIdx];
+        if (INLINE_CODE_FLAGS.has(flag.toLowerCase())) {
+          inlineMode = true;
+          break;
+        }
+        argIdx += 1;
+      }
+      if (inlineMode) continue;
+      const scriptArg = tokens[argIdx];
+      if (isLocalScriptCandidate(scriptArg)) {
+        const normalized = scriptArg.replace(/\\/g, "/");
+        if (!candidateDirs.some((d) => exists(path.resolve(d, normalized)))) {
+          pushStale({
+            kind: "missing-file",
+            ref: normalized,
+            detail: `script file '${normalized}' not found`,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (head.startsWith("./") && isLocalScriptCandidate(head)) {
+      const normalized = head.replace(/\\/g, "/");
+      if (!candidateDirs.some((d) => exists(path.resolve(d, normalized)))) {
+        pushStale({
+          kind: "missing-file",
+          ref: normalized,
+          detail: `script file '${normalized}' not found`,
+        });
+      }
+    }
+  }
+  return stale;
+}
+
+export function findStaleDocCommands(root, docRels = ["AGENTS.md", "docs/feature-map.md"], uiDir = ".") {
+  const stale = [];
+  for (const rel of docRels) {
+    const abs = path.join(root, rel);
+    if (!exists(abs)) continue;
+    const text = fs.readFileSync(abs, "utf8");
+    const seen = new Set();
+    for (const m of text.matchAll(/`([^`\n]+)`/g)) {
+      const snippet = m[1].trim();
+      if (!snippet || snippet.startsWith("#") || snippet.includes("...")) continue;
+      if (/[<>]/.test(snippet)) continue;
+      const refs = findStaleCommandRefs(snippet, root, uiDir);
+      for (const item of refs) {
+        const key = `${item.kind}:${item.ref}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        stale.push({ doc: rel, ...item });
+      }
+    }
+  }
+  return stale;
+}
+
+function checkVerifyCommandRefs(root, cfg, info, add) {
+  const verify = cfg?.verify && typeof cfg.verify === "object" ? cfg.verify : {};
+  const entries = [
+    { key: "cmd", value: verify.cmd, label: "verify cmd", failStatus: "WARN", alwaysShowPass: false },
+    { key: "doctorCmd", value: verify.doctorCmd, label: "verify doctorCmd", failStatus: "FAIL", alwaysShowPass: true },
+    { key: "screenshotCmd", value: verify.screenshotCmd, label: "verify screenshotCmd", failStatus: "FAIL", alwaysShowPass: false },
+    { key: "fuzzCmd", value: verify.fuzzCmd, label: "verify fuzzCmd", failStatus: "FAIL", alwaysShowPass: true },
+    { key: "perfCmd", value: verify.perfCmd, label: "verify perfCmd", failStatus: "FAIL", alwaysShowPass: true },
+    { key: "formalCmd", value: verify.formalCmd, label: "verify formalCmd", failStatus: "FAIL", alwaysShowPass: true },
+    { key: "testCmd", value: verify.testCmd, label: "verify testCmd", failStatus: "FAIL", alwaysShowPass: false },
+  ];
+  for (const entry of entries) {
+    if (typeof entry.value !== "string" || !entry.value.trim()) continue;
+    const cmd = entry.value.trim();
+    const stale = findStaleCommandRefs(cmd, root, info?.uiDir ?? ".");
+    if (stale.length) {
+      add(entry.failStatus, entry.label, `${cmd} (${stale.map((s) => s.detail).join("; ")})`);
+    } else if (entry.alwaysShowPass) {
+      add("PASS", entry.label, cmd);
+    }
+  }
 }
 
 function parseMajorVersion(spec) {
@@ -725,6 +1052,14 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     } else {
       add("PASS", "AGENTS.md", `hard rules present (${agentsLines} user lines)`);
     }
+    const learnedCount = countLearnedBullets(fs.readFileSync(agentsPath, "utf8"));
+    if (learnedCount > MAX_LEARNED_BULLETS) {
+      add(
+        "WARN",
+        "AGENTS.md learned",
+        `${learnedCount}/${MAX_LEARNED_BULLETS} bullets in guard-ai:learned block — promote recurring items to customRules/tests and prune prose`,
+      );
+    }
   } else if (exists(agentsPath)) {
     if (isLocal) {
       add("WARN", "AGENTS.md", "existing file kept untouched in local mode (no ui-guardrails block)");
@@ -832,15 +1167,11 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
       }
     }
     const harness = resolveVerifyHarness(cfg);
-    if (harness.doctorCmd) {
-      add("PASS", "verify doctorCmd", harness.doctorCmd);
-    } else {
+    if (!harness.doctorCmd) {
       const hasVerify = exists(path.join(root, "scripts/verify.mjs"));
       add(hasVerify ? "PASS" : "FAIL", "scripts/verify.mjs", hasVerify ? "present" : "missing");
     }
-    if (typeof cfg?.verify?.fuzzCmd === "string" && cfg.verify.fuzzCmd.trim()) {
-      add("PASS", "verify fuzzCmd", cfg.verify.fuzzCmd.trim());
-    }
+    checkVerifyCommandRefs(root, cfg, info, add);
     if (harness.features) {
       if (!exists(path.join(root, harness.features))) {
         add("FAIL", harness.features, "missing");
@@ -969,11 +1300,18 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     }
   }
 
-  const stale = findStaleDocPaths(root, featureDocRels(cfg));
+  const docRels = agentDocRels(root, cfg);
+  const stale = findStaleDocPaths(root, docRels);
   if (stale.length) {
     add("WARN", "doc path refs", stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
   } else {
     add("PASS", "doc path refs", "all referenced files exist");
+  }
+  const staleCmds = findStaleDocCommands(root, docRels, info.uiDir);
+  if (staleCmds.length) {
+    add("WARN", "doc command refs", staleCmds.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+  } else {
+    add("PASS", "doc command refs", "all referenced scripts exist");
   }
 
   checkEntryAndTauriPaths(root, info.pkg, add);
@@ -1116,11 +1454,18 @@ export async function runCheck(root, options = {}) {
   if (skipSet.has("docs")) {
     parts.push("SKIP  doc path refs — skipped via --skip");
   } else {
-    const stale = findStaleDocPaths(root, featureDocRels(cfg));
+    const docRels = agentDocRels(root, cfg);
+    const stale = findStaleDocPaths(root, docRels);
     if (stale.length) {
       parts.push("WARN  doc path refs — " + stale.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
     } else {
       parts.push("PASS  doc path refs — all referenced files exist");
+    }
+    const staleCmds = findStaleDocCommands(root, docRels, info.uiDir);
+    if (staleCmds.length) {
+      parts.push("WARN  doc command refs — " + staleCmds.map((s) => `${s.doc} -> ${s.ref}`).join(", "));
+    } else {
+      parts.push("PASS  doc command refs — all referenced scripts exist");
     }
   }
 
@@ -1132,6 +1477,24 @@ export async function runCheck(root, options = {}) {
       parts.push(`WARN  docs/feature-map.md — template placeholders remain (populate ${fields})`);
     } else {
       parts.push("PASS  docs/feature-map.md — populated");
+    }
+  }
+
+  if (!skipSet.has("verify") && typeof cfg?.verify?.formalCmd === "string" && cfg.verify.formalCmd.trim()) {
+    const fCmd = cfg.verify.formalCmd.trim();
+    const fStart = Date.now();
+    const fRes = spawnSync(fCmd, { cwd: root, shell: true, encoding: "utf8" });
+    const fOut = ((fRes.stdout ?? "") + (fRes.stderr ?? "")).trim();
+    parts.push((fRes.status === 0 ? "PASS" : "FAIL") + `  verify formalCmd (${Date.now() - fStart}ms)`);
+    if (fOut) parts.push(fOut);
+    if (fRes.status !== 0) {
+      code = 1;
+      rules.push({
+        ruleId: "check/verify-formal-cmd",
+        severity: "error",
+        file: "",
+        message: fOut || `verify.formalCmd exited with status ${fRes.status}`,
+      });
     }
   }
 

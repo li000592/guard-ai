@@ -167,6 +167,7 @@ const layoutSchema = {
     preload: { type: "array", items: { type: "string" } },
     renderer: { type: "array", items: { type: "string" } },
     allowTests: { type: "boolean" },
+    forbidTypeImports: { type: "boolean" },
   },
   additionalProperties: false,
 };
@@ -266,6 +267,7 @@ const electronBoundary = {
       renderer: context.options[0]?.renderer ?? ["src/renderer"],
     };
     const allowTests = context.options[0]?.allowTests ?? true;
+    const forbidTypeImports = Boolean(context.options[0]?.forbidTypeImports);
     const filename = context.filename ?? context.getFilename();
     if (allowTests && isTestFile(filename)) return {};
     const role = roleOfFile(filename, layout);
@@ -273,7 +275,7 @@ const electronBoundary = {
       Program(program) {
         if (!role) return;
         const specs = [];
-        collectModuleSpecs(program, specs, { skipTypeOnly: true });
+        collectModuleSpecs(program, specs, { skipTypeOnly: !forbidTypeImports });
         for (const { spec, node } of specs) {
           if (typeof spec !== "string") continue;
           const target = targetRole(filename, spec, layout);
@@ -1052,6 +1054,50 @@ const noRawIpcChannel = {
   },
 };
 
+const HOT_PATH_FILE_RE = /\.hot\.[cm]?[jt]sx?$/;
+
+const noHotPathAllocations = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description: "Disallow dynamic allocations (new, object literals, array literals) inside functions in *.hot.{ts,js} files",
+    },
+    schema: [],
+    messages: {
+      alloc:
+        "Avoid '{{kind}}' allocation inside hot-path file (*.hot.*). Pre-allocate or reuse a module-scoped buffer/object outside the tick loop.",
+    },
+  },
+  create(context) {
+    const filename = normalizePath(context.filename ?? context.getFilename?.() ?? "");
+    if (!HOT_PATH_FILE_RE.test(filename) || isTestFile(filename)) return {};
+    let fnDepth = 0;
+    const enterFn = () => {
+      fnDepth += 1;
+    };
+    const exitFn = () => {
+      fnDepth -= 1;
+    };
+    return {
+      FunctionDeclaration: enterFn,
+      "FunctionDeclaration:exit": exitFn,
+      FunctionExpression: enterFn,
+      "FunctionExpression:exit": exitFn,
+      ArrowFunctionExpression: enterFn,
+      "ArrowFunctionExpression:exit": exitFn,
+      NewExpression(node) {
+        if (fnDepth > 0) context.report({ node, messageId: "alloc", data: { kind: "new" } });
+      },
+      ObjectExpression(node) {
+        if (fnDepth > 0) context.report({ node, messageId: "alloc", data: { kind: "{}" } });
+      },
+      ArrayExpression(node) {
+        if (fnDepth > 0) context.report({ node, messageId: "alloc", data: { kind: "[]" } });
+      },
+    };
+  },
+};
+
 const plugin = {
   meta: { name: "ui-guardrails", version: "0.3.1" },
   rules: {
@@ -1070,6 +1116,7 @@ const plugin = {
     "no-explicit-any": noExplicitAny,
     "no-unsafe-cast": noUnsafeCast,
     "no-sync-ipc-and-exec": noSyncIpcAndExec,
+    "no-hot-path-allocations": noHotPathAllocations,
     "no-raw-timers": noRawTimers,
     "no-raw-json-parse": noRawJsonParse,
     "no-raw-local-storage": noRawLocalStorage,

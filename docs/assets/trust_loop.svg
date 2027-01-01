@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-label="help agents write good code: low trust vs high trust feedback loop">
+  <style>
+    text {
+      font-family: 'Virgil', 'Patrick Hand', 'Architects Daughter', 'Chalkboard SE', 'Marker Felt', 'Comic Sans MS', sans-serif;
+    }
+  </style>
+
+  <!-- Pure white slide background -->
+  <rect x="0" y="0" width="1200" height="675" fill="#ffffff"/>
+
+  <!-- Subtle hand-drawn outer frame -->
+  <path d="M 40.0 22.0 Q 152.0 22.1, 264.0 22.0 Q 376.0 22.1, 488.0 22.1 Q 600.0 21.1, 712.0 21.4 Q 824.0 21.0, 936.0 21.1 Q 1048.0 22.3, 1160.0 22.0 Q 1178.0 22.0, 1178.0 40.0 Q 1178.8 114.4, 1178.8 188.8 Q 1178.3 263.1, 1178.0 337.5 Q 1178.6 411.9, 1178.1 486.2 Q 1178.9 560.6, 1178.0 635.0 Q 1178.0 653.0, 1160.0 653.0 Q 1048.0 652.2, 936.0 652.0 Q 824.0 652.2, 712.0 652.4 Q 600.0 652.8, 488.0 653.8 Q 376.0 652.4, 264.0 652.7 Q 152.0 652.1, 40.0 653.0 Q 22.0 653.0, 22.0 635.0 Q 22.4 560.6, 21.5 486.2 Q 21.8 411.9, 22.8 337.5 Q 22.8 263.1, 22.9 188.8 Q 22.9 114.4, 22.0 40.0 Q 22.0 22.0, 40.0 22.0 Z" fill="none" stroke="#e6e9ec" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Main Header -->
+  <text x="600" y="88" text-anchor="middle" font-size="46" font-weight="700" letter-spacing="-0.5" fill="#1f2328">help agents write good code</text>
+
+  <!-- ==================== LEFT LOOP: LOW TRUST ==================== -->
+  <g>
+    <text x="305" y="170" text-anchor="middle" font-size="32" font-weight="700" fill="#1f2328">low trust</text>
+    <text x="305" y="206" text-anchor="middle" font-size="21" font-weight="500" fill="#c46d79">most people get stuck here</text>
+
+    <!-- Subtle circular dashed guide -->
+    <path d="M 439.0 389.9 Q 440.6 404.0, 439.4 418.2 Q 438.2 432.3, 434.0 445.9 Q 429.8 459.6, 422.3 471.7 Q 414.9 483.8, 405.5 494.5 Q 396.1 505.1, 384.4 513.2 Q 372.7 521.3, 359.9 527.5 Q 347.2 533.8, 333.2 536.4 Q 319.2 539.0, 305.1 538.4 Q 290.9 537.7, 277.0 535.5 Q 263.0 533.3, 250.0 527.6 Q 236.9 521.9, 225.1 513.9 Q 213.3 505.9, 203.8 495.2 Q 194.3 484.5, 187.2 472.0 Q 180.1 459.6, 175.9 446.0 Q 171.7 432.3, 170.0 418.2 Q 168.3 404.0, 170.0 389.8 Q 171.7 375.7, 176.4 362.2 Q 181.0 348.8, 187.5 336.1 Q 194.0 323.3, 204.1 313.3 Q 214.3 303.2, 225.4 294.3 Q 236.5 285.4, 249.9 280.6 Q 263.3 275.8, 277.0 272.0 Q 290.7 268.1, 304.9 269.2 Q 319.0 270.3, 332.9 272.9 Q 346.8 275.4, 359.7 281.2 Q 372.5 287.1, 384.8 294.4 Q 397.0 301.8, 406.4 312.6 Q 415.8 323.5, 423.0 335.9 Q 430.1 348.3, 433.8 362.1 Q 437.5 375.8, 439.0 389.9 Z" fill="none" stroke="#eef0f2" stroke-width="2" stroke-dasharray="6 8"/>
+
+    <!-- Clockwise curved arrows -->
+    <path d="M 221.3 296.8 Q 229.4 291.0, 233.6 288.2 Q 237.8 285.5, 242.3 283.3 Q 246.8 281.1, 251.4 279.1 Q 256.0 277.1, 260.7 275.2 Q 265.3 273.3, 270.3 272.7 Q 275.3 272.1, 280.2 271.0 Q 285.1 269.8, 290.1 269.5 Q 295.0 269.1, 300.0 268.1 Q 305.0 267.1, 310.0 267.8 Q 315.0 268.4, 320.0 268.8 Q 325.0 269.2, 329.9 270.4 Q 334.7 271.7, 339.6 272.7 Q 344.6 273.7, 349.2 275.7 Q 353.8 277.7, 358.6 279.1 Q 363.4 280.6, 367.7 283.2 Q 372.0 285.8, 376.3 288.4 Q 380.6 291.0, 384.6 293.9 L 388.7 296.8" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 374.7 294.8 Q 378.2 294.8, 381.8 295.5 Q 385.2 295.7, 388.7 296.8" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 383.5 283.8 Q 385.0 287.3, 385.5 290.5 Q 386.8 293.6, 388.7 296.8" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 440.9 399.3 Q 441.2 407.2, 440.9 411.1 Q 440.6 415.1, 440.1 419.0 Q 439.6 422.9, 439.3 426.9 Q 439.0 430.9, 438.1 434.7 Q 437.2 438.6, 435.3 442.2 Q 433.4 445.7, 432.9 449.7 Q 432.4 453.7, 430.1 457.1 Q 427.7 460.4, 426.2 464.0 Q 424.7 467.7, 422.9 471.2 Q 421.1 474.7, 419.1 478.1 Q 417.0 481.5, 414.4 484.4 Q 411.7 487.4, 409.1 490.4 Q 406.5 493.3, 404.4 496.7 Q 402.2 500.1, 398.9 502.4 Q 395.7 504.7, 392.7 507.3 Q 389.8 509.9, 386.7 512.4 Q 383.6 514.9, 380.3 517.1 L 377.1 519.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 383.4 506.6 Q 381.8 509.9, 380.1 512.9 Q 379.1 516.1, 377.1 519.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 391.1 519.0 Q 387.6 519.6, 384.1 519.9 Q 380.6 520.1, 377.1 519.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 232.9 519.3 Q 226.2 515.1, 223.2 512.6 Q 220.1 510.1, 217.1 507.5 Q 214.1 504.9, 211.3 502.1 Q 208.6 499.3, 205.5 496.7 Q 202.5 494.2, 200.2 490.9 Q 198.0 487.6, 195.4 484.6 Q 192.7 481.6, 190.4 478.4 Q 188.0 475.2, 186.4 471.6 Q 184.8 467.9, 183.3 464.2 Q 181.9 460.5, 180.3 456.9 Q 178.6 453.4, 177.3 449.6 Q 176.0 445.9, 174.9 442.1 Q 173.8 438.3, 172.4 434.6 Q 171.0 430.9, 170.7 426.9 Q 170.5 422.9, 169.8 419.0 Q 169.1 415.1, 169.0 411.1 Q 168.9 407.2, 169.0 403.2 L 169.1 399.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 175.1 412.0 Q 173.7 408.8, 171.7 405.9 Q 170.2 402.7, 169.1 399.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 161.3 411.0 Q 162.7 407.7, 164.8 405.0 Q 167.3 402.3, 169.1 399.3" fill="none" stroke="#1f2328" stroke-width="2.8" stroke-linecap="round"/>
+
+    <!-- Left node: agent writes / slop code -->
+    <text x="182" y="330" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">agent writes</text>
+    <text x="182" y="360" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">slop code</text>
+    <path d="M 127.0 370.0 Q 131.3 371.7, 135.6 369.8 Q 140.4 368.0, 145.2 370.1 Q 149.6 371.9, 154.1 370.2 Q 158.6 367.8, 163.0 370.1 Q 167.8 371.9, 172.5 369.8 Q 175.8 367.9, 179.0 369.8" fill="none" stroke="#d14f5b" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Right node: human / verifies it -->
+    <text x="428" y="330" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">human</text>
+    <text x="428" y="360" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">verifies it</text>
+    <path d="M 388.0 339.0 Q 392.7 340.6, 397.5 338.8 Q 401.8 336.9, 406.1 339.1 Q 411.1 340.6, 416.1 338.9 Q 420.2 337.3, 424.4 339.0 Q 428.5 340.7, 432.6 339.1 Q 437.3 337.3, 441.9 339.1 Q 446.8 340.6, 451.7 339.2 Q 456.5 337.2, 461.3 338.8 Q 464.7 340.8, 468.0 338.7" fill="none" stroke="#d14f5b" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Bottom node: issues / found -->
+    <text x="305" y="528" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">issues</text>
+    <text x="305" y="558" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">found</text>
+  </g>
+
+  <!-- ==================== TRANSITION ARROW ==================== -->
+  <g>
+    <path d="M 544 398 Q 600 374, 656 398" fill="none" stroke="#1f2328" stroke-width="3.0" stroke-linecap="round"/>
+    <path d="M 640.2 399.5 Q 644.1 399.1, 648.0 398.6 Q 652.1 397.8, 656.0 398.0" fill="none" stroke="#1f2328" stroke-width="3.0" stroke-linecap="round"/>
+    <path d="M 646.0 385.4 Q 648.8 389.0, 650.7 392.0 Q 653.1 394.9, 656.0 398.0" fill="none" stroke="#1f2328" stroke-width="3.0" stroke-linecap="round"/>
+  </g>
+
+  <!-- ==================== RIGHT LOOP: HIGH TRUST ==================== -->
+  <g>
+    <text x="895" y="170" text-anchor="middle" font-size="32" font-weight="700" fill="#1f2328">high trust</text>
+    <text x="895" y="206" text-anchor="middle" font-size="21" font-weight="500" fill="#c46d79">with guard-ai</text>
+
+    <!-- Subtle circular dashed guide (no box cutout artifacts) -->
+    <path d="M 1030.0 389.9 Q 1031.8 404.0, 1029.4 418.0 Q 1026.9 432.0, 1023.5 445.8 Q 1020.0 459.6, 1013.0 472.1 Q 1006.0 484.6, 995.9 494.8 Q 985.9 504.9, 974.1 512.8 Q 962.3 520.6, 949.4 526.3 Q 936.6 531.9, 922.9 535.8 Q 909.3 539.6, 895.0 539.3 Q 880.8 539.1, 866.8 536.4 Q 852.9 533.7, 840.1 527.5 Q 827.3 521.2, 815.9 512.9 Q 804.4 504.6, 794.0 494.7 Q 783.7 484.9, 776.8 472.3 Q 769.9 459.7, 766.3 445.9 Q 762.8 432.1, 760.4 418.1 Q 758.0 404.0, 760.0 389.9 Q 762.0 375.7, 766.4 362.2 Q 770.9 348.7, 777.5 336.1 Q 784.2 323.5, 793.7 312.8 Q 803.2 302.1, 815.5 294.8 Q 827.8 287.6, 840.5 281.6 Q 853.3 275.7, 867.1 272.3 Q 880.8 268.8, 895.0 269.2 Q 909.1 269.5, 923.1 272.0 Q 937.1 274.5, 949.8 280.8 Q 962.4 287.2, 974.1 295.2 Q 985.7 303.2, 995.1 313.8 Q 1004.5 324.5, 1011.5 336.7 Q 1018.5 349.0, 1023.3 362.4 Q 1028.1 375.7, 1030.0 389.9 Z" fill="none" stroke="#d5ebe2" stroke-width="2" stroke-dasharray="6 8"/>
+
+    <!-- Clockwise curved arrows -->
+    <path d="M 811.3 296.8 Q 819.4 291.0, 823.7 288.3 Q 827.9 285.6, 832.4 283.4 Q 836.9 281.2, 841.4 279.0 Q 845.9 276.8, 850.7 275.5 Q 855.6 274.3, 860.3 272.6 Q 865.1 270.9, 870.0 269.7 Q 874.9 268.4, 879.9 268.6 Q 885.0 268.8, 890.0 268.2 Q 895.0 267.7, 900.0 268.1 Q 905.0 268.6, 910.0 269.2 Q 914.9 269.7, 919.9 270.3 Q 924.9 271.0, 929.7 272.4 Q 934.5 273.7, 939.3 275.3 Q 944.1 276.9, 948.6 279.0 Q 953.2 281.1, 957.6 283.5 Q 961.9 286.0, 966.3 288.5 Q 970.6 291.0, 974.7 293.9 L 978.7 296.8" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 964.8 294.3 Q 968.4 294.6, 971.8 295.2 Q 975.4 295.7, 978.7 296.8" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 973.7 283.9 Q 974.6 287.4, 976.5 290.3 Q 977.2 293.4, 978.7 296.8" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 1030.9 399.3 Q 1031.2 406.4, 1031.1 409.9 Q 1031.0 413.5, 1030.3 417.0 Q 1029.5 420.5, 1029.0 424.0 Q 1028.4 427.5, 1028.0 431.1 Q 1027.5 434.6, 1026.4 438.0 Q 1025.2 441.3, 1024.7 444.9 Q 1024.2 448.5, 1022.8 451.8 Q 1021.5 455.1, 1020.3 458.5 Q 1019.1 461.9, 1017.2 464.9 Q 1015.2 467.9, 1013.8 471.2 Q 1012.4 474.5, 1009.8 477.1 Q 1007.3 479.7, 1005.2 482.6 Q 1003.1 485.4, 1001.3 488.6 Q 999.5 491.7, 996.9 494.1 Q 994.3 496.6, 991.8 499.1 Q 989.3 501.6, 986.7 504.1 Q 984.2 506.6, 981.4 508.9 L 978.7 511.2" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 983.9 498.2 Q 982.3 501.4, 981.0 504.4 Q 979.4 507.9, 978.7 511.2" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 992.5 509.7 Q 989.1 510.0, 985.6 510.0 Q 982.2 510.4, 978.7 511.2" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 811.3 511.2 Q 805.8 506.6, 803.2 504.2 Q 800.6 501.8, 798.0 499.3 Q 795.4 496.8, 793.4 493.9 Q 791.4 490.9, 788.8 488.5 Q 786.2 486.0, 784.0 483.2 Q 781.8 480.4, 780.0 477.3 Q 778.1 474.2, 777.0 470.8 Q 775.9 467.3, 773.7 464.5 Q 771.5 461.6, 770.5 458.1 Q 769.5 454.7, 767.9 451.5 Q 766.2 448.3, 765.4 444.9 Q 764.6 441.4, 763.4 438.0 Q 762.1 434.7, 761.4 431.2 Q 760.7 427.7, 760.4 424.1 Q 760.1 420.6, 759.8 417.0 Q 759.4 413.5, 759.2 409.9 Q 759.0 406.4, 759.0 402.8 L 759.1 399.3" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 766.2 411.3 Q 764.7 408.0, 762.5 405.1 Q 761.2 402.0, 759.1 399.3" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M 751.3 410.8 Q 752.8 408.0, 754.7 405.0 Q 756.4 401.9, 759.1 399.3" fill="none" stroke="#1d8f66" stroke-width="2.8" stroke-linecap="round"/>
+
+    <!-- Left node: agent writes / good code -->
+    <text x="772" y="330" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">agent writes</text>
+    <text x="772" y="360" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">good code</text>
+    <path d="M 716.0 370.0 Q 720.0 372.1, 724.1 369.8 Q 728.5 367.9, 733.0 370.2 Q 737.5 371.9, 741.9 369.7 Q 746.3 368.2, 750.8 370.2 Q 755.3 372.2, 759.9 370.0 Q 764.0 367.8, 768.2 370.2 Q 770.6 371.6, 773.0 370.0" fill="none" stroke="#1d8f66" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Right node: gai check / verifies it -->
+    <text x="1018" y="330" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">gai check</text>
+    <text x="1018" y="360" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">verifies it</text>
+    <path d="M 963.0 339.0 Q 967.5 341.0, 972.0 339.3 Q 976.3 337.3, 980.6 338.7 Q 984.8 340.6, 989.0 338.8 Q 993.6 336.7, 998.2 339.1 Q 1002.7 340.9, 1007.2 339.1 Q 1011.6 337.4, 1016.0 339.2 Q 1020.8 340.6, 1025.5 338.7 Q 1029.7 336.7, 1033.9 338.7 Q 1038.6 341.3, 1043.3 338.7 Q 1047.8 337.1, 1052.3 339.3 Q 1056.6 340.8, 1060.9 338.8 Q 1065.0 336.9, 1069.2 339.2 Q 1071.1 340.6, 1073.0 339.1" fill="none" stroke="#1d8f66" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Bottom node: issues / caught early -->
+    <text x="895" y="528" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">issues</text>
+    <text x="895" y="558" text-anchor="middle" font-size="23" font-weight="600" fill="#1f2328">caught early</text>
+  </g>
+
+  <!-- Subtle attribution -->
+  <text x="1142" y="628" text-anchor="end" font-size="18" font-weight="500" fill="#c46d79">inspired by @poteto</text>
+</svg>

@@ -181,6 +181,9 @@ export function mergeUiDirs(detectedDirs = {}, cfg = {}) {
         merged[key] = cfg.electronLayout[key];
       }
     }
+    if (typeof cfg.electronLayout.forbidTypeImports === "boolean") {
+      /** @type {any} */ (merged).forbidTypeImports = cfg.electronLayout.forbidTypeImports;
+    }
   }
   return merged;
 }

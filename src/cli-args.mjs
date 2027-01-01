@@ -36,6 +36,8 @@ const BOOL_FLAGS = {
   "--typecheck": ["typecheck", true],
   "--no-typecheck": ["typecheck", false],
   "--committed": ["committed", true],
+  "--capture": ["capture", true],
+  "--update": ["update", true],
   "--force": ["force", true],
 };
 
@@ -48,6 +50,9 @@ const VALUE_FLAGS = {
   "--event": { key: "event", requiredMsg: "--event requires one of: catch | false-positive | override | skill | note (e.g. gai log --event catch --target <rule>)" },
   "--target": { key: "target", requiredMsg: "--target requires a rule or skill name (e.g. gai log --event catch --target no-raw-timers)" },
   "--msg": { key: "msg", requiredMsg: "--msg requires a message string (e.g. gai log --event note --msg \"context\")" },
+  "--add": { key: "add", requiredMsg: "--add requires a concise rule string (e.g. gai learn --add \"Check generated types\")" },
+  "--max": { key: "max", requiredMsg: "--max requires a positive integer (e.g. gai learn --max 12)" },
+  "--input": { key: "input", requiredMsg: "--input requires a JSON file path (e.g. gai perf --input bench.json)" },
 };
 
 function createDefaultOpts(cmd, bare = false) {
@@ -84,6 +89,11 @@ function createDefaultOpts(cmd, bare = false) {
     typecheck: undefined,
     committed: false,
     hook: false,
+    capture: false,
+    update: false,
+    add: null,
+    max: null,
+    input: null,
     since: null,
   };
 }

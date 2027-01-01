@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkReleaseState, compareSemver, nextVersion, promoteUnreleased } from "./release-check.mjs";
+import { syncPluginFiles } from "./sync-plugin.mjs";
 
 function todayUtc() {
   return new Date().toISOString().slice(0, 10);
@@ -57,6 +58,12 @@ export function prepareRelease({ root, bump, date = todayUtc(), dryRun = false }
     throw new Error((bumped.stderr || bumped.stdout || "npm version failed").trim());
   }
   fs.writeFileSync(changelogPath, nextChangelog);
+  if (
+    fs.existsSync(path.join(root, ".cursor-plugin", "plugin.json")) ||
+    fs.existsSync(path.join(root, ".claude-plugin", "plugin.json"))
+  ) {
+    syncPluginFiles({ root });
+  }
 
   const post = checkReleaseState({
     pkgVersion: version,

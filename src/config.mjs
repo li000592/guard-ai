@@ -228,6 +228,15 @@ function normalizeSingleLayer(raw) {
     if (typeof raw.verify.fuzzCmd === "string" && raw.verify.fuzzCmd.trim()) {
       v.fuzzCmd = raw.verify.fuzzCmd.trim();
     }
+    if (typeof raw.verify.perfCmd === "string" && raw.verify.perfCmd.trim()) {
+      v.perfCmd = raw.verify.perfCmd.trim();
+    }
+    if (raw.verify.perfBudgets && typeof raw.verify.perfBudgets === "object" && !Array.isArray(raw.verify.perfBudgets)) {
+      v.perfBudgets = { ...raw.verify.perfBudgets };
+    }
+    if (typeof raw.verify.formalCmd === "string" && raw.verify.formalCmd.trim()) {
+      v.formalCmd = raw.verify.formalCmd.trim();
+    }
     if (typeof raw.verify.failOnConsoleError === "boolean") {
       v.failOnConsoleError = raw.verify.failOnConsoleError;
     }
@@ -389,13 +398,13 @@ export const CONFIG_SCHEMA = Object.freeze({
   }),
   nested: Object.freeze({
     lint: Object.freeze(["level", "plugins", "rules", "changedLevel", "changedRules", "ignores", "cmd"]),
-    verify: Object.freeze(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
+    verify: Object.freeze(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "perfCmd", "perfBudgets", "formalCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
     integrity: Object.freeze(["base", "strictCi"]),
     verifyDeps: Object.freeze(["offline"]),
     typecheck: Object.freeze(["enabled", "cmd", "tsconfig"]),
     agents: Object.freeze(["tools", "compact", "skillsDir", "maxLines", "maxBytes"]),
-    dirs: Object.freeze(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
-    electronLayout: Object.freeze(["main", "preload", "renderer"]),
+    dirs: Object.freeze(["main", "preload", "renderer", "forbidTypeImports", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
+    electronLayout: Object.freeze(["main", "preload", "renderer", "forbidTypeImports"]),
   }),
 });
 
@@ -662,8 +671,14 @@ const SYNC_NESTED_SPECS = {
   verifyDeps: {
     offline: { type: "boolean" },
   },
-  dirs: Object.fromEntries(CONFIG_SCHEMA.nested.dirs.map((k) => [k, { type: "stringArray" }])),
-  electronLayout: Object.fromEntries(CONFIG_SCHEMA.nested.electronLayout.map((k) => [k, { type: "stringArray" }])),
+  dirs: {
+    ...Object.fromEntries(CONFIG_SCHEMA.nested.dirs.map((k) => [k, { type: "stringArray" }])),
+    forbidTypeImports: { type: "boolean" },
+  },
+  electronLayout: {
+    ...Object.fromEntries(CONFIG_SCHEMA.nested.electronLayout.map((k) => [k, { type: "stringArray" }])),
+    forbidTypeImports: { type: "boolean" },
+  },
   agents: {
     tools: { type: "stringArrayLower" },
     compact: { type: "boolean" },
@@ -682,6 +697,8 @@ const SYNC_NESTED_SPECS = {
     features: { type: "string" },
     screenshotCmd: { type: "string" },
     fuzzCmd: { type: "string" },
+    perfCmd: { type: "string" },
+    formalCmd: { type: "string" },
     failOnConsoleError: { type: "boolean" },
     buildDir: { type: "string" },
     clangTidy: { type: "boolean" },
