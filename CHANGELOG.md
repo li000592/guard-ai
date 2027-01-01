@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.13.2] - 2027-01-01
+
 ### Fixed
 - **Tighten secret scan, `no-hot-path-allocations`, `perf` zero-baseline, and `TEMPLATE_DIR_SKIP`**:
   - Test `SECRET_PLACEHOLDER_RE` against the matched secret token (not the whole line) and scan `.json`/`.yaml`/`.yml`/`.toml`/`.env` config files in `src/integrity.mjs` (still skipping `.guardrails/`, `node_modules/`, lockfiles, `*.md`, and tests).

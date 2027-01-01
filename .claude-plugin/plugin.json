@@ -1,6 +1,6 @@
 {
   "name": "guard-ai",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "Unified AI engineering guardrails: 9 workflow skills and a zero-LLM stop capture hook for continual learning.",
   "author": {
     "name": "guard-ai maintainers"
