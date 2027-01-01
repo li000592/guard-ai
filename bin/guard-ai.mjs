@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { CliUsageError, parseArgs, resolveInitMode } from "../src/cli-args.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
-import { isTypecheckEnabled, runBaseline, runCheck, runDoctor, runLint } from "../src/doctor.mjs";
+import { runCheck, runDoctor } from "../src/doctor.mjs";
+import { isTypecheckEnabled, runBaseline, runLint } from "../src/lint-gate.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import {

@@ -1,64 +1,42 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { detect, exists, findGitRoot, mergeUiDirs, readJson, realPath, resolveCapabilities, resolveKind } from "./detect.mjs";
 import { findConfigFile, loadUserConfig, readConfigSync, resolveCopilotSkillsDir } from "./config.mjs";
 import { SKILL_IDS } from "./prompts.mjs";
 import { resolveVerifyHarness } from "./verify-harness.mjs";
-import { buildEslintConfigObject } from "./eslint-config.mjs";
-import { runCustomRules } from "./custom-rules.mjs";
-
+import { BASELINE_REL, loadBaseline } from "./baseline.mjs";
+import { validateElectronLayoutPaths } from "./oxlint-gate.mjs";
 import {
-  BASELINE_REL,
-  buildBaselineMap,
-  buildBaselineMapFromDiagnostics,
-  compareAgainstBaseline,
-  formatBaselineSummary,
-  loadBaseline,
-  saveBaseline,
-} from "./baseline.mjs";
-import {
-  diagnosticsToTelemetryRules,
-  formatDiagnostics,
-  normalizeEslintResults,
-} from "./diagnostics.mjs";
-import { buildGuardrailsRules } from "./rules-preset.mjs";
-import { findOxlintRunner, tryRunOxlintGuardrails, validateElectronLayoutPaths } from "./oxlint-gate.mjs";
+  filterUnknownRuleDisableResults,
+  formatCompactDiagnosticsSummary,
+  isTypecheckEnabled,
+  isUnknownRuleDisableMessage,
+  probeOxlintParity,
+  runBaseline,
+  runLint,
+  runTypecheck,
+} from "./lint-gate.mjs";
 import { collectChangedFiles } from "./changed-files.mjs";
 import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
-import { runDrogonLint } from "./drogon-lint.mjs";
-import { runOpenWrtLint } from "./openwrt-lint.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
 import { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./init.mjs";
+
+export {
+  filterUnknownRuleDisableResults,
+  formatCompactDiagnosticsSummary,
+  isTypecheckEnabled,
+  isUnknownRuleDisableMessage,
+  runBaseline,
+  runLint,
+  runTypecheck,
+};
 
 const CLI_VERSION =
   JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"))
     .version ?? "0.0.0";
-
-const require = createRequire(import.meta.url);
-const MISSING_ESLINT_HINT =
-  'Install optional peers (`npm i -D eslint @typescript-eslint/parser "typescript@<7"`) or configure Oxlint via `guard-ai/oxlint`.';
-
-function loadEslintModule(root) {
-  try {
-    return require("eslint");
-  } catch {
-    if (root) {
-      const hostPkg = path.join(root, "package.json");
-      if (exists(hostPkg)) {
-        try {
-          return createRequire(hostPkg)("eslint");
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
-  }
-}
 
 export function isFeatureRegistryPlaceholder(root, rel = "docs/feature-map.md") {
   const abs = path.join(root, rel);
@@ -88,23 +66,6 @@ function copilotSkillStatus(root, tools, cfg = {}) {
   const prompts = SKILL_IDS.filter((id) => !exists(path.join(root, ".github/prompts", id + ".prompt.md")));
   if (!prompts.length) return { ok: true, detail: `${SKILL_IDS.length} legacy prompt workflows` };
   return { ok: false, detail: "missing " + missingPrimary.join(", ") };
-}
-
-const UNKNOWN_RULE_DEF_RE = /^Definition for rule '.+' was not found\.?$/;
-
-export function isUnknownRuleDisableMessage(msg) {
-  return Boolean(msg && UNKNOWN_RULE_DEF_RE.test(String(msg.message ?? "")));
-}
-
-export function filterUnknownRuleDisableResults(results) {
-  return results.map((fileRes) => {
-    const messages = (fileRes.messages ?? []).filter((m) => !isUnknownRuleDisableMessage(m));
-    if (messages.length === (fileRes.messages ?? []).length) return fileRes;
-    const errorCount = messages.filter((m) => m.severity === 2).length;
-    const warningCount = messages.filter((m) => m.severity === 1).length;
-    const fatalErrorCount = messages.filter((m) => m.fatal).length;
-    return { ...fileRes, messages, errorCount, warningCount, fatalErrorCount };
-  });
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -833,24 +794,15 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     add("PASS", "ESLint plugin", "guard-ai/eslint-plugin");
     const eslintCfgPath = path.join(root, "eslint.config.guardrails.mjs");
     if (!exists(eslintCfgPath)) {
-      const runner = findOxlintRunner(root);
-      let oxParity = false;
-      if (runner) {
-        const requiredRules = buildGuardrailsRules({
-          stackKind: info.stack.kind,
-          dirs: info.dirs,
-          level: cfg.lint?.level,
-          strictReact: cfg.strictReact ?? manifest?.strictReact,
-          strict: cfg.strict,
-          explanatoryComments: cfg.explanatoryComments,
-          ruleOverrides: cfg.lint?.rules,
-          allowTicketId: Boolean(cfg.allowTicketId),
-          plugins: cfg.lint?.plugins,
-        });
-        oxParity = Boolean(tryRunOxlintGuardrails(root, requiredRules, runner).used);
-      }
-      if (oxParity) {
-        add("PASS", "ESLint config", `optional (${runner.label} parity gate active)`);
+      const oxProbe = probeOxlintParity(root, {
+        info,
+        cfg,
+        strictReact: Boolean(cfg.strictReact ?? manifest?.strictReact),
+        strict: Boolean(cfg.strict),
+        explanatoryComments: Boolean(cfg.explanatoryComments),
+      });
+      if (oxProbe.used && oxProbe.runner) {
+        add("PASS", "ESLint config", `optional (${oxProbe.runner.label} parity gate active)`);
       } else {
         add("FAIL", "ESLint config", "eslint.config.guardrails.mjs missing");
       }
@@ -1051,525 +1003,6 @@ export function runDoctor(root, userConfig = undefined, configWarnings = []) {
     warn +
     " warn)";
   return { rows, fail, warn, text, exitCode: fail ? 1 : 0 };
-}
-
-const COMPACT_DIAG_THRESHOLD = 15;
-const COMPACT_BYTES_THRESHOLD = 4096;
-const LAST_CHECK_LOG_REL = ".guardrails/last-check.log";
-
-function writeLastCheckLog(root, content) {
-  try {
-    const abs = path.join(root, LAST_CHECK_LOG_REL);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, content + "\n");
-    return LAST_CHECK_LOG_REL;
-  } catch {
-    return null;
-  }
-}
-
-export function formatCompactDiagnosticsSummary(diagnostics, fullText = "") {
-  if (!Array.isArray(diagnostics) || diagnostics.length === 0) return "";
-  const byRule = new Map();
-  const byDir = new Map();
-  for (const d of diagnostics) {
-    byRule.set(d.ruleId, (byRule.get(d.ruleId) ?? 0) + 1);
-    const segs = String(d.file || "").split("/").filter(Boolean);
-    const dir = segs.length > 1 ? segs.slice(0, Math.min(2, segs.length - 1)).join("/") : ".";
-    byDir.set(dir, (byDir.get(dir) ?? 0) + 1);
-  }
-  const topRules = [...byRule.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8);
-  const topDirs = [...byDir.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6);
-  const lines = [
-    `  summary: ${diagnostics.length} finding(s) across ${byDir.size} dir(s), ${byRule.size} rule(s)`,
-    "  by rule: " + topRules.map(([r, n]) => `${r} (${n})`).join(", "),
-    "  by dir:  " + topDirs.map(([d, n]) => `${d}/ (${n})`).join(", "),
-  ];
-  const sample = formatDiagnostics(diagnostics.slice(0, 5));
-  if (sample) lines.push(sample);
-  if (fullText) lines.push(`  full output: ${LAST_CHECK_LOG_REL}`);
-  return lines.join("\n");
-}
-
-function formatExternalRepoLint(root, runner, cfg) {
-  const start = Date.now();
-  if (cfg?.lintCmd) {
-    const res = spawnSync(cfg.lintCmd, { cwd: root, shell: true, encoding: "utf8" });
-    const out = ((res.stdout ?? "") + (res.stderr ?? "")).trim();
-    return {
-      text: (res.status === 0 ? "PASS" : "FAIL") + `  ${cfg.lintCmd} (${Date.now() - start}ms)` + (out ? "\n" + out : ""),
-      failed: res.status !== 0,
-    };
-  }
-  if (!runner?.isVp) return null;
-  const pkg = readJson(path.join(root, "package.json")) ?? {};
-  const binExt = process.platform === "win32" ? ".cmd" : "";
-  const vprBin = path.join(root, "node_modules", ".bin", "vpr" + binExt);
-  const useVpr = Boolean(pkg.scripts?.lint) && exists(vprBin);
-  const bin = useVpr ? vprBin : runner.bin;
-  const args = ["lint"];
-  const label = useVpr ? "vpr lint" : "vp lint";
-  const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(bin);
-  const lint = spawnSync(bin, args, { cwd: root, encoding: "utf8", shell: useShell });
-  const out = ((lint.stdout ?? "") + (lint.stderr ?? "")).trim();
-  return {
-    text: (lint.status === 0 ? "PASS" : "FAIL") + `  ${label} (${Date.now() - start}ms)` + (out ? "\n" + out : ""),
-    failed: lint.status !== 0,
-  };
-}
-
-export async function runLint(root, options = {}) {
-  const parts = [];
-  let code = 0;
-  const lintConfig = path.join(root, "eslint.config.guardrails.mjs");
-  const cfg =
-    options?.userConfig !== undefined
-      ? (options.userConfig ?? {})
-      : ((await loadUserConfig(root)).config ?? {});
-  const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
-  info.dirs = mergeUiDirs(info.dirs, cfg);
-  const caps = resolveCapabilities(info, cfg);
-  const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
-  const strict = Boolean(cfg.strict);
-  const explanatoryComments = Boolean(cfg.explanatoryComments);
-  const baseline = loadBaseline(root);
-  const useStrict = strict || Boolean(baseline?.strict);
-  const useChanged =
-    options?.changed === true || (options?.changed === undefined && cfg.scope === "changed");
-  const changedFiles = useChanged
-    ? (Array.isArray(options?.changedFiles)
-        ? options.changedFiles
-        : collectChangedFiles(root, { base: options?.base ?? cfg?.integrity?.base, staged: Boolean(options?.staged) }))
-    : null;
-  const effectiveLevel =
-    useChanged && cfg.lint?.changedLevel ? cfg.lint.changedLevel : cfg.lint?.level;
-  const effectiveRuleOverrides =
-    useChanged && cfg.lint?.changedRules
-      ? { ...(cfg.lint?.rules ?? {}), ...cfg.lint.changedRules }
-      : cfg.lint?.rules;
-  const effectiveStrict = effectiveLevel === "strict" || useStrict;
-  const changedJsFiles = changedFiles
-    ? changedFiles.filter((f) => /\.(?:[cm]?[jt]sx?)$/i.test(f))
-    : null;
-  const changedCppFiles = changedFiles
-    ? changedFiles.filter((f) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|inl)$/i.test(f))
-    : null;
-
-  if (caps.js && info.stack.kind === "electron" && (cfg.electronLayout || cfg.dirs)) {
-    const layoutIssues = validateElectronLayoutPaths(root, cfg.electronLayout ?? cfg.dirs);
-    if (layoutIssues.length) {
-      parts.push(`FAIL  electron layout — ${layoutIssues.join("; ")}`);
-      code = 1;
-    }
-  }
-
-  const rules = [];
-  const hasCustomRules =
-    (Array.isArray(cfg.customRules) && cfg.customRules.length > 0) ||
-    (Array.isArray(cfg.boundaries) && cfg.boundaries.length > 0);
-  if (hasCustomRules) {
-    const customRes = runCustomRules(root, {
-      customRules: cfg.customRules,
-      boundaries: cfg.boundaries,
-      ignores: cfg.ignores,
-      ...(useChanged ? { files: changedFiles } : {}),
-    });
-    if (!customRes.skipped) {
-      parts.push(customRes.text);
-      for (const f of customRes.findings) {
-        rules.push({
-          ruleId: f.ruleId,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
-      if (customRes.exitCode !== 0) code = 1;
-    }
-  }
-
-  const runner = caps.js && (!useChanged || (changedJsFiles && changedJsFiles.length > 0)) ? findOxlintRunner(root) : null;
-  let oxGate = { used: false, reasons: [] };
-  if (runner) {
-    const requiredRules = buildGuardrailsRules({
-      stackKind: info.stack.kind,
-      dirs: info.dirs,
-      level: effectiveLevel,
-      strictReact,
-      strict: effectiveStrict,
-      explanatoryComments,
-      ruleOverrides: effectiveRuleOverrides,
-      allowTicketId: Boolean(cfg.allowTicketId),
-      plugins: cfg.lint?.plugins,
-    });
-    oxGate = tryRunOxlintGuardrails(root, requiredRules, runner, useChanged ? { files: changedJsFiles } : {});
-  }
-
-  if (!oxGate.used && runner && oxGate.reasons.length) {
-    parts.push(`WARN  oxlint parity gate — falling back to eslint (${oxGate.reasons.join("; ")})`);
-  }
-
-  if (!oxGate.used && !useChanged && (cfg.lintCmd || runner?.isVp)) {
-    const extLint = formatExternalRepoLint(root, runner, cfg);
-    if (extLint) {
-      parts.push(extLint.text);
-      if (extLint.failed) code = 1;
-    }
-  }
-
-  if (caps.cpp) {
-    const cppRes = useChanged && changedCppFiles.length === 0
-      ? {
-          findings: [],
-          fail: 0,
-          warn: 0,
-          exitCode: 0,
-          text: "SKIP  drogon lint (changed) — 0 changed C++ files (try --base <ref> to check committed changes)",
-        }
-      : runDrogonLint(root, {
-          dirs: cfg.dirs,
-          multiProduct: cfg.multiProduct,
-          ignores: cfg.ignores,
-          ...(useChanged ? { files: changedCppFiles } : {}),
-          userConfig: cfg,
-        });
-    parts.push(cppRes.text);
-    if (Array.isArray(cppRes.findings)) {
-      for (const f of cppRes.findings) {
-        rules.push({
-          ruleId: f.rule,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
-    }
-    if (cppRes.exitCode !== 0) code = 1;
-  }
-
-  if (caps.cpp && cfg.openwrt !== false) {
-    const owRes = useChanged && changedCppFiles.length === 0
-      ? { skipped: true, findings: [], fail: 0, warn: 0, exitCode: 0, text: "" }
-      : runOpenWrtLint(root, {
-          uciWriter: cfg.dirs?.uciWriter,
-          ignores: cfg.ignores,
-          ...(useChanged ? { files: changedCppFiles } : {}),
-        });
-    if (!owRes.skipped) {
-      parts.push(owRes.text);
-      for (const f of owRes.findings) {
-        rules.push({
-          ruleId: f.rule,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
-      if (owRes.exitCode !== 0) code = 1;
-    }
-  }
-
-  const scanMeta = {
-    scope: useChanged ? "changed" : "all",
-    ...(useChanged && Array.isArray(changedFiles) ? { scannedFiles: changedFiles.slice(0, 200) } : {}),
-  };
-  const baselineByRule = baseline
-    ? Object.fromEntries(
-        Object.values(baseline.files ?? {}).flatMap((rMap) => Object.entries(rMap ?? {})).reduce((acc, [r, c]) => {
-          acc.set(r, (acc.get(r) ?? 0) + (Number.isFinite(c) ? Number(c) : 0));
-          return acc;
-        }, new Map()),
-      )
-    : undefined;
-
-  if (!caps.js) {
-    if (!caps.cpp && !hasCustomRules) {
-      parts.push("FAIL  no JS/TS or C++ lint surface detected");
-      return { text: parts.join("\n"), exitCode: 1, rules, ...scanMeta };
-    }
-    return { text: parts.join("\n"), exitCode: code, rules, ...scanMeta };
-  }
-
-  let baselined;
-  if (oxGate.used) {
-    rules.push(...diagnosticsToTelemetryRules(oxGate.diagnostics));
-    const failedRaw = oxGate.exitCode !== 0 || oxGate.diagnostics.some((d) => d.severity === "error");
-    if (baseline) {
-      const current = buildBaselineMapFromDiagnostics(oxGate.diagnostics);
-      baselined = current.total;
-      const diff = compareAgainstBaseline(baseline, current);
-      if (!diff.ok) {
-        parts.push(
-          `FAIL  guardrails ${oxGate.label} ratchet (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files) — new violations above baseline`,
-        );
-        for (const r of diff.regressions) {
-          parts.push(`  +${r.delta}  ${r.file}  ${r.rule} (${r.prev} -> ${r.count})`);
-        }
-        code = 1;
-      } else {
-        parts.push(
-          `PASS  guardrails ${oxGate.label} ratchet (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
-        );
-        if (!useChanged && diff.improved.length) {
-          const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
-          parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
-        }
-      }
-    } else {
-      parts.push(
-        `${failedRaw ? "FAIL" : "PASS"}  guardrails ${oxGate.label} (${oxGate.durationMs}ms, ${oxGate.numberOfFiles} files)`,
-      );
-      const fullOut = formatDiagnostics(oxGate.diagnostics);
-      if (oxGate.diagnostics.length > COMPACT_DIAG_THRESHOLD || fullOut.length > COMPACT_BYTES_THRESHOLD) {
-        writeLastCheckLog(root, fullOut);
-        parts.push(formatCompactDiagnosticsSummary(oxGate.diagnostics, fullOut));
-      } else if (fullOut) {
-        parts.push(fullOut);
-      }
-      if (failedRaw) {
-        parts.push("  hint: existing legacy violations? Run `gai baseline` to snapshot them and block only new regressions.");
-        code = 1;
-      }
-    }
-    return {
-      text: parts.join("\n"),
-      exitCode: code,
-      rules,
-      ...scanMeta,
-      ...(typeof baselined === "number" ? { baselined } : {}),
-      ...(baselineByRule ? { baselineByRule } : {}),
-    };
-  }
-
-  if (useChanged && changedJsFiles.length === 0) {
-    const skipLabel = findOxlintRunner(root)?.label ?? "eslint";
-    parts.push(`SKIP  guardrails ${skipLabel} (changed) — 0 changed JS/TS files (try --base <ref> to check committed changes)`);
-    return { text: parts.join("\n"), exitCode: code, rules, ...scanMeta };
-  }
-
-  if (!exists(lintConfig)) {
-    parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
-    return { text: parts.join("\n"), exitCode: 1 };
-  }
-
-  const eslintMod = loadEslintModule(root);
-  if (!eslintMod?.ESLint) {
-    parts.push(`FAIL  eslint not available (neither local nor peer) — guard-ai rules did not run. ${MISSING_ESLINT_HINT}`);
-    return { text: parts.join("\n"), exitCode: 1 };
-  }
-  const { ESLint } = eslintMod;
-
-  const eStart = Date.now();
-  let guardrailsConfig;
-  try {
-    guardrailsConfig = buildEslintConfigObject(
-      info,
-      strictReact,
-      undefined,
-      effectiveStrict,
-      explanatoryComments,
-      cfg.ignores,
-      { level: effectiveLevel, ruleOverrides: effectiveRuleOverrides, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    parts.push("FAIL  typescript parser — " + message);
-    return { text: parts.join("\n"), exitCode: 1 };
-  }
-  const eslint = new ESLint({
-    cwd: root,
-    overrideConfigFile: true,
-    overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
-  });
-  const lintTargets = useChanged ? changedJsFiles : ["."];
-  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(lintTargets));
-  const diagnostics = normalizeEslintResults(root, results);
-  rules.push(...diagnosticsToTelemetryRules(diagnostics));
-  const failedRaw = results.some((r) => r.errorCount > 0 || r.fatalErrorCount > 0);
-
-  if (baseline) {
-    const current = buildBaselineMap(root, results);
-    baselined = current.total;
-    const diff = compareAgainstBaseline(baseline, current);
-    if (!diff.ok) {
-      parts.push("FAIL  guardrails eslint ratchet (" + (Date.now() - eStart) + "ms) — new violations above baseline");
-      for (const r of diff.regressions) {
-        parts.push(`  +${r.delta}  ${r.file}  ${r.rule} (${r.prev} -> ${r.count})`);
-      }
-      code = 1;
-    } else {
-      parts.push(
-        `PASS  guardrails eslint ratchet (${Date.now() - eStart}ms) — ${current.total} legacy violation(s) tracked in ${BASELINE_REL}`,
-      );
-      if (!useChanged && diff.improved.length) {
-        const reduced = diff.improved.reduce((sum, x) => sum + x.delta, 0);
-        parts.push(`  improved by -${reduced} violation(s)! Run \`gai baseline\` to lock in progress.`);
-      }
-    }
-  } else {
-    const formatter = await eslint.loadFormatter("stylish");
-    const out = formatter.format(results).trim();
-    parts.push((failedRaw ? "FAIL" : "PASS") + "  guardrails eslint (" + (Date.now() - eStart) + "ms)");
-    if (diagnostics.length > COMPACT_DIAG_THRESHOLD || out.length > COMPACT_BYTES_THRESHOLD) {
-      writeLastCheckLog(root, out);
-      parts.push(formatCompactDiagnosticsSummary(diagnostics, out));
-    } else if (out) {
-      parts.push(out);
-    }
-    if (failedRaw) {
-      parts.push("  hint: existing legacy violations? Run `gai baseline` to snapshot them and block only new regressions.");
-      code = 1;
-    }
-  }
-
-  return {
-    text: parts.join("\n"),
-    exitCode: code,
-    rules,
-    ...scanMeta,
-    ...(typeof baselined === "number" ? { baselined } : {}),
-    ...(baselineByRule ? { baselineByRule } : {}),
-  };
-}
-
-export async function runBaseline(root, { strict = undefined, json = false, userConfig = undefined } = {}) {
-  const cfg =
-    userConfig !== undefined
-      ? (userConfig ?? {})
-      : ((await loadUserConfig(root)).config ?? {});
-  const manifest = readJson(path.join(root, ".guardrails", "manifest.json"));
-  const info = detect(root, cfg.stack ?? manifest?.stack ?? null, { uiDir: cfg.uiDir, cppDir: cfg.cppDir });
-  info.dirs = mergeUiDirs(info.dirs, cfg);
-  const strictReact = cfg.strictReact !== undefined ? Boolean(cfg.strictReact) : Boolean(manifest?.strictReact);
-  const useStrict = strict !== undefined ? Boolean(strict) : Boolean(cfg.strict);
-  const explanatoryComments = Boolean(cfg.explanatoryComments);
-
-  const runner = findOxlintRunner(root);
-  if (runner) {
-    const requiredRules = buildGuardrailsRules({
-      stackKind: info.stack.kind,
-      dirs: info.dirs,
-      level: cfg.lint?.level,
-      strictReact,
-      strict: useStrict,
-      explanatoryComments,
-      ruleOverrides: cfg.lint?.rules,
-      allowTicketId: Boolean(cfg.allowTicketId),
-      plugins: cfg.lint?.plugins,
-    });
-    const oxGate = tryRunOxlintGuardrails(root, requiredRules, runner);
-    if (oxGate.used) {
-      const baseline = { ...buildBaselineMapFromDiagnostics(oxGate.diagnostics), strict: useStrict };
-      saveBaseline(root, baseline);
-      if (json) {
-        return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
-      }
-      const bridgeNote =
-        baseline.total > 0
-          ? `\nnote: ${runner.label} does not read ${BASELINE_REL} directly. Keep lint.level safe for whole-repo ${runner.label} and put stricter ratchet rules in lint.changedLevel / lint.changedRules (enforced by \`gai check --changed\`).`
-          : "";
-      return { text: formatBaselineSummary(baseline) + bridgeNote, baseline, exitCode: 0 };
-    }
-  }
-
-  const eslintMod = loadEslintModule(root);
-  if (!eslintMod?.ESLint) {
-    return { text: `FAIL  eslint not available. ${MISSING_ESLINT_HINT}`, exitCode: 1 };
-  }
-  const { ESLint } = eslintMod;
-
-  const guardrailsConfig = buildEslintConfigObject(
-    info,
-    strictReact,
-    undefined,
-    useStrict,
-    explanatoryComments,
-    cfg.ignores,
-    { level: cfg.lint?.level, ruleOverrides: cfg.lint?.rules, allowTicketId: Boolean(cfg.allowTicketId), plugins: cfg.lint?.plugins },
-  );
-  const eslint = new ESLint({
-    cwd: root,
-    overrideConfigFile: true,
-    overrideConfig: [{ ignores: guardrailsConfig.ignores }, guardrailsConfig],
-  });
-  const results = filterUnknownRuleDisableResults(await eslint.lintFiles(["."]));
-  const baseline = { ...buildBaselineMap(root, results), strict: useStrict };
-  saveBaseline(root, baseline);
-
-  if (json) {
-    return { text: JSON.stringify(baseline, null, 2), baseline, exitCode: 0 };
-  }
-  return { text: formatBaselineSummary(baseline), baseline, exitCode: 0 };
-}
-
-const TSC_ERR_RE = /^(.+?)(?:\((\d+),(\d+)\)|:(\d+):(\d+))\s*[:-]\s*error\s+(TS\d+):\s*(.+)$/;
-
-function parseTscFindings(root, output) {
-  const findings = [];
-  for (const rawLine of String(output ?? "").split(/\r?\n/)) {
-    const line = rawLine.trim();
-    const m = line.match(TSC_ERR_RE);
-    if (!m) continue;
-    const rawFile = m[1].replace(/\\/g, "/");
-    const rel = path.isAbsolute(rawFile)
-      ? path.relative(root, rawFile).replace(/\\/g, "/")
-      : rawFile.replace(/^\.\//, "");
-    const lineNo = Number(m[2] ?? m[4]);
-    findings.push({
-      ruleId: `tsc/${m[6]}`,
-      severity: "error",
-      file: rel,
-      ...(Number.isInteger(lineNo) && lineNo > 0 ? { line: lineNo } : {}),
-      message: m[7].trim(),
-    });
-  }
-  return findings;
-}
-
-export function isTypecheckEnabled(cfg, explicitFlag = undefined) {
-  if (typeof explicitFlag === "boolean") return explicitFlag;
-  if (cfg?.typecheck === true) return true;
-  if (cfg?.typecheck === false) return false;
-  if (cfg?.typecheck && typeof cfg.typecheck === "object") {
-    if (cfg.typecheck.enabled === false) return false;
-    if (cfg.typecheck.enabled === true) return true;
-    return Boolean(cfg.typecheck.cmd || cfg.typecheck.tsconfig);
-  }
-  return false;
-}
-
-/** @param {string} root @param {{ cfg?: Record<string, any> }} [options] */
-export function runTypecheck(root, { cfg = {} } = {}) {
-  const tcCfg = cfg?.typecheck && typeof cfg.typecheck === "object" ? cfg.typecheck : {};
-  const start = Date.now();
-  let res;
-  if (tcCfg.cmd) {
-    res = spawnSync(tcCfg.cmd, { cwd: root, shell: true, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  } else {
-    const binExt = process.platform === "win32" ? ".cmd" : "";
-    const localTsc = path.join(root, "node_modules", ".bin", "tsc" + binExt);
-    if (!exists(localTsc)) {
-      return {
-        text: "FAIL  typecheck — local tsc not found (install typescript or configure typecheck.cmd)",
-        exitCode: 1,
-        findings: [{ ruleId: "tsc/missing", severity: "error", file: "", message: "local tsc binary not found" }],
-      };
-    }
-    const args = ["--noEmit"];
-    if (tcCfg.tsconfig) args.push("-p", tcCfg.tsconfig);
-    const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(localTsc);
-    res = spawnSync(localTsc, args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: useShell });
-  }
-  const combined = ((res.stdout ?? "") + "\n" + (res.stderr ?? "")).trim();
-  const ms = Date.now() - start;
-  if (res.status === 0) {
-    return { text: `PASS  typecheck (${ms}ms)`, exitCode: 0, findings: [] };
-  }
-  const findings = parseTscFindings(root, combined);
-  const lines = [`FAIL  typecheck (${ms}ms)${findings.length ? ` — ${findings.length} error(s)` : ""}`];
-  if (combined) {
-    const preview = combined.split(/\r?\n/).slice(0, 40).join("\n");
-    lines.push(preview);
-  }
-  return { text: lines.join("\n"), exitCode: 1, findings };
 }
 
 function extractCommandFileRefs(cmd) {

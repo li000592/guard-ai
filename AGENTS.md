@@ -3,7 +3,7 @@
 ## Where the Code Lives
 - `bin/guard-ai.mjs` & `src/cli-args.mjs` — unified `gai` CLI (`init`, `upgrade`, `hook`, `check`, `lint`, `baseline`, `integrity`, `verify-deps`, `doctor`, `burn-in`, `log`, `report`)
 - `src/index.mjs`, `src/index.d.ts`, `src/presets.mjs`, `src/presets.d.ts`, `src/config.mjs` — public entry, types, orthogonal `extends` presets, config loader/renderer, and `burnIn` patchers
-- `src/doctor.mjs` & `src/hooks.mjs` — `doctor`/`lint`/`baseline`/`check` orchestration, stale doc checker, and pre-push hook manager (native `.vite-hooks/pre-push` or `.git/hooks/`)
+- `src/doctor.mjs`, `src/lint-gate.mjs`, `src/hooks.mjs` — health/`check` orchestration, unified lint/parity/ratchet/typecheck gate, stale doc checker, and pre-push hook manager (native `.vite-hooks/pre-push` or `.git/hooks/`)
 - `src/integrity.mjs`, `src/changed-files.mjs`, `src/committed-tree.mjs` — `git diff` test-tampering/suppression detector, changed-file collection, and `git archive HEAD` runner
 - `src/baseline.mjs` & `src/diagnostics.mjs` — ratchet baseline snapshots and normalized ESLint/Oxlint diagnostics
 - `src/eslint-plugin.mjs`, `src/eslint-config.mjs`, `src/rules-preset.mjs`, `src/oxlint.mjs`, `src/oxlint.d.ts`, `src/oxlint-gate.mjs` — built-in JS/TS/React/Electron rules, ESLint flat config, and Oxlint / Vite+ parity gate

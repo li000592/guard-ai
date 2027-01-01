@@ -8,6 +8,9 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Changed
+- **Deepen JS/TS lint execution & ratchet gate (`src/lint-gate.mjs`)**: consolidate `probeOxlintParity` (previously duplicated across `doctor.mjs` ×3 and `init.mjs`), `runEslintAdapter`, `evaluateRatchet`, compact diagnostic spilling, `runLint`, `runBaseline`, `isTypecheckEnabled`, and `runTypecheck` into one module. `src/doctor.mjs` shrinks by 568 lines while re-exporting compatibility helpers, and `bin/guard-ai.mjs` imports lint/baseline/typecheck directly from `src/lint-gate.mjs`.
+
 ## [0.12.1] - 2027-01-01
 
 ### Fixed

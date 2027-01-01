@@ -21,8 +21,8 @@ import { findConfigFile, patchConfigBooleans, patchConfigLintLevel, readConfigSy
 import { renderEslintConfigSource } from "./eslint-config.mjs";
 import { SKILL_IDS, renderSkills } from "./prompts.mjs";
 import { electronInstructionFiles, electronInstructionRouteLines, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
-import { findOxlintRunner, tryRunOxlintGuardrails } from "./oxlint-gate.mjs";
-import { buildGuardrailsRules } from "./rules-preset.mjs";
+import { findOxlintRunner } from "./oxlint-gate.mjs";
+import { probeOxlintParity } from "./lint-gate.mjs";
 import { isYamlFeaturesPath, resolveVerifyHarness } from "./verify-harness.mjs";
 
 export { detectExistingTools };
@@ -979,18 +979,16 @@ export function buildPlan(root, options = {}) {
           if (options.dryRun) {
             dryRunParityNote = `skipped if ${oxRunner.label} parity gate passes (not spawned during --dry-run)`;
           } else {
-            const requiredRules = buildGuardrailsRules({
-              stackKind: info.stack.kind,
-              dirs: info.dirs,
-              level: cfg.lint?.level,
-              strictReact,
-              strict,
-              explanatoryComments,
-              ruleOverrides: cfg.lint?.rules,
-              allowTicketId: Boolean(cfg.allowTicketId),
-              plugins: cfg.lint?.plugins,
-            });
-            skipOptionalEslint = Boolean(tryRunOxlintGuardrails(root, requiredRules, oxRunner).used);
+            skipOptionalEslint = Boolean(
+              probeOxlintParity(root, {
+                info,
+                cfg,
+                strictReact,
+                strict,
+                explanatoryComments,
+                runner: oxRunner,
+              }).used,
+            );
           }
         }
       }
