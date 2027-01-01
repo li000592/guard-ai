@@ -4,7 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "../src/cli-args.mjs";
-import { hasManagedBlock, removeManagedBlock, replaceManagedBlock } from "../src/git-workspace.mjs";
+import {
+  hasManagedBlock,
+  removeLocalExcludeBlock,
+  removeManagedBlock,
+  replaceManagedBlock,
+  upsertLocalExcludeBlock,
+} from "../src/git-workspace.mjs";
 import { globToRegExp, matchGlob, matchesIgnorePattern, parseGitignoreToGlobs } from "../src/path-match.mjs";
 
 const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
@@ -32,7 +38,7 @@ test("cli-args bare defaults match normal defaults (including hook: false) and s
   assert.equal(parseArgs(["node", "gai", "burn-in", "apps/ui", "off"]).dir, "apps/ui");
 });
 
-test("git-workspace managed block helpers anchor markers and avoid $ replacement expansion", () => {
+test("git-workspace managed block and local exclude helpers anchor markers and avoid $ or prefix collisions", () => {
   const rootMarkers = { start: "# guard-ai:start", end: "# guard-ai:end" };
   const subMarkers = { start: "# guard-ai:start:apps/web", end: "# guard-ai:end:apps/web" };
   const doc = "# guard-ai:start:apps/web\nsub-body\n# guard-ai:end:apps/web\n";
@@ -42,6 +48,17 @@ test("git-workspace managed block helpers anchor markers and avoid $ replacement
   const replaced = replaceManagedBlock(doc, subMarkers, "# guard-ai:start:apps/web\n$&-literal\n# guard-ai:end:apps/web");
   assert.match(replaced, /\$&-literal/);
   assert.equal(removeManagedBlock(replaced, subMarkers).trim(), "");
+
+  // Local exclude prefix collision: root markers must not match or corrupt `(apps/web)` block
+  const rootEx = { start: "# guard-ai:local:start", end: "# guard-ai:local:end" };
+  const subEx = { start: "# guard-ai:local:start (apps/web)", end: "# guard-ai:local:end (apps/web)" };
+  const withSub = upsertLocalExcludeBlock("# user\n", ["apps/web/.guardrails/"], subEx);
+  assert.equal(removeLocalExcludeBlock(withSub, rootEx), withSub);
+  const withBoth = upsertLocalExcludeBlock(withSub, [".guardrails/"], rootEx);
+  const rootRemoved = removeLocalExcludeBlock(withBoth, rootEx);
+  assert.match(rootRemoved, /# guard-ai:local:start \(apps\/web\)/);
+  assert.match(rootRemoved, /apps\/web\/\.guardrails\//);
+  assert.doesNotMatch(rootRemoved, /# guard-ai:local:start\n/);
 });
 
 test("path-match handles globs, ignore patterns, and gitignore lines cleanly", () => {

@@ -88,7 +88,7 @@ test("evaluateRatchet passes matching baseline, fails regressions, and spills la
   }
 });
 
-test("probeOxlintParity returns used: false cleanly when no runner is available", () => {
+test("probeOxlintParity returns normalized used: false cleanly when no runner or empty files array is passed", () => {
   const dir = makeTemp("gai-parity-seam-");
   try {
     const res = probeOxlintParity(dir, {
@@ -98,7 +98,21 @@ test("probeOxlintParity returns used: false cleanly when no runner is available"
     });
     assert.equal(res.runner, null);
     assert.equal(res.used, false);
+    assert.equal(res.label, "");
     assert.deepEqual(res.reasons, []);
+    assert.deepEqual(res.diagnostics, []);
+
+    const fakeRunner = { label: "oxlint", bin: "/nonexistent/oxlint", isVp: false };
+    const emptyFilesRes = probeOxlintParity(dir, {
+      info: { stack: { kind: "web" }, dirs: {} },
+      cfg: {},
+      runner: fakeRunner,
+      files: [],
+    });
+    assert.equal(emptyFilesRes.runner, fakeRunner);
+    assert.equal(emptyFilesRes.used, false);
+    assert.equal(emptyFilesRes.label, "");
+    assert.deepEqual(emptyFilesRes.diagnostics, []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

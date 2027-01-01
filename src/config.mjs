@@ -447,10 +447,6 @@ function levenshtein(a, b) {
   return dp[m][n];
 }
 
-function findClosestKey(key) {
-  return findClosestInSet(key, KNOWN_CONFIG_KEYS);
-}
-
 const NESTED_KNOWN_KEYS = {
   lint: new Set(["level", "plugins", "rules", "changedLevel", "changedRules", "ignores", "cmd"]),
   verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
@@ -482,7 +478,7 @@ export function collectUnknownKeyWarnings(raw) {
   const warnings = [];
   for (const key of Object.keys(raw)) {
     if (KNOWN_CONFIG_KEYS.has(key)) continue;
-    const suggestion = findClosestKey(key);
+    const suggestion = findClosestInSet(key, KNOWN_CONFIG_KEYS);
     warnings.push(
       suggestion
         ? `unknown config key '${key}' (did you mean '${suggestion}'?)`

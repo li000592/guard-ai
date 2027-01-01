@@ -24,8 +24,17 @@ import { electronInstructionFiles, electronInstructionRouteLines, hasToolScopedE
 import { findOxlintRunner } from "./oxlint-gate.mjs";
 import { probeOxlintParity } from "./lint-gate.mjs";
 import { isYamlFeaturesPath, resolveVerifyHarness } from "./verify-harness.mjs";
+import {
+  findGitExcludePath,
+  getSubprojectPrefix,
+  getTrackedFilesSet,
+  hasManagedBlock,
+  localExcludeMarkers,
+  removeLocalExcludeBlock,
+  upsertLocalExcludeBlock,
+} from "./git-workspace.mjs";
 
-export { detectExistingTools };
+export { detectExistingTools, findGitExcludePath, getSubprojectPrefix, localExcludeMarkers };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI_VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version ?? "0.0.0";
@@ -33,17 +42,6 @@ const START = "<!-- ui-guardrails:start -->";
 const END = "<!-- ui-guardrails:end -->";
 const JS_START = "// ui-guardrails:start https://github.com/li000592/guard-ai";
 const JS_END = "// ui-guardrails:end https://github.com/li000592/guard-ai";
-
-import {
-  findGitExcludePath,
-  getSubprojectPrefix,
-  getTrackedFilesSet,
-  localExcludeMarkers,
-  removeLocalExcludeBlock,
-  upsertLocalExcludeBlock,
-} from "./git-workspace.mjs";
-
-export { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers };
 
 function sha(text) {
   return crypto.createHash("sha256").update(text).digest("hex");
@@ -1116,7 +1114,7 @@ export function buildPlan(root, options = {}) {
   } else {
     if (excludePath && exists(excludePath)) {
       const currentExclude = readText(excludePath);
-      if (currentExclude.includes(excludeMarkers.start) && currentExclude.includes(excludeMarkers.end)) {
+      if (hasManagedBlock(currentExclude, excludeMarkers)) {
         const nextExclude = removeLocalExcludeBlock(currentExclude, excludeMarkers);
         plans.push({
           rel: excludeLabel,

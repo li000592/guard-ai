@@ -22,7 +22,7 @@ import {
 } from "./diagnostics.mjs";
 import { buildGuardrailsRules } from "./rules-preset.mjs";
 import { findOxlintRunner, tryRunOxlintGuardrails, validateElectronLayoutPaths } from "./oxlint-gate.mjs";
-import { collectChangedFiles } from "./changed-files.mjs";
+import { collectChangedFiles } from "./git-workspace.mjs";
 import { runDrogonLint } from "./drogon-lint.mjs";
 import { runOpenWrtLint } from "./openwrt-lint.mjs";
 
@@ -153,6 +153,21 @@ export async function resolveLintContext(root, options = {}) {
 /**
  * Single seam for Oxlint / Vite+ Parity Gate probing shared by doctor, init, lint, and baseline.
  */
+function emptyParityResult(runner = null) {
+  return { runner, used: false, label: "", reasons: [], diagnostics: [], exitCode: 0, durationMs: 0, numberOfFiles: 0 };
+}
+
+function pushRuleFindings(rules, findings, idKey = "rule") {
+  if (!Array.isArray(findings)) return;
+  for (const f of findings) {
+    rules.push({
+      ruleId: f[idKey],
+      severity: f.severity === "FAIL" ? "error" : "warn",
+      file: f.file,
+    });
+  }
+}
+
 export function probeOxlintParity(
   root,
   {
@@ -168,9 +183,8 @@ export function probeOxlintParity(
   },
 ) {
   const resolvedRunner = runner === undefined ? findOxlintRunner(root) : runner;
-  if (!resolvedRunner) {
-    return { runner: null, used: false, label: "", reasons: [], diagnostics: [], exitCode: 0, durationMs: 0, numberOfFiles: 0 };
-  }
+  if (!resolvedRunner) return emptyParityResult(null);
+  if (Array.isArray(files) && files.length === 0) return emptyParityResult(resolvedRunner);
   const requiredRules = buildGuardrailsRules({
     stackKind: info.stack.kind,
     dirs: info.dirs,
@@ -184,7 +198,7 @@ export function probeOxlintParity(
   });
   const oxOpts = files ? { files } : {};
   const gate = tryRunOxlintGuardrails(root, requiredRules, resolvedRunner, oxOpts);
-  return { runner: resolvedRunner, ...gate };
+  return { ...emptyParityResult(resolvedRunner), ...gate };
 }
 
 export function baselineByRuleMap(baseline) {
@@ -342,13 +356,7 @@ export async function runLint(root, options = {}) {
     });
     if (!customRes.skipped) {
       parts.push(customRes.text);
-      for (const f of customRes.findings) {
-        rules.push({
-          ruleId: f.ruleId,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
+      pushRuleFindings(rules, customRes.findings, "ruleId");
       if (customRes.exitCode !== 0) code = 1;
     }
   }
@@ -366,7 +374,7 @@ export async function runLint(root, options = {}) {
         files: useChanged ? changedJsFiles : undefined,
         runner,
       })
-    : { runner: null, used: false, label: "", reasons: [], diagnostics: [], exitCode: 0, durationMs: 0, numberOfFiles: 0 };
+    : emptyParityResult(null);
 
   if (!oxGate.used && runner && oxGate.reasons.length) {
     parts.push(`WARN  oxlint parity gate — falling back to eslint (${oxGate.reasons.join("; ")})`);
@@ -397,15 +405,7 @@ export async function runLint(root, options = {}) {
           userConfig: cfg,
         });
     parts.push(cppRes.text);
-    if (Array.isArray(cppRes.findings)) {
-      for (const f of cppRes.findings) {
-        rules.push({
-          ruleId: f.rule,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
-    }
+    pushRuleFindings(rules, cppRes.findings, "rule");
     if (cppRes.exitCode !== 0) code = 1;
   }
 
@@ -419,13 +419,7 @@ export async function runLint(root, options = {}) {
         });
     if (!owRes.skipped) {
       parts.push(owRes.text);
-      for (const f of owRes.findings) {
-        rules.push({
-          ruleId: f.rule,
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        });
-      }
+      pushRuleFindings(rules, owRes.findings, "rule");
       if (owRes.exitCode !== 0) code = 1;
     }
   }

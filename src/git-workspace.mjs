@@ -66,11 +66,11 @@ export function replaceManagedBlock(text, markers, block) {
 }
 
 /**
- * Remove a full-line-anchored managed block and normalize surrounding blank lines.
+ * Remove a full-line-anchored managed block; callers normalize surrounding blank lines as needed.
  */
 export function removeManagedBlock(text, markers) {
   const re = new RegExp(
-    `\\r?\\n?^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}\\r?\\n?`,
+    `\\r?\\n?^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}(?=\\r?\\n|$)\\r?\\n?`,
     "gm",
   );
   return String(text ?? "").replace(re, "\n");
@@ -86,17 +86,11 @@ export function upsertLocalExcludeBlock(current, entries, markers) {
 }
 
 export function removeLocalExcludeBlock(current, markers) {
-  const startIdx = current.indexOf(markers.start);
-  const endIdx = current.indexOf(markers.end);
-  if (startIdx < 0 || endIdx <= startIdx) return current;
-  let before = current.slice(0, startIdx).replace(/[ \t]*\r?\n?$/, "");
-  let after = current.slice(endIdx + markers.end.length).replace(/^\r?\n/, "");
-  if (!before && !after) return "";
-  if (!before) return after.endsWith("\n") ? after : after + "\n";
-  if (!after) return before.endsWith("\n") ? before : before + "\n";
-  const sep = before.endsWith("\n") ? "\n" : "\n\n";
-  const out = before + sep + after;
-  return out.endsWith("\n") ? out : out + "\n";
+  if (!hasManagedBlock(current, markers)) return current;
+  const cleaned = removeManagedBlock(current, markers)
+    .replace(/\r?\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned ? `${cleaned}\n` : "";
 }
 
 function normalizeRel(root, raw) {
