@@ -8,6 +8,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+## [0.12.3] - 2027-01-01
+
 ### Changed
 - **Single-source config schema (`src/config.mjs`)**: introduce `CONFIG_SCHEMA` to drive `KNOWN_CONFIG_KEYS`, `NESTED_KNOWN_KEYS`, and `readConfigSync` top-level/nested extraction, closing drift such as missing `dirs.uciWriter` and adding lexical top-level `ci` / `typecheck` reads.
 - **Canonical finding & JSON result adapter (`src/diagnostics.mjs`)**: move `normalizeFinding`, `formatJsonResult`, and `integrityFindingsToRules` into `src/diagnostics.mjs`; reuse `normalizeSeverity` in `src/telemetry.mjs`, remove duplicated integrity remaps across `bin/guard-ai.mjs` and `src/doctor.mjs`, import `collectChangedFiles` directly from `src/git-workspace.mjs`, and return `{ rules, ...scanMeta }` consistently on `runLint` early error paths.
