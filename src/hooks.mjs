@@ -3,7 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { exists, findGitRoot } from "./detect.mjs";
-import { getSubprojectPrefix } from "./init.mjs";
+import {
+  getSubprojectPrefix,
+  hasManagedBlock,
+  removeManagedBlock,
+  replaceManagedBlock,
+} from "./git-workspace.mjs";
 
 function hookMarkers(subPrefix) {
   if (subPrefix) {
@@ -171,33 +176,6 @@ export function renderPrePushBlock({
   lines.push(")");
   lines.push(end);
   return lines.join("\n");
-}
-
-function escapeRegExp(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function managedBlockRegex(markers, flags = "m") {
-  return new RegExp(
-    `^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}(?=\\r?\\n|$)`,
-    flags,
-  );
-}
-
-function hasManagedBlock(text, markers) {
-  return managedBlockRegex(markers, "m").test(text);
-}
-
-function replaceManagedBlock(text, markers, block) {
-  return text.replace(managedBlockRegex(markers, "m"), () => block);
-}
-
-function removeManagedBlock(text, markers) {
-  const re = new RegExp(
-    `\\r?\\n?^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}\\r?\\n?`,
-    "gm",
-  );
-  return text.replace(re, "\n");
 }
 
 function chmodBestEffort(hookPath) {

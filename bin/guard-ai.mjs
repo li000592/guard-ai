@@ -91,6 +91,15 @@ Exit codes:
   2                             Invalid CLI usage or config error
 `;
 
+function extractScanMeta(res) {
+  return {
+    ...(res.scope ? { scope: res.scope } : {}),
+    ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
+    ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
+    ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
+  };
+}
+
 function normalizeFinding(f) {
   const rawSev = String(f?.severity ?? f?.status ?? "").toLowerCase();
   const severity = rawSev === "fail" || rawSev === "error" || rawSev === "2" ? "error" : "warn";
@@ -276,10 +285,7 @@ async function main() {
         exitCode: res.exitCode,
         durationMs: Date.now() - startMs,
         rules: res.rules ?? [],
-        ...(res.scope ? { scope: res.scope } : {}),
-        ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
-        ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
-        ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
+        ...extractScanMeta(res),
       },
       burnOn,
     );
@@ -457,10 +463,7 @@ async function main() {
         rules: res.rules ?? [],
         ...(opts.committed ? { committed: true } : {}),
         ...(opts.skip.length > 0 ? { skipped: opts.skip } : {}),
-        ...(res.scope ? { scope: res.scope } : {}),
-        ...(Array.isArray(res.scannedFiles) ? { scannedFiles: res.scannedFiles } : {}),
-        ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
-        ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
+        ...extractScanMeta(res),
       },
       burnOn,
     );

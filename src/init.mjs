@@ -34,69 +34,16 @@ const END = "<!-- ui-guardrails:end -->";
 const JS_START = "// ui-guardrails:start https://github.com/li000592/guard-ai";
 const JS_END = "// ui-guardrails:end https://github.com/li000592/guard-ai";
 
-export function findGitExcludePath(root) {
-  const res = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  if (res.status !== 0) return null;
-  const raw = (res.stdout ?? "").trim();
-  if (!raw) return null;
-  return path.resolve(root, raw);
-}
+import {
+  findGitExcludePath,
+  getSubprojectPrefix,
+  getTrackedFilesSet,
+  localExcludeMarkers,
+  removeLocalExcludeBlock,
+  upsertLocalExcludeBlock,
+} from "./git-workspace.mjs";
 
-export function getSubprojectPrefix(root) {
-  const gitRoot = findGitRoot(root);
-  if (!gitRoot || realPath(gitRoot) === realPath(root)) return "";
-  return path.relative(realPath(gitRoot), realPath(root)).split(path.sep).join("/");
-}
-
-export function localExcludeMarkers(subPrefix = "") {
-  const suffix = subPrefix ? ` (${subPrefix})` : "";
-  return {
-    start: `# guard-ai:local:start${suffix}`,
-    end: `# guard-ai:local:end${suffix}`,
-  };
-}
-
-function getTrackedFilesSet(root, rels) {
-  const clean = [...new Set(rels.filter(Boolean).map((r) => r.replace(/\\/g, "/").replace(/\/+$/, "")))];
-  if (!clean.length) return new Set();
-  const res = spawnSync("git", ["ls-files", "-z", "--", ...clean], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (res.status !== 0) return new Set();
-  return new Set((res.stdout ?? "").split("\0").filter(Boolean).map((p) => p.replace(/\\/g, "/")));
-}
-
-function upsertLocalExcludeBlock(current, entries, markers) {
-  const blockBody = [markers.start, ...entries, markers.end].join("\n");
-  const startIdx = current.indexOf(markers.start);
-  const endIdx = current.indexOf(markers.end);
-  if (startIdx >= 0 && endIdx > startIdx) {
-    const before = current.slice(0, startIdx);
-    const after = current.slice(endIdx + markers.end.length);
-    return before + blockBody + after;
-  }
-  const trimmed = current.replace(/\s*$/, "");
-  return trimmed ? `${trimmed}\n\n${blockBody}\n` : `${blockBody}\n`;
-}
-
-function removeLocalExcludeBlock(current, markers) {
-  const startIdx = current.indexOf(markers.start);
-  const endIdx = current.indexOf(markers.end);
-  if (startIdx < 0 || endIdx <= startIdx) return current;
-  let before = current.slice(0, startIdx).replace(/[ \t]*\r?\n?$/, "");
-  let after = current.slice(endIdx + markers.end.length).replace(/^\r?\n/, "");
-  if (!before && !after) return "";
-  if (!before) return after.endsWith("\n") ? after : after + "\n";
-  if (!after) return before.endsWith("\n") ? before : before + "\n";
-  const sep = before.endsWith("\n") ? "\n" : "\n\n";
-  const out = before + sep + after;
-  return out.endsWith("\n") ? out : out + "\n";
-}
+export { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers };
 
 function sha(text) {
   return crypto.createHash("sha256").update(text).digest("hex");

@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { loadGitignoreGlobs, parseGitignoreToGlobs } from "./path-match.mjs";
+
+export { loadGitignoreGlobs, parseGitignoreToGlobs };
 
 export const GUARDRAILS_IGNORES = [
   "**/node_modules/**",
@@ -14,54 +17,6 @@ export const GUARDRAILS_IGNORES = [
   "**/src-tauri/target/**",
   "**/src-tauri/gen/**",
 ];
-
-export function parseGitignoreToGlobs(text) {
-  if (!text || typeof text !== "string") return [];
-  const out = [];
-  const seen = new Set();
-  const push = (glob) => {
-    if (glob && !seen.has(glob)) {
-      seen.add(glob);
-      out.push(glob);
-    }
-  };
-  for (const rawLine of text.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("!")) continue;
-    const anchored = trimmed.startsWith("/");
-    const dirOnly = trimmed.endsWith("/");
-    let body = trimmed.replace(/^\/+/, "").replace(/\/+$/, "");
-    if (!body) continue;
-    if (body === ".git" || body === "node_modules" || body === ".guardrails" || body.startsWith(".guardrails/")) continue;
-    const hasGlob = /[*?[\]]/.test(body);
-    const hasSlash = body.includes("/");
-    if (dirOnly) {
-      push(anchored || hasSlash ? `${body}/**` : `**/${body}/**`);
-    } else if (hasGlob) {
-      push(anchored || hasSlash ? body : `**/${body}`);
-    } else if (anchored) {
-      push(body);
-      if (!/\.[a-z0-9]+$/i.test(body)) push(`${body}/**`);
-    } else if (hasSlash) {
-      push(body);
-      if (!/\.[a-z0-9]+$/i.test(body)) push(`${body}/**`);
-    } else {
-      push(`**/${body}`);
-      if (!/\.[a-z0-9]+$/i.test(body)) push(`**/${body}/**`);
-    }
-  }
-  return out;
-}
-
-export function loadGitignoreGlobs(root) {
-  try {
-    const abs = path.join(root, ".gitignore");
-    if (!fs.existsSync(abs)) return [];
-    return parseGitignoreToGlobs(fs.readFileSync(abs, "utf8"));
-  } catch {
-    return [];
-  }
-}
 
 export function loadGitignoreDirNames(root) {
   const exactPaths = new Set();

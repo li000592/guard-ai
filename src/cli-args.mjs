@@ -8,49 +8,51 @@ export class CliUsageError extends Error {
   }
 }
 
-export function parseArgs(argv) {
-  const args = argv.slice(2);
-  if (args.includes("-h") || args.includes("--help")) return { help: true };
-  if (args.includes("-v") || args.includes("--version")) return { version: true };
-  if (!args.length) {
-    return {
-      bare: true,
-      cmd: "init",
-      dir: ".",
-      mode: null,
-      all: false,
-      json: false,
-      packages: [],
-      yes: false,
-      dryRun: false,
-      strictReact: undefined,
-      multiProduct: undefined,
-      compactAgents: undefined,
-      burnIn: undefined,
-      ci: undefined,
-      agent: undefined,
-      verify: undefined,
-      level: null,
-      force: false,
-      tools: null,
-      stack: null,
-      base: null,
-      staged: false,
-      skip: [],
-      event: null,
-      target: null,
-      msg: null,
-      offline: false,
-      local: undefined,
-      changed: false,
-      typecheck: undefined,
-      committed: false,
-      since: null,
-    };
-  }
-  const cmd = args[0];
-  const opts = {
-    bare: false,
+const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs", "evidence", "typecheck"]);
+
+const BOOL_FLAGS = {
+  "-y": ["yes", true],
+  "--yes": ["yes", true],
+  "--all": ["all", true],
+  "--json": ["json", true],
+  "--offline": ["offline", true],
+  "--dry-run": ["dryRun", true],
+  "--local": ["local", true],
+  "--no-local": ["local", false],
+  "--hook": ["hook", true],
+  "--strict-react": ["strictReact", true],
+  "--multi-product": ["multiProduct", true],
+  "--no-multi-product": ["multiProduct", false],
+  "--compact": ["compactAgents", true],
+  "--no-compact": ["compactAgents", false],
+  "--burn-in": ["burnIn", true],
+  "--no-burn-in": ["burnIn", false],
+  "--no-ci": ["ci", false],
+  "--ci": ["ci", true],
+  "--no-agent": ["agent", false],
+  "--no-verify": ["verify", false],
+  "--staged": ["staged", true],
+  "--changed": ["changed", true],
+  "--typecheck": ["typecheck", true],
+  "--no-typecheck": ["typecheck", false],
+  "--committed": ["committed", true],
+  "--force": ["force", true],
+};
+
+const VALUE_FLAGS = {
+  "--since": { key: "since", requiredMsg: "--since requires a date or duration (e.g. 7d, 2026-12-01)" },
+  "--base": { key: "base", requiredMsg: "--base requires a git ref" },
+  "--level": { key: "level" },
+  "--tools": { key: "tools" },
+  "--stack": { key: "stack" },
+  "--event": { key: "event" },
+  "--target": { key: "target" },
+  "--msg": { key: "msg" },
+};
+
+function createDefaultOpts(cmd, bare = false) {
+  return {
+    bare,
     cmd,
     dir: ".",
     mode: null,
@@ -84,74 +86,76 @@ export function parseArgs(argv) {
     hook: false,
     since: null,
   };
+}
+
+function parseModePositionals(positionals, modes, usage, opts) {
+  if (positionals.length === 1 && modes.has(positionals[0])) {
+    opts.mode = positionals[0];
+  } else if (positionals.length === 1) {
+    opts.dir = positionals[0];
+    opts.mode = "status";
+  } else if (positionals.length === 2 && modes.has(positionals[1])) {
+    opts.dir = positionals[0];
+    opts.mode = positionals[1];
+  } else if (positionals.length === 0) {
+    opts.mode = "status";
+  } else {
+    throw new CliUsageError(usage);
+  }
+}
+
+export function parseArgs(argv) {
+  const args = argv.slice(2);
+  if (args.includes("-h") || args.includes("--help")) return { help: true };
+  if (args.includes("-v") || args.includes("--version")) return { version: true };
+  if (!args.length) {
+    return createDefaultOpts("init", true);
+  }
+
+  const cmd = args[0];
+  const opts = createDefaultOpts(cmd, false);
   const positionals = [];
+
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
-    if (a === "-y" || a === "--yes") opts.yes = true;
-    else if (a === "--all") opts.all = true;
-    else if (a === "--json") opts.json = true;
-    else if (a === "--offline") opts.offline = true;
-    else if (a === "--dry-run") opts.dryRun = true;
-    else if (a === "--local") opts.local = true;
-    else if (a === "--no-local") opts.local = false;
-    else if (a === "--hook") opts.hook = true;
-    else if (a === "--strict-react") opts.strictReact = true;
-    else if (a === "--multi-product") opts.multiProduct = true;
-    else if (a === "--no-multi-product") opts.multiProduct = false;
-    else if (a === "--compact") opts.compactAgents = true;
-    else if (a === "--no-compact") opts.compactAgents = false;
-    else if (a === "--burn-in") opts.burnIn = true;
-    else if (a === "--no-burn-in") opts.burnIn = false;
-    else if (a === "--no-ci") opts.ci = false;
-    else if (a === "--ci") opts.ci = true;
-    else if (a === "--no-agent") opts.agent = false;
-    else if (a === "--no-verify") opts.verify = false;
-    else if (a === "--staged") opts.staged = true;
-    else if (a === "--changed") opts.changed = true;
-    else if (a === "--typecheck") opts.typecheck = true;
-    else if (a === "--no-typecheck") opts.typecheck = false;
-    else if (a === "--committed") opts.committed = true;
-    else if (a === "--force") opts.force = true;
-    else if (a === "--skip" || a.startsWith("--skip=")) {
+    if (Object.prototype.hasOwnProperty.call(BOOL_FLAGS, a)) {
+      const [key, val] = BOOL_FLAGS[a];
+      opts[key] = val;
+      continue;
+    }
+    if (a === "--skip" || a.startsWith("--skip=")) {
       const val = a === "--skip" ? args[i + 1] : a.slice("--skip=".length);
       if (!val || (a === "--skip" && val.startsWith("-"))) throw new CliUsageError("--skip requires a check name");
       if (a === "--skip") i += 1;
-      const ALLOWED_SKIP = new Set(["integrity", "lint", "verify", "docs", "evidence", "typecheck"]);
       for (const s of val.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
         if (!ALLOWED_SKIP.has(s)) {
           throw new CliUsageError(`Unknown --skip check '${s}'. Allowed values: ${[...ALLOWED_SKIP].join(", ")}`);
         }
         opts.skip.push(s);
       }
-    } else if (a === "--since") {
-      const val = args[i + 1];
-      if (!val || val.startsWith("-")) throw new CliUsageError("--since requires a date or duration (e.g. 7d, 2026-12-01)");
-      opts.since = args[++i];
-    } else if (a.startsWith("--since=")) {
-      const val = a.slice("--since=".length);
-      if (!val || val.startsWith("-")) throw new CliUsageError("--since requires a date or duration (e.g. 7d, 2026-12-01)");
-      opts.since = val;
-    } else if (a === "--level" && i + 1 < args.length) opts.level = args[++i];
-    else if (a.startsWith("--level=")) opts.level = a.slice("--level=".length);
-    else if (a === "--tools" && i + 1 < args.length) opts.tools = args[++i];
-    else if (a.startsWith("--tools=")) opts.tools = a.slice("--tools=".length);
-    else if (a === "--stack" && i + 1 < args.length) opts.stack = args[++i];
-    else if (a.startsWith("--stack=")) opts.stack = a.slice("--stack=".length);
-    else if (a === "--base") {
-      const val = args[i + 1];
-      if (!val || val.startsWith("-")) throw new CliUsageError("--base requires a git ref");
-      opts.base = args[++i];
-    } else if (a.startsWith("--base=")) {
-      const val = a.slice("--base=".length);
-      if (!val || val.startsWith("-")) throw new CliUsageError("--base requires a git ref");
-      opts.base = val;
-    } else if (a === "--event" && i + 1 < args.length) opts.event = args[++i];
-    else if (a.startsWith("--event=")) opts.event = a.slice("--event=".length);
-    else if (a === "--target" && i + 1 < args.length) opts.target = args[++i];
-    else if (a.startsWith("--target=")) opts.target = a.slice("--target=".length);
-    else if (a === "--msg" && i + 1 < args.length) opts.msg = args[++i];
-    else if (a.startsWith("--msg=")) opts.msg = a.slice("--msg=".length);
-    else if (!a.startsWith("-")) {
+      continue;
+    }
+
+    const eqIdx = a.indexOf("=");
+    const flagName = eqIdx >= 0 ? a.slice(0, eqIdx) : a;
+    if (Object.prototype.hasOwnProperty.call(VALUE_FLAGS, flagName)) {
+      const spec = VALUE_FLAGS[flagName];
+      const inline = eqIdx >= 0;
+      const val = inline ? a.slice(eqIdx + 1) : args[i + 1];
+      if (spec.requiredMsg) {
+        if (!val || val.startsWith("-")) throw new CliUsageError(spec.requiredMsg);
+        opts[spec.key] = inline ? val : args[++i];
+      } else if (inline) {
+        opts[spec.key] = val;
+      } else if (i + 1 < args.length) {
+        opts[spec.key] = args[++i];
+      } else {
+        throw new CliUsageError("Unknown argument: " + a);
+      }
+      continue;
+    }
+
+    if (!a.startsWith("-")) {
       positionals.push(a);
     } else {
       throw new CliUsageError("Unknown argument: " + a);
@@ -159,35 +163,19 @@ export function parseArgs(argv) {
   }
 
   if (cmd === "burn-in") {
-    const modes = new Set(["on", "off", "status", "reset"]);
-    if (positionals.length === 1 && modes.has(positionals[0])) {
-      opts.mode = positionals[0];
-    } else if (positionals.length === 1) {
-      opts.dir = positionals[0];
-      opts.mode = "status";
-    } else if (positionals.length === 2 && modes.has(positionals[1])) {
-      opts.dir = positionals[0];
-      opts.mode = positionals[1];
-    } else if (positionals.length === 0) {
-      opts.mode = "status";
-    } else {
-      throw new CliUsageError("Usage: gai burn-in [dir] [on|off|status|reset]");
-    }
+    parseModePositionals(
+      positionals,
+      new Set(["on", "off", "status", "reset"]),
+      "Usage: gai burn-in [dir] [on|off|status|reset]",
+      opts,
+    );
   } else if (cmd === "hook") {
-    const modes = new Set(["install", "uninstall", "status"]);
-    if (positionals.length === 1 && modes.has(positionals[0])) {
-      opts.mode = positionals[0];
-    } else if (positionals.length === 1) {
-      opts.dir = positionals[0];
-      opts.mode = "status";
-    } else if (positionals.length === 2 && modes.has(positionals[1])) {
-      opts.dir = positionals[0];
-      opts.mode = positionals[1];
-    } else if (positionals.length === 0) {
-      opts.mode = "status";
-    } else {
-      throw new CliUsageError("Usage: gai hook [dir] [install|uninstall|status]");
-    }
+    parseModePositionals(
+      positionals,
+      new Set(["install", "uninstall", "status"]),
+      "Usage: gai hook [dir] [install|uninstall|status]",
+      opts,
+    );
   } else if (cmd === "verify-deps") {
     if (positionals.length > 0 && fs.existsSync(positionals[0]) && fs.statSync(positionals[0]).isDirectory()) {
       opts.dir = positionals[0];

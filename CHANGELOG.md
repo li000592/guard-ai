@@ -10,6 +10,8 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ### Changed
 - **Deepen JS/TS lint execution & ratchet gate (`src/lint-gate.mjs`)**: consolidate `probeOxlintParity` (previously duplicated across `doctor.mjs` ×3 and `init.mjs`), `runEslintAdapter`, `evaluateRatchet`, compact diagnostic spilling, `runLint`, `runBaseline`, `isTypecheckEnabled`, and `runTypecheck` into one module. `src/doctor.mjs` shrinks by 568 lines while re-exporting compatibility helpers, and `bin/guard-ai.mjs` imports lint/baseline/typecheck directly from `src/lint-gate.mjs`.
+- **Extract `src/git-workspace.mjs` & `src/path-match.mjs`**: move git exclude/subproject-prefix/tracked-files, `collectChangedFiles`, and anchored `$`-safe managed-block helpers into `src/git-workspace.mjs` (removing reverse imports from `doctor.mjs` and `hooks.mjs` into `init.mjs`); move glob, ignore-pattern, and gitignore parsing into acyclic `src/path-match.mjs` (breaking the `custom-rules.mjs` ↔ `cpp-scan.mjs` import cycle).
+- **Consolidate CLI arg defaults & config closest-key lookup**: unify bare/normal default options in `src/cli-args.mjs` (fixing missing `hook: false` on bare args), table-drive boolean/value flags, share positional mode parsing between `burn-in` and `hook`, extract `extractScanMeta` in `bin/guard-ai.mjs`, and delegate `findClosestKey` to `findClosestInSet` in `src/config.mjs`.
 
 ## [0.12.1] - 2027-01-01
 

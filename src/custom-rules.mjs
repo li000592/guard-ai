@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isCppPath, scanCpp } from "./cpp-scan.mjs";
+import { globToRegExp, matchGlob, normalizeSlashes } from "./path-match.mjs";
+
+export { globToRegExp, matchGlob };
 
 const JS_EXT_RE = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/i;
 const DEFAULT_SKIP_DIRS = new Set([
@@ -17,11 +20,6 @@ const DEFAULT_SKIP_DIRS = new Set([
   "vendor",
 ]);
 
-function normalizeSlashes(p) {
-  return String(p ?? "").split("\\").join("/").replace(/^\.\//, "");
-}
-
-const MAX_BRACE_EXPANSIONS = 128;
 const MAX_REGEX_LENGTH = 512;
 const NESTED_QUANTIFIER_RE = /\([^()]*[+*][^()]*\)[+*?]/;
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -39,69 +37,6 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
   "else",
   "do",
 ]);
-
-function expandBraces(pattern, budget = { remaining: MAX_BRACE_EXPANSIONS }) {
-  if (budget.remaining <= 0) return [pattern];
-  const m = pattern.match(/\{([^{}]+)\}/);
-  if (!m) {
-    budget.remaining -= 1;
-    return [pattern];
-  }
-  const prefix = pattern.slice(0, m.index);
-  const suffix = pattern.slice(m.index + m[0].length);
-  const out = [];
-  for (const part of m[1].split(",")) {
-    if (budget.remaining <= 0) break;
-    out.push(...expandBraces(prefix + part.trim() + suffix, budget));
-  }
-  return out;
-}
-
-function singleGlobToRegExp(glob) {
-  const norm = normalizeSlashes(glob);
-  let re = "^";
-  for (let i = 0; i < norm.length; i += 1) {
-    const c = norm[i];
-    if (c === "*") {
-      if (norm[i + 1] === "*") {
-        if (norm[i + 2] === "/") {
-          re += "(?:.*/)?";
-          i += 2;
-        } else {
-          re += ".*";
-          i += 1;
-        }
-      } else {
-        re += "[^/]*";
-      }
-    } else if (c === "?") {
-      re += "[^/]";
-    } else if (/[.+^$()|[\]\\]/.test(c)) {
-      re += "\\" + c;
-    } else {
-      re += c;
-    }
-  }
-  re += "$";
-  return new RegExp(re);
-}
-
-export function globToRegExp(glob) {
-  const expanded = expandBraces(normalizeSlashes(glob));
-  if (expanded.length === 1) return singleGlobToRegExp(expanded[0]);
-  return new RegExp(expanded.map((p) => `(?:${singleGlobToRegExp(p).source})`).join("|"));
-}
-
-export function matchGlob(file, patterns) {
-  const norm = normalizeSlashes(file);
-  const list = Array.isArray(patterns) ? patterns : patterns ? [patterns] : [];
-  if (!list.length) return false;
-  return list.some((pat) => {
-    if (pat instanceof RegExp) return pat.test(norm);
-    if (typeof pat !== "string" || !pat.trim()) return false;
-    return globToRegExp(pat.trim()).test(norm);
-  });
-}
 
 function buildLineStarts(text) {
   const starts = [0];

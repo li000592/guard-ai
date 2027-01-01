@@ -448,18 +448,7 @@ function levenshtein(a, b) {
 }
 
 function findClosestKey(key) {
-  let best = null;
-  let bestDist = Infinity;
-  const lower = key.toLowerCase();
-  for (const candidate of KNOWN_CONFIG_KEYS) {
-    if (candidate === "__preset") continue;
-    const dist = levenshtein(lower, candidate.toLowerCase());
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = candidate;
-    }
-  }
-  return best && bestDist <= 3 ? best : null;
+  return findClosestInSet(key, KNOWN_CONFIG_KEYS);
 }
 
 const NESTED_KNOWN_KEYS = {

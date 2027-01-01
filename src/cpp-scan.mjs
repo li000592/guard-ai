@@ -11,7 +11,7 @@
  *   clang-tidy allows a bare // NOLINTEND to close the nearest block; guard-ai does not.
  */
 
-import { globToRegExp } from "./custom-rules.mjs";
+import { matchesIgnorePattern } from "./path-match.mjs";
 
 const CPP_EXT_RE = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|inl)$/i;
 const IGNORE_DIR_RE = /(?:^|\/)(?:build|target|vendor|models|views|third_party|3rdparty|node_modules|\.git|cmake-build-[^/]+)(?:\/|$)/;
@@ -19,18 +19,6 @@ const NOLINT_RE = /\bNOLINT(BEGIN|END|NEXTLINE)?\b(?:\(([^)]*)\))?/g;
 
 export function isCppPath(file) {
   return CPP_EXT_RE.test(String(file).split("\\").join("/"));
-}
-
-function matchesIgnorePattern(norm, rawPattern) {
-  const pat = String(rawPattern ?? "").replace(/\\/g, "/").replace(/^\.\//, "").trim();
-  if (!pat) return false;
-  if (!/[*?]/.test(pat)) {
-    const clean = pat.replace(/\/+$/, "");
-    if (!clean) return false;
-    return norm === clean || norm.startsWith(clean + "/") || norm.includes("/" + clean + "/");
-  }
-  const re = globToRegExp(pat);
-  return re.test(norm) || re.test(norm.replace(/\/$/, ""));
 }
 
 export function isIgnoredCppPath(file, ignores = []) {

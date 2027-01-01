@@ -22,7 +22,7 @@ import { collectChangedFiles } from "./changed-files.mjs";
 import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
-import { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./init.mjs";
+import { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./git-workspace.mjs";
 
 export {
   filterUnknownRuleDisableResults,
