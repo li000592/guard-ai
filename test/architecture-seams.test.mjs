@@ -44,8 +44,8 @@ test("cli-args bare defaults match normal defaults (including hook: false) and s
   assert.equal(parseArgs(["node", "gai", "burn-in", "reset"]).mode, "reset");
   assert.equal(parseArgs(["node", "gai", "burn-in", "apps/ui", "off"]).dir, "apps/ui");
 
-  assert.throws(() => parseArgs(["node", "gai", "init", "--level"]), /--level requires a value/);
-  assert.throws(() => parseArgs(["node", "gai", "init", "--tools"]), /--tools requires a value/);
+  assert.throws(() => parseArgs(["node", "gai", "init", "--level"]), /--level requires a tier:/);
+  assert.throws(() => parseArgs(["node", "gai", "init", "--tools"]), /--tools requires a comma-separated list:/);
 });
 
 test("git-workspace managed block and local exclude helpers anchor markers and avoid $ or prefix collisions", () => {

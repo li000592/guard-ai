@@ -13,6 +13,7 @@ While the major version is `0`, user-facing features bump the minor version and 
 - **Harden Windows `tsc` argument quoting (`src/lint-gate.mjs`)**: export `quoteWinArg` and quote/escape `cmd.exe` metacharacters (`&`, `()`, `^`, `|`, `<`, `>`, `!`, `;`, `,`, `=`, `%`, `"`) in addition to whitespace.
 
 ### Changed
+- **Agent-friendly CLI (`src/cli-help.mjs`, `src/cli-args.mjs`, `bin/guard-ai.mjs`)**: add layered `gai <command> --help` with copy-pasteable `Examples:` for all 12 commands (plus top-level `Examples:` and `log`/`hook` option docs); add closest-command suggestions and command list to `Unknown command`, allowed values/examples to missing flag errors (`--level`, `--tools`, `--stack`, `--event`, `--target`, `--msg`); and support `--dry-run` on `burn-in reset` / `hook uninstall` plus `--json` on `hook status|uninstall` and `burn-in status|reset|on|off`.
 - **Remove dead `src/changed-files.mjs` shim**: delete the 1-line re-export wrapper, import `collectChangedFiles` directly from `src/git-workspace.mjs` in tests, and sync `AGENTS.md`.
 
 ## [0.12.3] - 2027-01-01

@@ -40,14 +40,14 @@ const BOOL_FLAGS = {
 };
 
 const VALUE_FLAGS = {
-  "--since": { key: "since", requiredMsg: "--since requires a date or duration (e.g. 7d, 2026-12-01)" },
-  "--base": { key: "base", requiredMsg: "--base requires a git ref" },
-  "--level": { key: "level" },
-  "--tools": { key: "tools" },
-  "--stack": { key: "stack" },
-  "--event": { key: "event" },
-  "--target": { key: "target" },
-  "--msg": { key: "msg" },
+  "--since": { key: "since", requiredMsg: "--since requires a date or duration (e.g. --since 7d or --since 2026-12-01)" },
+  "--base": { key: "base", requiredMsg: "--base requires a git ref (e.g. --base origin/main)" },
+  "--level": { key: "level", requiredMsg: "--level requires a tier: essential | recommended | strict (e.g. gai init --level strict)" },
+  "--tools": { key: "tools", requiredMsg: "--tools requires a comma-separated list: antigravity,cursor,claude,copilot (e.g. gai init --tools antigravity,cursor)" },
+  "--stack": { key: "stack", requiredMsg: "--stack requires preset name(s), e.g. gai init --stack react,electron" },
+  "--event": { key: "event", requiredMsg: "--event requires one of: catch | false-positive | override | skill | note (e.g. gai log --event catch --target <rule>)" },
+  "--target": { key: "target", requiredMsg: "--target requires a rule or skill name (e.g. gai log --event catch --target no-raw-timers)" },
+  "--msg": { key: "msg", requiredMsg: "--msg requires a message string (e.g. gai log --event note --msg \"context\")" },
 };
 
 function createDefaultOpts(cmd, bare = false) {
@@ -106,7 +106,10 @@ function parseModePositionals(positionals, modes, usage, opts) {
 
 export function parseArgs(argv) {
   const args = argv.slice(2);
-  if (args.includes("-h") || args.includes("--help")) return { help: true };
+  if (args.includes("-h") || args.includes("--help")) {
+    const firstCmd = args.find((a) => !a.startsWith("-")) ?? null;
+    return { help: true, cmd: firstCmd };
+  }
   if (args.includes("-v") || args.includes("--version")) return { version: true };
   if (!args.length) {
     return createDefaultOpts("init", true);

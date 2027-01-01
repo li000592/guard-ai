@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CliUsageError, parseArgs, resolveInitMode } from "../src/cli-args.mjs";
+import { COMMANDS, formatCommandHelp, formatTopLevelHelp, suggestCommand } from "../src/cli-help.mjs";
 import { parseTools, runInit } from "../src/init.mjs";
 import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
@@ -17,6 +18,7 @@ import {
   formatCatchPrompt,
   formatReport,
   isBurnInEnabled,
+  readLogs,
   resetLogs,
   setBurnIn,
 } from "../src/telemetry.mjs";
@@ -31,67 +33,6 @@ const VERSION = pkg.version ?? "0.1.0";
 const styler = createStyler();
 const BANNER = formatBanner(VERSION, styler);
 
-const USAGE = `${BANNER} — unified AI engineering guardrails
-
-Usage:
-  gai                                    Open setup wizard in a TTY, print help otherwise
-  gai init [dir] [options]               Scaffold guard.config.mjs, AGENTS.md, rules & verify harness
-  gai upgrade [dir] [--yes|--dry-run]    Refresh managed guard-ai templates safely (preserves edited files)
-  gai hook [dir] [install|uninstall|status]  Manage pre-push hook (native .vite-hooks/ or .git/hooks/)
-  gai check [dir] [--base <ref>] [--json]  All-in-one check (lint + integrity + doc refs + verify --doctor)
-  gai lint [dir] [--json]                Run guardrail lint (vp lint / eslint / ratchet baseline)
-  gai baseline [dir] [--json]            Snapshot legacy violations into .guardrails/baseline.json (strict ratchet)
-  gai integrity [dir] [--base <ref>] [--json]  Catch AI test tampering (.skip/.only, lowered coverage, bare suppressions)
-  gai verify-deps [dir] [pkg...]         Catch hallucinated (404), deprecated, or <7d-old npm packages
-  gai doctor [dir]                       Inspect installation health, config & stale doc refs
-  gai burn-in [dir] [on|off|status|reset]  Toggle, inspect, or reset burn-in telemetry
-  gai log [dir] --event <type> [...]     Record burn-in outcome (catch | false-positive | override | skill | note)
-  gai report [dir] [--since <date|Nd>]   Summarize burn-in telemetry & rule signal-vs-noise
-
-Options (init / upgrade):
-  -y, --yes                     Skip wizard (required in non-interactive shells to write files)
-  --dry-run                     Print planned changes without writing files
-  --stack <presets>             Override stack/preset(s), e.g. react, electron, tauri, web, cpp, drogon, openwrt
-  --level <essential|recommended|strict>  Rule strictness tier (default: recommended)
-  --tools <list>                Comma-separated: antigravity,cursor,claude,copilot (default: detected, or antigravity)
-  --strict-react                Enable ui-guardrails/no-product-use-effect rule
-  --multi-product               Inject Drogon multi-product hardware isolation rules
-  --no-multi-product            Keep single-product Drogon rules even if platforms/ exists
-  --compact / --no-compact      Inject compact AGENTS.md block (matrix + CLI commands only)
-  --hook                        Install pre-push hook (gai check --committed) after init
-  --no-ci                       Skip generating .github/workflows/ui-guardrails.yml
-  --no-agent                    Skip generating AGENTS.md, BACKGROUND.md, and AI tool folders
-  --no-verify                   Skip generating scripts/verify.mjs and docs/feature-map.md
-  --local / --no-local          Keep setup local via .git/info/exclude (skip CI, package.json, .gitignore, eslint config & tracked files)
-  --force                       Overwrite user-edited managed files
-
-Options (check / lint / integrity):
-  --base <ref>                  Compare git diff against <ref> via merge-base (auto-detected in CI)
-  --staged                      Check only staged index changes (ideal for pre-commit hooks)
-  --changed                     Scan only git-changed & untracked files (or set scope: "changed" in config)
-  --typecheck / --no-typecheck  Force-enable or disable tsc --noEmit in gai check
-  --committed                   Run check against a clean git archive of HEAD (catches half-committed files)
-  --skip <list>                 Explicitly skip checks (integrity, lint, verify, docs, evidence, typecheck); always printed as SKIP
-
-Options (verify-deps):
-  --all                         Check all dependencies in package.json instead of only diff-added ones
-  --offline                     Skip npm registry requests (warn instead of waiting on network)
-
-Options (report):
-  --since <date|Nd>             Filter telemetry entries since ISO date (e.g. 2026-12-01) or duration (e.g. 7d, 24h)
-
-Global options:
-  --burn-in / --no-burn-in      Enable or disable local-only burn-in logging (.guardrails/log.jsonl; no upload)
-  --json                        Emit machine-readable JSON output (lint, check, integrity, baseline, verify-deps, doctor)
-  -v, --version                 Print version
-  -h, --help                    Show this help
-
-Exit codes:
-  0                             Pass
-  1                             Guardrail failure
-  2                             Invalid CLI usage or config error
-`;
-
 function extractScanMeta(res) {
   return {
     ...(res.scope ? { scope: res.scope } : {}),
@@ -104,7 +45,8 @@ function extractScanMeta(res) {
 async function main() {
   const opts = parseArgs(process.argv);
   if (opts.help) {
-    console.log(USAGE);
+    const text = (opts.cmd && formatCommandHelp(opts.cmd, BANNER)) || formatTopLevelHelp(BANNER);
+    console.log(text);
     process.exit(0);
   }
   if (opts.version) {
@@ -126,7 +68,7 @@ async function main() {
           : "refuse-non-tty"
       : resolveInitMode(opts, isInteractive);
     if (mode === "help") {
-      console.log(USAGE);
+      console.log(formatTopLevelHelp(BANNER));
       return;
     }
     if (mode === "refuse-non-tty") {
@@ -440,11 +382,33 @@ async function main() {
       console.log(formatStatusOutput(res.text, styler));
       process.exit(res.ok ? 0 : 1);
     } else if (opts.mode === "uninstall") {
+      if (opts.dryRun) {
+        const st = getPrePushHookStatus(root);
+        if (opts.json) {
+          console.log(JSON.stringify({ command: "hook", mode: "uninstall", dryRun: true, ...st }, null, 2));
+        } else if (!st.ok) {
+          console.log(`FAIL  hook uninstall — ${st.status}`);
+          process.exit(1);
+        } else if (st.installed) {
+          console.log(formatStatusOutput(`PLAN  hook uninstall — would remove guard-ai block from ${st.hookPath} (skipped during --dry-run)`, styler));
+        } else {
+          console.log(formatStatusOutput("PASS  hook uninstall — not installed (no changes)", styler));
+        }
+        process.exit(st.ok ? 0 : 1);
+      }
       const res = uninstallPrePushHook(root);
-      console.log(formatStatusOutput(res.text, styler));
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "hook", mode: "uninstall", ...res }, null, 2));
+      } else {
+        console.log(formatStatusOutput(res.text, styler));
+      }
       process.exit(res.ok ? 0 : 1);
     } else {
       const st = getPrePushHookStatus(root);
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "hook", mode: "status", ...st }, null, 2));
+        process.exit(st.ok ? 0 : 1);
+      }
       if (!st.ok) {
         console.log(`FAIL  hook pre-push — ${st.status}`);
         process.exit(1);
@@ -465,22 +429,52 @@ async function main() {
     }
   } else if (opts.cmd === "burn-in") {
     if (opts.mode === "reset") {
+      if (opts.dryRun) {
+        const count = readLogs(root).length;
+        if (opts.json) {
+          console.log(JSON.stringify({ command: "burn-in", mode: "reset", dryRun: true, wouldRemove: count }, null, 2));
+        } else {
+          console.log(
+            count > 0
+              ? `PLAN  burn-in reset — would remove ${count} record(s) (.guardrails/log.jsonl) (skipped during --dry-run)`
+              : "PASS  burn-in reset — no log records to remove (.guardrails/log.jsonl)",
+          );
+        }
+        return;
+      }
       const { removed, count } = resetLogs(root);
-      console.log(
-        removed
-          ? `burn-in log reset: removed ${count} record(s) (.guardrails/log.jsonl)`
-          : "burn-in log reset: no log file found (.guardrails/log.jsonl)",
-      );
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "burn-in", mode: "reset", removed, count }, null, 2));
+      } else {
+        console.log(
+          removed
+            ? `burn-in log reset: removed ${count} record(s) (.guardrails/log.jsonl)`
+            : "burn-in log reset: no log file found (.guardrails/log.jsonl)",
+        );
+      }
     } else if (opts.mode === "on" || opts.mode === "off") {
       const next = setBurnIn(root, opts.mode === "on");
       const target = findConfigFile(root) ?? path.join(".guardrails", "manifest.json");
-      console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, target)})`);
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "burn-in", mode: opts.mode, enabled: next, file: path.join(root, target) }, null, 2));
+      } else {
+        console.log(`burn-in mode: ${next ? "ON" : "OFF"} (${path.join(root, target)})`);
+      }
     } else {
       const { config: userConfig } = await loadUserConfig(root);
-      console.log(`burn-in mode: ${isBurnInEnabled(root, userConfig, opts.burnIn) ? "ON" : "OFF"}`);
+      const enabled = isBurnInEnabled(root, userConfig, opts.burnIn);
+      if (opts.json) {
+        console.log(JSON.stringify({ command: "burn-in", mode: "status", enabled }, null, 2));
+      } else {
+        console.log(`burn-in mode: ${enabled ? "ON" : "OFF"}`);
+      }
     }
   } else if (opts.cmd === "log") {
-    if (!opts.event) throw new CliUsageError("--event is required (catch | false-positive | override | skill | note)");
+    if (!opts.event) {
+      throw new CliUsageError(
+        '--event is required (catch | false-positive | override | skill | note). Example: gai log --event catch --target <rule> --msg "<what happened>"',
+      );
+    }
     const { config: userConfig } = await loadUserConfig(root);
     if (!isBurnInEnabled(root, userConfig, opts.burnIn)) {
       console.log("Skipped: burn-in mode is OFF. Enable with: gai burn-in on");
@@ -501,7 +495,11 @@ async function main() {
     }
     console.log(formatBurnInOutput(text, styler));
   } else {
-    throw new CliUsageError("Unknown command: " + opts.cmd);
+    const suggestion = suggestCommand(opts.cmd);
+    const hint = suggestion ? ` (did you mean '${suggestion}'?)` : "";
+    throw new CliUsageError(
+      `Unknown command: ${opts.cmd}${hint}. Available commands: ${COMMANDS.join(", ")}. Run 'gai --help' for usage and examples.`,
+    );
   }
 }
 
