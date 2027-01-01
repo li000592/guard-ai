@@ -8,6 +8,15 @@ While the major version is `0`, user-facing features bump the minor version and 
 
 ## [Unreleased]
 
+### Changed
+- **Single-source config schema (`src/config.mjs`)**: introduce `CONFIG_SCHEMA` to drive `KNOWN_CONFIG_KEYS`, `NESTED_KNOWN_KEYS`, and `readConfigSync` top-level/nested extraction, closing drift such as missing `dirs.uciWriter` and adding lexical top-level `ci` / `typecheck` reads.
+- **Canonical finding & JSON result adapter (`src/diagnostics.mjs`)**: move `normalizeFinding`, `formatJsonResult`, and `integrityFindingsToRules` into `src/diagnostics.mjs`; reuse `normalizeSeverity` in `src/telemetry.mjs`, remove duplicated integrity remaps across `bin/guard-ai.mjs` and `src/doctor.mjs`, import `collectChangedFiles` directly from `src/git-workspace.mjs`, and return `{ rules, ...scanMeta }` consistently on `runLint` early error paths.
+
+### Fixed
+- **Managed-block CRLF & leading blank line (`src/git-workspace.mjs`)**: preserve CRLF line endings and drop the replacement newline when removing a block at file start or end.
+- **Brace-glob ignore patterns (`src/path-match.mjs`)**: treat `{` and `}` as glob metacharacters in `matchesIgnorePattern` so patterns like `src/gen/{a,b}.cpp` expand properly.
+- **Missing flag value message & Windows `tsc` quoting (`src/cli-args.mjs`, `src/lint-gate.mjs`)**: report `<flag> requires a value` instead of `Unknown argument` when a value flag omits its argument, and quote Windows `.cmd`/`.bat` `tsc` executable/args containing whitespace when `shell: true`.
+
 ## [0.12.2] - 2027-01-01
 
 ### Changed

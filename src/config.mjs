@@ -399,38 +399,54 @@ function stripJsComments(text) {
   return out;
 }
 
-const KNOWN_CONFIG_KEYS = new Set([
-  "extends",
-  "__preset",
-  "kind",
-  "stack",
-  "ci",
-  "lint",
-  "agents",
-  "tools",
-  "burnIn",
-  "local",
-  "strictReact",
-  "strict",
-  "explanatoryComments",
-  "allowTicketId",
-  "multiProduct",
-  "compactAgents",
-  "uiDir",
-  "cppDir",
-  "lintCmd",
-  "ignores",
-  "scope",
-  "dirs",
-  "electronLayout",
-  "customRules",
-  "boundaries",
-  "verify",
-  "integrity",
-  "verifyDeps",
-  "typecheck",
-  "openwrt",
-]);
+const VALID_SCOPES = new Set(["all", "changed"]);
+
+export const CONFIG_SCHEMA = Object.freeze({
+  top: Object.freeze({
+    extends: { type: "other" },
+    __preset: { type: "other" },
+    kind: { type: "enum", values: VALID_KINDS, lowercase: true },
+    stack: { type: "string", pattern: /^[a-z0-9_-]+$/i, lowercase: true },
+    ci: { type: "enum", values: VALID_CI_MODES, lowercase: true, lexical: true },
+    lint: { type: "object" },
+    agents: { type: "object" },
+    tools: { type: "stringArrayLower" },
+    burnIn: { type: "boolean" },
+    local: { type: "boolean" },
+    strictReact: { type: "boolean" },
+    strict: { type: "boolean" },
+    explanatoryComments: { type: "boolean" },
+    allowTicketId: { type: "boolean" },
+    multiProduct: { type: "boolean" },
+    compactAgents: { type: "boolean" },
+    uiDir: { type: "string" },
+    cppDir: { type: "string" },
+    lintCmd: { type: "string" },
+    ignores: { type: "stringArray" },
+    scope: { type: "enum", values: VALID_SCOPES },
+    dirs: { type: "object" },
+    electronLayout: { type: "object" },
+    customRules: { type: "other" },
+    boundaries: { type: "other" },
+    verify: { type: "object" },
+    integrity: { type: "object" },
+    verifyDeps: { type: "object" },
+    typecheck: { type: "booleanOrObject", lexical: true },
+    openwrt: { type: "boolean" },
+  }),
+  nested: Object.freeze({
+    lint: Object.freeze(["level", "plugins", "rules", "changedLevel", "changedRules", "ignores", "cmd"]),
+    verify: Object.freeze(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
+    integrity: Object.freeze(["base", "strictCi"]),
+    verifyDeps: Object.freeze(["offline"]),
+    typecheck: Object.freeze(["enabled", "cmd", "tsconfig"]),
+    agents: Object.freeze(["tools", "compact", "skillsDir", "maxLines", "maxBytes"]),
+    dirs: Object.freeze(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
+    electronLayout: Object.freeze(["main", "preload", "renderer"]),
+  }),
+});
+
+const KNOWN_CONFIG_KEYS = new Set(Object.keys(CONFIG_SCHEMA.top));
 
 function levenshtein(a, b) {
   const m = a.length;
@@ -447,16 +463,9 @@ function levenshtein(a, b) {
   return dp[m][n];
 }
 
-const NESTED_KNOWN_KEYS = {
-  lint: new Set(["level", "plugins", "rules", "changedLevel", "changedRules", "ignores", "cmd"]),
-  verify: new Set(["cmd", "url", "screenshot", "evidenceDir", "evidence", "doctorCmd", "run", "features", "screenshotCmd", "fuzzCmd", "failOnConsoleError", "buildDir", "clangTidy", "testCmd"]),
-  integrity: new Set(["base", "strictCi"]),
-  verifyDeps: new Set(["offline"]),
-  typecheck: new Set(["enabled", "cmd", "tsconfig"]),
-  agents: new Set(["tools", "compact", "skillsDir", "maxLines", "maxBytes"]),
-  dirs: new Set(["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests", "uciWriter"]),
-  electronLayout: new Set(["main", "preload", "renderer"]),
-};
+const NESTED_KNOWN_KEYS = Object.fromEntries(
+  Object.entries(CONFIG_SCHEMA.nested).map(([section, keys]) => [section, new Set(keys)]),
+);
 
 function findClosestInSet(key, candidates) {
   let best = null;
@@ -632,6 +641,11 @@ function readStringArrayProp(text, key) {
   return items;
 }
 
+function readBooleanProp(text, key) {
+  const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*(true|false)\\b`));
+  return m ? m[1] === "true" : undefined;
+}
+
 /** @deprecated Prefer async loadUserConfig(root). */
 export function readConfigSync(root) {
   const rel = findConfigFile(root);
@@ -640,73 +654,53 @@ export function readConfigSync(root) {
   const text = stripJsComments(raw);
   const cfg = {};
 
-  const kindM = text.match(/["']?kind["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
-  if (kindM && VALID_KINDS.has(kindM[1].toLowerCase())) cfg.kind = kindM[1].toLowerCase();
-
-  const stackM = text.match(/["']?stack["']?\s*:\s*["']([a-z0-9_-]+)["']/i);
-  if (stackM) cfg.stack = stackM[1].toLowerCase();
-
-  const burnM = text.match(/["']?burnIn["']?\s*:\s*(true|false)\b/);
-  if (burnM) cfg.burnIn = burnM[1] === "true";
-
-  const localM = text.match(/["']?local["']?\s*:\s*(true|false)\b/);
-  if (localM) cfg.local = localM[1] === "true";
-
-  const strictM = text.match(/["']?strictReact["']?\s*:\s*(true|false)\b/);
-  if (strictM) cfg.strictReact = strictM[1] === "true";
-
-  const strictPresetM = text.match(/["']?strict["']?\s*:\s*(true|false)\b/);
-  if (strictPresetM) cfg.strict = strictPresetM[1] === "true";
-
-  const commentsM = text.match(/["']?explanatoryComments["']?\s*:\s*(true|false)\b/);
-  if (commentsM) cfg.explanatoryComments = commentsM[1] === "true";
-
-  const ticketM = text.match(/["']?allowTicketId["']?\s*:\s*(true|false)\b/);
-  if (ticketM) cfg.allowTicketId = ticketM[1] === "true";
-
-  const multiM = text.match(/["']?multiProduct["']?\s*:\s*(true|false)\b/);
-  if (multiM) cfg.multiProduct = multiM[1] === "true";
-
-  const openwrtM = text.match(/["']?openwrt["']?\s*:\s*(true|false)\b/);
-  if (openwrtM) cfg.openwrt = openwrtM[1] === "true";
-
-  const compactM = text.match(/["']?compactAgents["']?\s*:\s*(true|false)\b/);
-  if (compactM) cfg.compactAgents = compactM[1] === "true";
+  /** @type {Array<[string, { type: string, values?: Set<string>, pattern?: RegExp, lowercase?: boolean, lexical?: boolean }]>} */
+  const topEntries = Object.entries(CONFIG_SCHEMA.top);
+  for (const [key, spec] of topEntries) {
+    if (spec.lexical) continue;
+    if (spec.type === "boolean") {
+      const val = readBooleanProp(text, key);
+      if (val !== undefined) cfg[key] = val;
+    } else if (spec.type === "enum") {
+      const val = readStringProp(text, key);
+      if (val) {
+        const norm = spec.lowercase ? val.toLowerCase() : val;
+        if (spec.values?.has(norm)) cfg[key] = norm;
+      }
+    } else if (spec.type === "string") {
+      const val = readStringProp(text, key);
+      if (val && (!spec.pattern || spec.pattern.test(val))) {
+        cfg[key] = spec.lowercase ? val.toLowerCase() : val;
+      }
+    } else if (spec.type === "stringArray") {
+      const list = readStringArrayProp(text, key);
+      if (list) cfg[key] = list;
+    } else if (spec.type === "stringArrayLower") {
+      const list = readStringArrayProp(text, key);
+      if (list) cfg[key] = list.map((s) => s.toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s));
+    }
+  }
 
   const integrityBlock = text.match(/["']?integrity["']?\s*:\s*\{([\s\S]*?)\}/);
   if (integrityBlock) {
     const ig = {};
     const base = readStringProp(integrityBlock[1], "base");
-    const strictCiM = integrityBlock[1].match(/["']?strictCi["']?\s*:\s*(true|false)\b/);
+    const strictCi = readBooleanProp(integrityBlock[1], "strictCi");
     if (base) ig.base = base;
-    if (strictCiM) ig.strictCi = strictCiM[1] === "true";
+    if (strictCi !== undefined) ig.strictCi = strictCi;
     if (Object.keys(ig).length) cfg.integrity = ig;
   }
 
   const verifyDepsBlock = text.match(/["']?verifyDeps["']?\s*:\s*\{([\s\S]*?)\}/);
   if (verifyDepsBlock) {
-    const offlineM = verifyDepsBlock[1].match(/["']?offline["']?\s*:\s*(true|false)\b/);
-    if (offlineM) cfg.verifyDeps = { offline: offlineM[1] === "true" };
+    const offline = readBooleanProp(verifyDepsBlock[1], "offline");
+    if (offline !== undefined) cfg.verifyDeps = { offline };
   }
-
-  const uiDir = readStringProp(text, "uiDir");
-  if (uiDir) cfg.uiDir = uiDir;
-
-  const cppDir = readStringProp(text, "cppDir");
-  if (cppDir) cfg.cppDir = cppDir;
-
-  const lintCmd = readStringProp(text, "lintCmd");
-  if (lintCmd) cfg.lintCmd = lintCmd;
-
-  const ignores = readStringArrayProp(text, "ignores");
-  if (ignores) cfg.ignores = ignores;
-  const scopeM = text.match(/["']?scope["']?\s*:\s*["'](all|changed)["']/);
-  if (scopeM) cfg.scope = scopeM[1];
 
   const dirsBlock = text.match(/["']?dirs["']?\s*:\s*\{([\s\S]*?)\}/);
   if (dirsBlock) {
     cfg.dirs = {};
-    for (const key of ["main", "preload", "renderer", "core", "hal", "infra", "platforms", "unitTests", "httpTests"]) {
+    for (const key of CONFIG_SCHEMA.nested.dirs) {
       const list = readStringArrayProp(dirsBlock[1], key);
       if (list) cfg.dirs[key] = list;
     }
@@ -715,26 +709,21 @@ export function readConfigSync(root) {
   const electronBlock = text.match(/["']?electronLayout["']?\s*:\s*\{([\s\S]*?)\}/);
   if (electronBlock) {
     cfg.electronLayout = {};
-    for (const key of ["main", "preload", "renderer"]) {
+    for (const key of CONFIG_SCHEMA.nested.electronLayout) {
       const list = readStringArrayProp(electronBlock[1], key);
       if (list) cfg.electronLayout[key] = list;
     }
   }
 
-  const toolsM = text.match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
-  if (toolsM) {
-    cfg.tools = [...toolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
-  }
-
   const agentsBlock = text.match(/["']?agents["']?\s*:\s*\{([\s\S]*?)\}/);
   if (agentsBlock) {
     const ag = {};
-    const agToolsM = agentsBlock[1].match(/["']?tools["']?\s*:\s*\[([^\]]*)\]/);
-    if (agToolsM) {
-      ag.tools = [...agToolsM[1].matchAll(/["']([a-z0-9_-]+)["']/gi)].map((m) => m[1].toLowerCase());
+    const agTools = readStringArrayProp(agentsBlock[1], "tools");
+    if (agTools) {
+      ag.tools = agTools.map((s) => s.toLowerCase()).filter((s) => /^[a-z0-9_-]+$/.test(s));
     }
-    const agCompactM = agentsBlock[1].match(/["']?compact["']?\s*:\s*(true|false)\b/);
-    if (agCompactM) ag.compact = agCompactM[1] === "true";
+    const agCompact = readBooleanProp(agentsBlock[1], "compact");
+    if (agCompact !== undefined) ag.compact = agCompact;
     const agSkillsDir = readStringProp(agentsBlock[1], "skillsDir");
     if (agSkillsDir) ag.skillsDir = normalizeSkillsDir(agSkillsDir);
     const agMaxLinesM = agentsBlock[1].match(/["']?maxLines["']?\s*:\s*(\d+)\b/);
@@ -751,35 +740,64 @@ export function readConfigSync(root) {
     const v = {};
     const cmd = readStringProp(verifyBlock[1], "cmd");
     const url = readStringProp(verifyBlock[1], "url");
-    const shotM = verifyBlock[1].match(/["']?screenshot["']?\s*:\s*(true|false)\b/);
+    const shot = readBooleanProp(verifyBlock[1], "screenshot");
     const evDir = readStringProp(verifyBlock[1], "evidenceDir");
     const docCmd = readStringProp(verifyBlock[1], "doctorCmd") || readStringProp(verifyBlock[1], "run");
     const features = readStringProp(verifyBlock[1], "features");
     const evidenceAlias = readStringProp(verifyBlock[1], "evidence");
     const shotCmd = readStringProp(verifyBlock[1], "screenshotCmd");
     const fuzzCmd = readStringProp(verifyBlock[1], "fuzzCmd");
-    const failConsoleM = verifyBlock[1].match(/["']?failOnConsoleError["']?\s*:\s*(true|false)\b/);
+    const failConsole = readBooleanProp(verifyBlock[1], "failOnConsoleError");
     const buildDir = readStringProp(verifyBlock[1], "buildDir");
-    const tidyM = verifyBlock[1].match(/["']?clangTidy["']?\s*:\s*(true|false)\b/);
+    const tidy = readBooleanProp(verifyBlock[1], "clangTidy");
     const testCmd = readStringProp(verifyBlock[1], "testCmd");
     if (cmd) v.cmd = cmd;
     if (url) v.url = url;
-    if (shotM) v.screenshot = shotM[1] === "true";
+    if (shot !== undefined) v.screenshot = shot;
     if (evDir) v.evidenceDir = evDir;
     else if (evidenceAlias) v.evidenceDir = evidenceAlias;
     if (docCmd) v.doctorCmd = docCmd;
     if (features) v.features = features;
     if (shotCmd) v.screenshotCmd = shotCmd;
     if (fuzzCmd) v.fuzzCmd = fuzzCmd;
-    if (failConsoleM) v.failOnConsoleError = failConsoleM[1] === "true";
+    if (failConsole !== undefined) v.failOnConsoleError = failConsole;
     if (buildDir) v.buildDir = buildDir;
-    if (tidyM) v.clangTidy = tidyM[1] === "true";
+    if (tidy !== undefined) v.clangTidy = tidy;
     if (testCmd) v.testCmd = testCmd;
     if (Object.keys(v).length) cfg.verify = v;
   }
 
   const openBrace = findExportObjectOpenBrace(raw);
   if (openBrace >= 0) {
+    const ciProp = findObjectProperty(raw, openBrace, "ci");
+    if (ciProp) {
+      const span = readStringSpan(raw, ciProp.valueStart);
+      const val = span ? parseQuotedString(raw.slice(span.start, span.end))?.toLowerCase() : null;
+      if (val && VALID_CI_MODES.has(val)) cfg.ci = val;
+    }
+
+    const tcProp = findObjectProperty(raw, openBrace, "typecheck");
+    if (tcProp) {
+      if (raw[tcProp.valueStart] === "{") {
+        const tc = {};
+        const enabledProp = findObjectProperty(raw, tcProp.valueStart, "enabled");
+        if (enabledProp) {
+          const lit = raw.slice(enabledProp.valueStart, enabledProp.valueEnd).trim();
+          if (lit === "true" || lit === "false") tc.enabled = lit === "true";
+        }
+        for (const strKey of ["cmd", "tsconfig"]) {
+          const sp = findObjectProperty(raw, tcProp.valueStart, strKey);
+          const span = sp ? readStringSpan(raw, sp.valueStart) : null;
+          const val = span ? parseQuotedString(raw.slice(span.start, span.end)) : null;
+          if (val) tc[strKey] = val;
+        }
+        if (Object.keys(tc).length) cfg.typecheck = tc;
+      } else {
+        const lit = raw.slice(tcProp.valueStart, tcProp.valueEnd).trim();
+        if (lit === "true" || lit === "false") cfg.typecheck = lit === "true";
+      }
+    }
+
     const lintProp = findObjectProperty(raw, openBrace, "lint");
     if (lintProp && raw[lintProp.valueStart] === "{") {
       const levelProp = findObjectProperty(raw, lintProp.valueStart, "level");

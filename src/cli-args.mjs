@@ -150,7 +150,7 @@ export function parseArgs(argv) {
       } else if (i + 1 < args.length) {
         opts[spec.key] = args[++i];
       } else {
-        throw new CliUsageError("Unknown argument: " + a);
+        throw new CliUsageError(`${flagName} requires a value`);
       }
       continue;
     }

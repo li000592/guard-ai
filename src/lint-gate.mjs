@@ -457,7 +457,7 @@ export async function runLint(root, options = {}) {
     }
     if (!exists(lintConfig)) {
       parts.push("FAIL  eslint.config.guardrails.mjs missing. Run `./node_modules/.bin/gai init` first.");
-      return { text: parts.join("\n"), exitCode: 1 };
+      return { text: parts.join("\n"), exitCode: 1, rules, ...scanMeta };
     }
     adapterRes = await runEslintAdapter(root, {
       info,
@@ -472,7 +472,7 @@ export async function runLint(root, options = {}) {
     });
     if (!adapterRes.ok) {
       parts.push(adapterRes.errorText);
-      return { text: parts.join("\n"), exitCode: 1 };
+      return { text: parts.join("\n"), exitCode: 1, rules, ...scanMeta };
     }
   }
 
@@ -602,7 +602,12 @@ export function runTypecheck(root, { cfg = {} } = {}) {
     const args = ["--noEmit"];
     if (tcCfg.tsconfig) args.push("-p", tcCfg.tsconfig);
     const useShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(localTsc);
-    res = spawnSync(localTsc, args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: useShell });
+    const quoteWinArg = (s) => (/\s/.test(s) ? `"${s}"` : s);
+    res = spawnSync(
+      useShell ? quoteWinArg(localTsc) : localTsc,
+      useShell ? args.map(quoteWinArg) : args,
+      { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: useShell },
+    );
   }
   const combined = ((res.stdout ?? "") + "\n" + (res.stderr ?? "")).trim();
   const ms = Date.now() - start;

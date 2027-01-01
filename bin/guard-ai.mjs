@@ -8,6 +8,7 @@ import { findConfigFile, loadUserConfig } from "../src/config.mjs";
 import { runCheck, runDoctor } from "../src/doctor.mjs";
 import { isTypecheckEnabled, runBaseline, runLint } from "../src/lint-gate.mjs";
 import { runIntegrity } from "../src/integrity.mjs";
+import { formatJsonResult, integrityFindingsToRules } from "../src/diagnostics.mjs";
 import { runVerifyDeps } from "../src/verify-deps.mjs";
 import {
   appendAutoLog,
@@ -98,47 +99,6 @@ function extractScanMeta(res) {
     ...(typeof res.baselined === "number" ? { baselined: res.baselined } : {}),
     ...(res.baselineByRule ? { baselineByRule: res.baselineByRule } : {}),
   };
-}
-
-function normalizeFinding(f) {
-  const rawSev = String(f?.severity ?? f?.status ?? "").toLowerCase();
-  const severity = rawSev === "fail" || rawSev === "error" || rawSev === "2" ? "error" : "warn";
-  const ruleId = String(f?.ruleId ?? f?.rule ?? f?.kind ?? f?.label ?? f?.name ?? "guard-ai");
-  const file = typeof f?.file === "string" ? f.file : "";
-  const out = { ruleId, severity, file };
-  if (Number.isInteger(f?.line) && f.line > 0) out.line = f.line;
-  const msg = f?.message ?? f?.reason ?? f?.detail;
-  if (typeof msg === "string" && msg.length > 0) out.message = msg;
-  return out;
-}
-
-function formatJsonResult(command, res, findings) {
-  const list = (Array.isArray(findings) ? findings : []).map(normalizeFinding);
-  const rawFail = list.filter((f) => f.severity === "error").length;
-  const warn = list.filter((f) => f.severity === "warn").length;
-  const baselined = typeof res?.baselined === "number" ? res.baselined : undefined;
-  const fail =
-    typeof res?.fail === "number"
-      ? res.fail
-      : res?.exitCode === 0
-        ? 0
-        : rawFail || 1;
-  const summary = {
-    fail,
-    warn,
-    ...(baselined !== undefined ? { baselined } : {}),
-  };
-  return JSON.stringify(
-    {
-      command,
-      ok: res.exitCode === 0,
-      exitCode: res.exitCode,
-      summary,
-      findings: list,
-    },
-    null,
-    2,
-  );
 }
 
 async function main() {
@@ -320,11 +280,7 @@ async function main() {
         durationMs: Date.now() - startMs,
         fail: res.fail,
         warn: res.warn,
-        rules: (res.findings ?? []).map((f) => ({
-          ruleId: f.kind ?? "integrity",
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        })),
+        rules: integrityFindingsToRules(res.findings),
       },
       burnOn,
     );
@@ -394,7 +350,7 @@ async function main() {
     const effectiveBase = opts.base ?? userConfig?.integrity?.base;
     let res;
     if (opts.committed) {
-      const { collectChangedFiles } = await import("../src/changed-files.mjs");
+      const { collectChangedFiles } = await import("../src/git-workspace.mjs");
       const wantChanged = Boolean(opts.changed || userConfig?.scope === "changed");
       const preChanged = wantChanged
         ? collectChangedFiles(root, { base: effectiveBase, staged: false })
@@ -425,13 +381,7 @@ async function main() {
           });
           const mergedRules = [
             ...(Array.isArray(workRes.rules) ? workRes.rules : []),
-            ...(Array.isArray(intRes.findings)
-              ? intRes.findings.map((f) => ({
-                  ruleId: f.kind ?? "integrity",
-                  severity: f.severity === "FAIL" ? "error" : "warn",
-                  file: f.file,
-                }))
-              : []),
+            ...integrityFindingsToRules(intRes.findings),
           ];
           const exitCode = workRes.exitCode !== 0 || intRes.exitCode !== 0 ? 1 : 0;
           return {

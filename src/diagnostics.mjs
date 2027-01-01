@@ -122,6 +122,64 @@ export function diagnosticsToTelemetryRules(diagnostics) {
 }
 
 /**
+ * Convert `runIntegrity()` findings into canonical telemetry/rule entries.
+ */
+export function integrityFindingsToRules(findings) {
+  return (Array.isArray(findings) ? findings : []).map((f) => ({
+    ruleId: f?.kind ?? "integrity",
+    severity: normalizeSeverity(f?.severity),
+    file: typeof f?.file === "string" ? f.file : "",
+  }));
+}
+
+/**
+ * Normalize heterogeneous finding objects (lint, integrity, verify-deps, doctor, typecheck)
+ * into the canonical CLI `--json` finding shape.
+ */
+export function normalizeFinding(f) {
+  const severity = normalizeSeverity(f?.severity ?? f?.status);
+  const ruleId = String(f?.ruleId ?? f?.rule ?? f?.kind ?? f?.label ?? f?.name ?? "guard-ai");
+  const file = typeof f?.file === "string" ? f.file : "";
+  const out = { ruleId, severity, file };
+  if (Number.isInteger(f?.line) && f.line > 0) out.line = f.line;
+  const msg = f?.message ?? f?.reason ?? f?.detail;
+  if (typeof msg === "string" && msg.length > 0) out.message = msg;
+  return out;
+}
+
+/**
+ * Format a command result and its findings as the canonical `--json` CLI payload.
+ */
+export function formatJsonResult(command, res, findings) {
+  const list = (Array.isArray(findings) ? findings : []).map(normalizeFinding);
+  const rawFail = list.filter((f) => f.severity === "error").length;
+  const warn = list.filter((f) => f.severity === "warn").length;
+  const baselined = typeof res?.baselined === "number" ? res.baselined : undefined;
+  const fail =
+    typeof res?.fail === "number"
+      ? res.fail
+      : res?.exitCode === 0
+        ? 0
+        : rawFail || 1;
+  const summary = {
+    fail,
+    warn,
+    ...(baselined !== undefined ? { baselined } : {}),
+  };
+  return JSON.stringify(
+    {
+      command,
+      ok: res.exitCode === 0,
+      exitCode: res.exitCode,
+      summary,
+      findings: list,
+    },
+    null,
+    2,
+  );
+}
+
+/**
  * Format normalized diagnostics cleanly for CLI output.
  */
 export function formatDiagnostics(diagnostics) {

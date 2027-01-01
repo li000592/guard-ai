@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readConfigSync, updateConfigBurnIn } from "./config.mjs";
+import { normalizeSeverity } from "./diagnostics.mjs";
 
 const MANIFEST_REL = path.join(".guardrails", "manifest.json");
 const LOG_REL = path.join(".guardrails", "log.jsonl");
@@ -50,12 +51,6 @@ function normalizeRelFile(root, file) {
   if (!file || typeof file !== "string") return "";
   const normalized = path.isAbsolute(file) ? path.relative(root, file) : file;
   return normalized.replace(/\\/g, "/").replace(/^\.\//, "");
-}
-
-function normalizeSeverity(sev) {
-  const s = String(sev ?? "").toLowerCase();
-  if (s === "fail" || s === "error" || s === "2") return "error";
-  return "warn";
 }
 
 export function summarizeRuleHits(root, items, cap = MAX_RULES_PER_RUN) {

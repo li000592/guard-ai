@@ -73,7 +73,7 @@ export function matchGlob(file, patterns) {
 export function matchesIgnorePattern(norm, rawPattern) {
   const pat = normalizeSlashes(rawPattern).trim();
   if (!pat) return false;
-  if (!/[*?]/.test(pat)) {
+  if (!/[*?{}]/.test(pat)) {
     const clean = pat.replace(/\/+$/, "");
     if (!clean) return false;
     return norm === clean || norm.startsWith(clean + "/") || norm.includes("/" + clean + "/");

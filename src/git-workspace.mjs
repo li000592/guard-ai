@@ -69,11 +69,17 @@ export function replaceManagedBlock(text, markers, block) {
  * Remove a full-line-anchored managed block; callers normalize surrounding blank lines as needed.
  */
 export function removeManagedBlock(text, markers) {
+  const src = String(text ?? "");
+  const eol = src.includes("\r\n") ? "\r\n" : "\n";
   const re = new RegExp(
     `\\r?\\n?^${escapeRegExp(markers.start)}\\r?\\n[\\s\\S]*?^${escapeRegExp(markers.end)}(?=\\r?\\n|$)\\r?\\n?`,
     "gm",
   );
-  return String(text ?? "").replace(re, "\n");
+  return src.replace(re, (match, offset) => {
+    const atStart = offset === 0;
+    const atEnd = offset + match.length >= src.length;
+    return atStart || atEnd ? "" : eol;
+  });
 }
 
 export function upsertLocalExcludeBlock(current, entries, markers) {

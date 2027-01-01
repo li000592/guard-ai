@@ -18,11 +18,11 @@ import {
   runLint,
   runTypecheck,
 } from "./lint-gate.mjs";
-import { collectChangedFiles } from "./changed-files.mjs";
 import { ELECTRON_DOMAINS, ELECTRON_TOOL_ADAPTERS, hasToolScopedElectronInstructions } from "./electron-instructions.mjs";
 import { detectCiBaseRef, runIntegrity } from "./integrity.mjs";
+import { integrityFindingsToRules } from "./diagnostics.mjs";
 import { isBurnInEnabled } from "./telemetry.mjs";
-import { findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./git-workspace.mjs";
+import { collectChangedFiles, findGitExcludePath, getSubprojectPrefix, localExcludeMarkers } from "./git-workspace.mjs";
 
 export {
   filterUnknownRuleDisableResults,
@@ -1062,6 +1062,7 @@ export async function runCheck(root, options = {}) {
         ? options.changedFiles
         : collectChangedFiles(root, { base: effectiveBase, staged: Boolean(options?.staged) }))
     : null;
+  /** @type {{ text: string, exitCode: number, rules: any[], baselined?: number, baselineByRule?: Record<string, Record<string, number>> }} */
   const lintRes = skipSet.has("lint")
     ? { text: "SKIP  lint — skipped via --skip", exitCode: 0, rules: [] }
     : await runLint(root, {
@@ -1091,13 +1092,7 @@ export async function runCheck(root, options = {}) {
 
   const rules = [
     ...(Array.isArray(lintRes.rules) ? lintRes.rules : []),
-    ...(Array.isArray(integrityRes.findings)
-      ? integrityRes.findings.map((f) => ({
-          ruleId: f.kind ?? "integrity",
-          severity: f.severity === "FAIL" ? "error" : "warn",
-          file: f.file,
-        }))
-      : []),
+    ...integrityFindingsToRules(integrityRes.findings),
   ];
 
   if (isTypecheckEnabled(cfg, options?.typecheck)) {
